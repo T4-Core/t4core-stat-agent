@@ -17,12 +17,11 @@ export const SINGLE_COLOR = '#7ba39d';
 export const DOWN_COLOR = CHART_COLORS[3];
 // 원·도넛의 '그 외' 조각 (전체에서 고른 부분을 뺀 나머지). 흰 글씨가 읽히는 회색입니다.
 export const REMAINDER_COLOR = '#7d8694';
+// 최댓값·최솟값처럼 답이 되는 막대·점의 강조 색 (주황). 백엔드 모듈 5의 HIGHLIGHT_COLOR 와 같은 색입니다.
+export const EMPHASIS_COLOR = CHART_COLORS[1];
 
 /** '그 외', '그 외 지역'처럼 나머지를 뜻하는 조각인지 */
 export const isRemainder = (label: string) => label.trim().startsWith('그 외');
-
-// 최댓값·최솟값처럼 답이 되는 막대·점의 강조 색 (주황). 백엔드 모듈 5의 HIGHLIGHT_COLOR 와 같은 색입니다.
-export const EMPHASIS_COLOR = CHART_COLORS[1];
 
 type MarkedTrace = { marker?: Record<string, unknown>; x?: unknown[]; y?: unknown[]; orientation?: unknown; meta?: unknown };
 const metaOf = (trace: MarkedTrace) => (trace.meta && typeof trace.meta === 'object' ? (trace.meta as Record<string, unknown>) : {});
