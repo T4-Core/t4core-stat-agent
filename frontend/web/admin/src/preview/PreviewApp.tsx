@@ -7,6 +7,8 @@ import '../../../src/styles/flow.css';
 import '../../../src/styles/result.css';
 import '../../../src/styles/history.css';
 import '../../../src/styles/live.css';
+// 사용자 화면(src/main.tsx)이 불러오는 스타일과 같아야 합니다. 사용자 화면에 스타일 파일이 늘면 여기에도 추가하세요.
+import '../../../src/styles/clarify.css';
 import './preview.css';
 import { useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
