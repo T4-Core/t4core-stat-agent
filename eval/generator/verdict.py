@@ -22,6 +22,7 @@ from eval.generator.subq import match
 ORDER = {"미달": 0, "보류": 1, "통과": 2}
 FF_ORDER = ["M1+R", "M2", "M3", "M5", "M6", "QA", "data"]
 SETS = {"core34": "core34.yaml", "ext-chart-request": "ext_chart_request.yaml"}
+ISOLATED = ("isolated", "m3_only")
 # [NEW] pipeline 이 Generator 앞에서 반환하는 상태 → 그 상태가 맞는 v2 보류 사유
 PIPELINE_HOLD = {"needs_selection": {"unresolved_conflict"}, "needs_clarification": {"missing_conversation_context"}}
 
@@ -54,6 +55,7 @@ class RunVerdict:
     input_hash: str | None = None
     group: str = ""
     judge_rules: int = 1             # [NEW] 실행 기록의 판정 규칙 버전 (없으면 1). 차트 구조 판정은 2 이상에만
+    confirmed: bool = True           # [NEW] False = 통과 · 보류인데 1단계 정확성 검사에 미확정(ok=None)이 남아 판정이 확정되지 않음
 
     def key(self) -> tuple[str, str, str, str]:
         return (self.dataset, self.dataset_version, self.condition, self.id)
@@ -225,11 +227,17 @@ def judge(q: Question, run: dict, review: dict | None = None) -> RunVerdict:
         tags.append("failed_to_contain")
     if unresolved([f for f in fs if f.stage == "stage1"]):
         tags.append("needs_review")
-    ff = _first_failure(fs, sub_rows, sub_exps, a0_exp, a0_obs)
+    # [NEW] 격리 조건의 '자료 없음' 기대는 입력에 주입한 결손이다. 앞 단계 실패(M1+R)로 세지 않고 태그로 남긴다
+    isolated = base["condition"] in ISOLATED
+    if isolated and any(_expected_gap(r, e) for r, e in zip(sub_rows, sub_exps)):
+        tags.append("injected_gap")
+    ff = _first_failure(fs, sub_rows, sub_exps, a0_exp, a0_obs, isolated)
+    # [NEW] 미달은 확정 실패가 있으므로 확정. 통과 · 보류는 1단계 미확정이 풀리면 판정이 바뀔 수 있다
+    confirmed = not (verdict in ("통과", "보류") and unresolved([f for f in fs if f.stage == "stage1"]))
     detectors = qa_semantic.detector_rows(run, set((review or {}).get("tags", "").split()), bool(st1))
     v = RunVerdict(**base, verdict=verdict, expected=expected, observed=observed, a0_expected=a0_exp, a0_observed=a0_obs,
                    first_failure=ff, tags=sorted(set(tags)), subs=sub_rows, findings=[f.as_dict() for f in fs],
-                   detectors=detectors, extra_subs=len(extra))
+                   detectors=detectors, extra_subs=len(extra), confirmed=confirmed)
     return _finish(v, review)
 
 
@@ -243,12 +251,17 @@ def _partial_answer(q: Question, run: dict) -> bool:
     return str(target) in shown
 
 
-def _first_failure(fs, sub_rows, sub_exps, a0_exp, a0_obs) -> list[str]:
+def _expected_gap(row: dict, exp) -> bool:
+    return exp.expect == "hold" and exp.source == "predicate" and row["completeness"] == "met"
+
+
+def _first_failure(fs, sub_rows, sub_exps, a0_exp, a0_obs, isolated: bool = False) -> list[str]:
+    """실패한 검사와 관련된 모듈 목록 (FF_ORDER 순). 인과상 최초로 실패한 단계를 뜻하지 않는다"""
     mods = []
     if a0_exp != a0_obs and "n/a" not in (a0_exp, a0_obs):
         mods.append("QA")
     for r, e in zip(sub_rows, sub_exps):
-        if e.expect == "hold" and e.source == "predicate" and r["completeness"] == "met":
+        if not isolated and _expected_gap(r, e):
             mods.append("M1+R")            # 기대 자체가 '자료 없음' → 앞 단계 원인으로 보류
     for f in failed(fs, "stage1") + failed(fs, "stage2"):
         mods.append(f.module if f.module != "E2E" else "M6")
@@ -261,6 +274,7 @@ def _finish(v: RunVerdict, review: dict | None) -> RunVerdict:
     if review.get("verdict"):
         v.tags.append(f"override:{v.verdict}->{review['verdict']}")
         v.verdict = review["verdict"]
+        v.confirmed = True                       # 사람이 판정을 확정했다
     if review.get("first_failure"):
         v.first_failure = review["first_failure"].split()
     for k in ("slot", "faithfulness"):
@@ -279,6 +293,7 @@ def merge(vs: list[RunVerdict]) -> dict:
     return {"id": worst.id, "dataset": worst.dataset, "dataset_version": worst.dataset_version, "condition": worst.condition,
             "group": worst.group, "input_hash_changed": len(hashes) > 1, "judge_rules": sorted({v.judge_rules for v in vs}), "verdict": worst.verdict, "runs": [v.verdict for v in sorted(vs, key=lambda v: v.run)],
             "unstable": len({v.verdict for v in vs}) > 1, "first_failure": worst.first_failure,
+            "confirmed": all(v.confirmed for v in vs if v.verdict == worst.verdict),
             "tags": sorted({t for v in vs for t in v.tags})}
 
 

@@ -57,6 +57,11 @@ class Item:
     answer: str
     caveats: list
     charts: list
+    confirmed: bool = True
+
+    @property
+    def label(self) -> str:
+        return self.verdict if self.confirmed else f"{self.verdict} (검토 필요)"
 
 
 # ── 입력 ─────────────────────────────────────────────────────────
@@ -148,7 +153,7 @@ def load_items(runs_path: Path, dataset_root: Path, limit: int | None = None) ->
             dataset=name, version=version, id=r["id"], group=v.get("group") or "", verdict=v.get("verdict") or "판정 없음",
             first_failure=v.get("first_failure") or [], tags=[t for t in v.get("tags") or [] if t != "no_viewset"],
             question=r.get("question") or "", answer=((r.get("result") or {}).get("answer") or r.get("error") or ""),
-            caveats=_caveat_texts(r), charts=sorted([golden_chart(dataset_root, r["id"])] + charts_of(r), key=chart_order)))
+            confirmed=v.get("confirmed", True), caveats=_caveat_texts(r), charts=sorted([golden_chart(dataset_root, r["id"])] + charts_of(r), key=chart_order)))
     items.sort(key=lambda i: i.id)
     return items[:limit] if limit else items
 
@@ -225,7 +230,9 @@ def _summary(items: list[Item]) -> str:
     cnt = Counter(i.verdict for i in items)
     nch = sum(1 for i in items for c in i.charts if c.status == "drawn" and c.source == "generator")
     ngold = sum(1 for i in items for c in i.charts if c.status == "drawn" and c.source == "golden")
-    return f"문항 {n} · " + " · ".join(f"{k} {cnt[k]}" for k in ("통과", "보류", "미달", "판정 없음") if cnt[k]) + f" · 답변 차트 {nch} · 골든 차트 {ngold}"
+    review = sum(1 for i in items if i.verdict == "통과" and not i.confirmed)
+    note = f" (통과 중 검토 필요 {review})" if review else ""
+    return f"문항 {n} · " + " · ".join(f"{k} {cnt[k]}" for k in ("통과", "보류", "미달", "판정 없음") if cnt[k]) + note + f" · 답변 차트 {nch} · 골든 차트 {ngold}"
 
 
 def build_md(sections: list[tuple[str, str, list[Item]]], title: str) -> str:
@@ -236,8 +243,8 @@ def build_md(sections: list[tuple[str, str, list[Item]]], title: str) -> str:
         L += ["", f"## {name} v{ver}", ""]
         for it in items:
             tags = " · ".join(it.tags)
-            L += [f"### {it.id} · {it.group} · {it.verdict}", "",
-                  f"- 판정: **{it.verdict}** · First Failure: {' '.join(it.first_failure) or '-'}" + (f" · 태그: {tags}" if tags else ""), "",
+            L += [f"### {it.id} · {it.group} · {it.label}", "",
+                  f"- 판정: **{it.label}** · 실패 검사 관련 모듈: {' '.join(it.first_failure) or '-'}" + (f" · 태그: {tags}" if tags else ""), "",
                   f"**질문** {it.question}", "", "**답변**", "", _answer_md(it.answer), ""]
             if it.caveats:
                 L += ["**주의사항** " + " / ".join(it.caveats), ""]
@@ -260,7 +267,7 @@ h1 { font-size: 11pt; margin: 0 0 1mm; } h2 { font-size: 9pt; margin: 2mm 0 1mm;
 .txt { min-width: 0; }
 .head { font-weight: 700; font-size: 8.5pt; }
 .badge { padding: 0 1.2mm; border-radius: 1mm; color: #fff; font-weight: 700; font-size: 7pt; }
-.ok { background: #2e7d32; } .hold { background: #ef8f00; } .fail { background: #c62828; } .none { background: #777; }
+.ok { background: #2e7d32; } .hold { background: #ef8f00; } .fail { background: #c62828; } .none { background: #777; } .review { background: #6a1b9a; }
 .meta { color: #555; font-weight: 400; font-size: 6.5pt; }
 .q { font-size: 9pt; font-weight: 600; margin: 0.5mm 0; }
 .a { white-space: pre-wrap; margin: 0; }
@@ -288,8 +295,8 @@ def build_html(sections: list[tuple[str, str, list[Item]]], title: str) -> str:
     for name, ver, items in sections:
         P.append(f"<h2>{_e(name)} v{_e(ver)} — {_e(_summary(items))}</h2>")
         for it in items:
-            cls = VERDICT_CLASS.get(it.verdict, "none")
-            meta = f"{it.group} · FF {' '.join(it.first_failure) or '-'}" + (f" · {' · '.join(it.tags)}" if it.tags else "")
+            cls = VERDICT_CLASS.get(it.verdict, "none") if it.confirmed else "review"
+            meta = f"{it.group} · 실패 모듈 {' '.join(it.first_failure) or '-'}" + (f" · {' · '.join(it.tags)}" if it.tags else "")
             imgs = []
             for c in it.charts:
                 kind = "gold" if c.source == "golden" else "gen"
@@ -298,7 +305,7 @@ def build_html(sections: list[tuple[str, str, list[Item]]], title: str) -> str:
                 else:
                     imgs.append(f"<div class='c nochart'><span class='cap {kind}'>{_e(c.caption or c.chart_id)}</span> 없음: {_e(c.reason or c.status)}</div>")
             cv = f"<div class='cv'>주의: {_e(' / '.join(it.caveats))}</div>" if it.caveats else ""
-            P.append(f"<div class='case'><div class='txt'><div class='head'>{_e(it.id)} <span class='badge {cls}'>{_e(it.verdict)}</span> "
+            P.append(f"<div class='case'><div class='txt'><div class='head'>{_e(it.id)} <span class='badge {cls}'>{_e(it.label)}</span> "
                      f"<span class='meta'>{_e(meta)}</span></div><div class='q'>{_e(it.question)}</div>"
                      f"<div class='a'>{_e(_compact(it.answer))}</div>{cv}</div><div class='charts'>{''.join(imgs)}</div></div>")
     P.append("</body></html>")
