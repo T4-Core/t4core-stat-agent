@@ -1,4 +1,4 @@
-"""재작성 단계 설정 — 사전 경로 + HCX 호출 확인 (HCX 호출 자체는 backend.core.llm)"""
+"""재작성 단계 설정 — 사전 경로 + 대화 모델 호출 확인 (호출 자체·모델 선택은 backend.core.llm, configs/llm.yaml)"""
 import os
 import time
 from pathlib import Path
@@ -14,15 +14,18 @@ chat = llm.chat
 
 def settings():
     """현재 설정 (키 값은 넣지 않음)"""
+    provider = llm.provider_of(llm.CHAT_MODEL)
     return {"env_path": str(ENV_PATH) if ENV_PATH else None, "hcx_host": llm.HCX_HOST, "model": llm.CHAT_MODEL,
-            "app_type": os.getenv("HCX_APP_TYPE", "testapp"), "has_api_key": bool(os.getenv("HCX_API_KEY", "").strip()),
+            "provider": provider, "api_key_env": llm.KEY_ENV[provider],
+            "app_type": os.getenv("HCX_APP_TYPE", "testapp"), "has_api_key": llm.has_key(),
             "term_dict": str(TERM_PATH), "rule_dict": str(RULE_PATH)}
 
 
 def check_hcx():
-    """HCX 호출 확인 (1회) → {"ok", "elapsed_s", "response" 또는 "error"}"""
-    if not settings()["has_api_key"]:
-        return {"ok": False, "elapsed_s": 0, "error": "API 키 없음 (.env 의 HCX_API_KEY 확인)"}
+    """대화 모델 호출 확인 (1회, HCX 또는 GPT — configs/llm.yaml) → {"ok", "elapsed_s", "response" 또는 "error"}"""
+    s = settings()
+    if not s["has_api_key"]:
+        return {"ok": False, "elapsed_s": 0, "error": f"API 키 없음 (.env 의 {s['api_key_env']} 확인)"}
     t0 = time.time()
     try:
         out = chat([{"role": "user", "content": "'확인'이라고만 답해."}], max_tokens=50)

@@ -8,6 +8,13 @@ HCX(HyperCLOVA X) 클라이언트 — 대화와 CLOVA 임베딩 v2(bge-m3)
   embed_one / embed_many             임베딩 (캐시: config.EMBED_CACHE sqlite, VECTOR_STORE=pgvector 면 db-server.
                                      같은 문장은 한 번만 호출)
 
+대화 모델은 configs/llm.yaml 의 chat_model (비우면 .env 의 HCX_MODEL, 없으면 HCX-007).
+이름이 gpt 로 시작하면 OpenAI Chat Completions 로 보낸다 (키 OPENAI_API_KEY, 주소 OPENAI_BASE_URL).
+  - 부르는 쪽은 그대로 chat(...) — 결과 모양(글 또는 dict)·오류 종류(HcxError·HcxKeyMissing)를 HCX 와 같게 맞춤
+  - 구조화 출력은 response_format(json_schema), thinking 은 reasoning_effort 로 (GPT 는 둘을 함께 쓸 수 있음)
+  - 모델이 거부한 인자(temperature 등)는 빼고 다시 부르고, 그 모델에서는 다음부터 보내지 않음
+  - 임베딩은 HCX 그대로 (dense 색인·캐시가 HCX 임베딩으로 만들어져 있음)
+
 429·5xx·네트워크 끊김은 점점 길게 기다리며 재시도하고, 400 등 요청 오류는 바로 올린다.
 """
 import hashlib
@@ -20,10 +27,11 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
 
-from backend.core.config import EMBED_CACHE
+from backend.core.config import CONFIGS_DIR, EMBED_CACHE
 
 
 def _host(url):
@@ -31,8 +39,39 @@ def _host(url):
     return m.group(1) if m else "https://clovastudio.stream.ntruss.com"
 
 
+def llm_config_path():
+    """LLM_CONFIG=none 이면 설정 파일을 읽지 않음 (테스트가 내 PC 의 모델 선택을 따라가지 않게)"""
+    v = (os.getenv("LLM_CONFIG") or "").strip()
+    if v.lower() == "none":
+        return None
+    return Path(v) if v else CONFIGS_DIR / "llm.yaml"
+
+
+def load_llm_config(path=None):
+    """configs/llm.yaml → dict (없으면 {} = 기존 동작). 형식이 틀리면 바로 오류 (조용히 HCX 로 돌아가지 않게)"""
+    p = path or llm_config_path()
+    if not p or not Path(p).is_file():
+        return {}
+    import yaml
+    data = yaml.safe_load(Path(p).read_text(encoding="utf-8")) or {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{p}: 최상위는 key: value 형식이어야 함")
+    return data
+
+
+def chat_model_of(cfg):
+    return str(cfg.get("chat_model") or "").strip() or os.getenv("HCX_MODEL", "HCX-007")
+
+
+def provider_of(model):
+    return "openai" if str(model or "").strip().lower().startswith("gpt") else "hcx"
+
+
+LLM_CONFIG = load_llm_config()
 HCX_HOST = _host(os.getenv("HCX_BASE_URL"))
-CHAT_MODEL = os.getenv("HCX_MODEL", "HCX-007")
+CHAT_MODEL = chat_model_of(LLM_CONFIG)
+OPENAI_BASE = (os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").strip().rstrip("/")
+KEY_ENV = {"hcx": "HCX_API_KEY", "openai": "OPENAI_API_KEY"}
 EMBED_PATH = os.getenv("HCX_EMBED_PATH", "/v1/api-tools/embedding/v2")
 EMBED_MODEL = "clova-embedding-v2(bge-m3)"
 EMBED_MAX_CHARS = 6000
@@ -40,10 +79,15 @@ EMBED_MAX_CHARS = 6000
 _tls = threading.local()
 
 
+def has_key(model=None):
+    return bool(os.getenv(KEY_ENV[provider_of(model or CHAT_MODEL)], "").strip())
+
+
 class HcxError(Exception):
-    def __init__(self, http, code, msg):
+    """HCX·OpenAI 공통 호출 오류 (이름은 기존 호출부·api/deps.py 가 이 이름으로 잡으므로 그대로)"""
+    def __init__(self, http, code, msg, param=None):
         super().__init__(f"HTTP {http} / {code}: {msg}")
-        self.http, self.code = http, str(code)
+        self.http, self.code, self.param = http, str(code), param
 
 
 class HcxKeyMissing(RuntimeError):
@@ -87,8 +131,8 @@ def with_retry(fn, tries=8, timeout_tries=None):
         try:
             return fn()
         except HcxError as e:
-            if e.http not in (429, 500, 502, 503, 504) or i == tries - 1:
-                raise
+            if e.http not in (429, 500, 502, 503, 504) or i == tries - 1 or e.code == "insufficient_quota":
+                raise                                  # insufficient_quota (OpenAI 잔액 없음) 는 429 지만 기다려도 안 풀림
             time.sleep(min(60, (5 if e.http == 429 else 2) * 2 ** i) + random.random())
         except HcxKeyMissing:
             raise
@@ -118,6 +162,8 @@ def chat(messages, schema=None, temperature=0.0, max_tokens=1500, model=None, th
     think = str(thinking or "").lower() if thinking and str(thinking).lower() != "none" else None
     if think and think not in THINK_TOKENS:
         raise ValueError(f"thinking 은 low·medium·high 중 하나: {thinking}")
+    if provider_of(model) == "openai":
+        return _chat_openai(messages, schema, temperature, max_tokens, model, think, timeout, with_thinking)
     if think and not model.upper().startswith("HCX-007"):
         think = None                                   # 추론 모델이 아님 → 일반 호출
     if think:
@@ -145,6 +191,78 @@ def chat(messages, schema=None, temperature=0.0, max_tokens=1500, model=None, th
     if with_thinking and isinstance(out, dict):
         out["_thinking"] = msg.get("thinkingContent") or ""
         out["_finish"] = res.get("finishReason") or ""
+    return out
+
+
+# ── OpenAI (GPT) ──────────────────────────────────────────────
+_OPENAI_DROPPED = {}          # 모델 → 그 모델이 거부한 인자 (한 번 거부되면 다음 호출부터 보내지 않음)
+_OPENAI_FIXED = ("model", "messages", "max_completion_tokens")   # 빼고 다시 부를 수 없는 인자
+
+
+def _post_openai(path, body, timeout=60):
+    key = os.getenv("OPENAI_API_KEY", "").strip()
+    if not key:
+        raise HcxKeyMissing(".env 에 OPENAI_API_KEY 를 넣어 주세요.")
+    import requests
+    try:
+        r = _session().post(OPENAI_BASE + path, json=body, timeout=timeout, headers={
+            "Authorization": f"Bearer {key}", "Content-Type": "application/json; charset=utf-8"})
+    except (requests.ConnectionError, requests.Timeout):
+        _tls.__dict__.pop("s", None)
+        raise
+    try:
+        data = r.json()
+    except ValueError:
+        raise HcxError(r.status_code, "-", r.text[:200])
+    if r.status_code != 200:
+        err = (data.get("error") if isinstance(data, dict) else None) or {}
+        raise HcxError(r.status_code, err.get("code") or err.get("type") or "-",
+                       err.get("message") or str(data)[:200], param=err.get("param"))
+    return data
+
+
+def _chat_openai(messages, schema, temperature, max_tokens, model, think, timeout, with_thinking):
+    """thinking 이 없으면 llm.yaml 의 openai.reasoning_effort (기본 none = 기존 HCX 기본 '추론 없음' 과 맞춤).
+    max_completion_tokens 는 추론 토큰 포함 → 추론하면 effort 별 기본값까지 올림"""
+    ocfg = LLM_CONFIG.get("openai") or {}
+    effort = think or str(ocfg.get("reasoning_effort") or "").strip().lower() or None
+    reasoning = effort not in (None, "none")
+    if reasoning:
+        max_tokens = max(int(max_tokens or 0), THINK_TOKENS.get(effort, THINK_TOKENS["low"]))
+    body = {"model": model, "messages": messages, "max_completion_tokens": max_tokens, "temperature": temperature}
+    if effort:
+        body["reasoning_effort"] = effort
+    if schema:
+        body["response_format"] = {"type": "json_schema",
+                                   "json_schema": {"name": "result", "schema": schema, "strict": False}}
+    for p in _OPENAI_DROPPED.get(model, ()):
+        body.pop(p, None)
+    if "reasoning_effort" not in body:            # 추론 수준을 못 정하는 모델 = 기본 추론 → 토큰이 모자라 빈 답이 되지 않게
+        body["max_completion_tokens"] = max(body["max_completion_tokens"], THINK_TOKENS["low"])
+        reasoning = True
+    to = timeout or (180 if reasoning else 60)
+    for _ in range(len(body)):
+        try:
+            data = with_retry(lambda: _post_openai("/chat/completions", body, timeout=to),
+                              timeout_tries=2 if reasoning else None)
+            break
+        except HcxError as e:
+            if e.http != 400 or e.param not in body or e.param in _OPENAI_FIXED:
+                raise
+            body.pop(e.param)
+            _OPENAI_DROPPED.setdefault(model, set()).add(e.param)
+            if e.param == "reasoning_effort":
+                body["max_completion_tokens"] = max(body["max_completion_tokens"], THINK_TOKENS["low"])
+    else:
+        raise HcxError(400, "-", f"{model}: 거부된 인자를 빼도 호출 실패")
+    choice = (data.get("choices") or [{}])[0]
+    txt = (choice.get("message") or {}).get("content") or ""
+    if not schema:
+        return txt
+    out = parse_json(txt)
+    if with_thinking and isinstance(out, dict):
+        out["_thinking"] = ""                          # Chat Completions 는 추론 글을 돌려주지 않음
+        out["_finish"] = choice.get("finish_reason") or ""
     return out
 
 
