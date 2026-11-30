@@ -7,7 +7,7 @@
 #
 # 비우면 .env 의 HCX_MODEL (없으면 HCX-007) — 기존 동작
 # 임베딩(dense 색인·캐시)은 모델과 상관없이 HCX 를 쓴다
-chat_model: "gpt-6.1-terra"
+chat_model: ""
 
 openai:
   # chat(thinking=...) 를 주지 않은 호출의 추론 수준. "none" = 추론 없음 (기존 HCX 기본과 같게)
