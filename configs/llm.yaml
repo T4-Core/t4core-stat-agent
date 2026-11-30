@@ -1,0 +1,15 @@
+# 대화 모델 선택 (backend/core/llm.py) — chat_model 한 줄만 바꾸면 HCX ↔ GPT 가 바뀐다
+#
+#   HCX : HCX-007 · HCX-005 …        키 = .env 의 HCX_API_KEY
+#   GPT : 이름이 gpt 로 시작하면 OpenAI 로 보냄   키 = .env 의 OPENAI_API_KEY (주소를 바꿀 때만 OPENAI_BASE_URL)
+#         후보: GPT-6.2sol · GPT-6.1Terra · GPT-6.1sol · GPT-6sol · GPT-6luna
+#         → OpenAI 콘솔(Models)에 적힌 모델 ID 를 글자 그대로 쓴다 (대소문자·하이픈 포함, 코드는 바꾸지 않고 보냄)
+#
+# 비우면 .env 의 HCX_MODEL (없으면 HCX-007) — 기존 동작
+# 임베딩(dense 색인·캐시)은 모델과 상관없이 HCX 를 쓴다
+chat_model: ""
+
+openai:
+  # chat(thinking=...) 를 주지 않은 호출의 추론 수준. "none" = 추론 없음 (기존 HCX 기본과 같게)
+  # 모델이 이 값을 거부하면 빼고 다시 부른다 (그 모델의 기본 추론 — 느려지고 토큰이 늘어남)
+  reasoning_effort: "none"
