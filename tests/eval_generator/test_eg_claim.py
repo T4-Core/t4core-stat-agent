@@ -141,7 +141,8 @@ def test_bracket_label_copied_from_question_is_not_citation():
     q = Question.model_validate({"id": "S06", "question": "[합성 자료 검증] 가상 인구는?", "citation_labels": ["E1"]})
     r = run([REC], [LIST], "[합성 자료 검증] 가상 인구는 934만 명입니다 [E2].", question=q.question, method="template")
     f, = [f for f in m6.visibility_checks(q, r) if f.code == "invisible_citation"]
-    assert f.detail["labels"] == ["E2", "합성 자료 검증"] and "E2" in f.message and "합성" not in f.message
+    # [CHANGED] 이전: labels 에 질문의 '합성 자료 검증' 도 담겼다. 이제 라벨 형식 토큰이 없는 대괄호는 인용이 아니다
+    assert f.detail["labels"] == ["E2"] and "E2" in f.message and "합성" not in f.message
 
 
 def test_ratio_claim_is_not_matched_to_pp_without_display():

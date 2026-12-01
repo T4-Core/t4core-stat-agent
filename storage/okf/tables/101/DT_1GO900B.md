@@ -96,6 +96,12 @@ x-t4-table:
   items:
   - {id: T1, name: 고령자, unit: 명}
   - {id: T2, name: 고령자가구, unit: 가구}
+x-t4-summary:
+  text: 1990년 자료로 시도별 65세 이상 인원(명)과 고령자가구 수(가구)를 세대 구성과 자가·전세 등 점유 형태로 나눈다. 외국인은 제외한다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:48+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 시도/세대구성/점유형태별 고령자인구(65세이상)
 

@@ -17,6 +17,9 @@ python -m backend.rag.okf <명령>
   assist    [개념 경로 …] [--no-hcx] [--force]  _inbox 초안(경로 없으면 전부)에 정의 채우기 + HCX 제안
   verify    <개념 경로> [--to 영역/영어-이름] [--alias 표현 …] [--by 이름]
                                               사람이 확인 → status stable + 승인 (draft 별칭 포함) · --to: _inbox 에서 옮김
+  describe  export [--out 파일] [--all]        정의(KOSIS 주석)도 설명도 없는 표의 사실 → jsonl (설명을 쓸 입력)
+            apply <jsonl …> [--review 파일] [--by 이름]
+                                              검사(길이 · 일상어 · 사실에 없는 숫자) 통과한 설명 → 표 파일 x-t4-summary
 """
 from __future__ import annotations
 
@@ -33,7 +36,7 @@ def main(argv=None):
         pass
     ap = argparse.ArgumentParser(prog="python -m backend.rag.okf")
     ap.add_argument("cmd", choices=["tables", "lint", "build", "show", "use", "migrate", "pending", "approve", "drafts",
-                                    "verify", "assist"])
+                                    "verify", "assist", "describe"])
     ap.add_argument("args", nargs="*")
     ap.add_argument("--profiles", default=None, help="정규화 프로필 폴더 (기본 VIEW_OUT_DIR/profiles)")
     ap.add_argument("--bundle", default=None, help="번들 폴더 (기본 storage/okf)")
@@ -59,6 +62,7 @@ def main(argv=None):
     ap.add_argument("--hcx", action="store_true", help="drafts --write: HCX 제안까지 (정의 · 별칭 판정 · 헷갈리는 말)")
     ap.add_argument("--no-hcx", action="store_true", help="assist: 표에서 정의만 채움 (HCX 안 부름)")
     ap.add_argument("--force", action="store_true", help="build: 검사 오류가 있어도 빌드 · assist: 판정한 것도 다시")
+    ap.add_argument("--review", default=None, help="describe apply: 검수 jsonl {tbl_id, verdict(ok|fix|reject), …} — ok 만 씀")
     ap.add_argument("--to", default=None, help="verify: 옮길 자리 concepts/<영역>/<영어-이름> (예: population/birth)")
     a = ap.parse_args(argv)
 
@@ -153,6 +157,27 @@ def main(argv=None):
             for cid, text, st in D.write_drafts(bundle, drafts, a.min_support, hcx=a.hcx):
                 print(f"  {cid} · {text} · {st}")
             print("→ 초안을 고친 뒤 python -m backend.rag.okf verify <개념 경로> --to <영역/영어-이름> → lint → build")
+        return
+    if a.cmd == "describe":
+        from backend.rag.okf import describe as D
+        what, files = (a.args or ["export"])[0], a.args[1:]
+        if what == "export":
+            dst = Path(a.out or "okf_describe_facts.jsonl")
+            print(f"표 {D.export(bundle, dst, all_tables=a.all)}개 → {dst}")
+            return
+        rows = [json.loads(x) for f in files for x in Path(f).read_text(encoding="utf-8").splitlines() if x.strip()]
+        review = None
+        if a.review:
+            review = {}
+            for x in Path(a.review).read_text(encoding="utf-8").splitlines():
+                if x.strip():
+                    r = json.loads(x)
+                    review[str(r["tbl_id"])] = r
+        res = D.apply(bundle, rows, by=a.by or "draft:describe/1", review=review)
+        print(f"설명 {res['applied']}개 씀 · 뺀 것 {len(res['rejected'])}개")
+        for r in res["rejected"][:30]:
+            print(f"    {r['tbl_id']}: {'; '.join(r['why'])}")
+        print("→ python -m backend.rag.okf build 로 반영")
         return
     if a.cmd == "assist":
         from backend.rag.okf import assist as A

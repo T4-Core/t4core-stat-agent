@@ -64,6 +64,12 @@ x-t4-table:
   - {id: T12, name: 여자, unit: 명}
   symbols:
     '-': {count: 1289, meaning: 해당 숫자 없음}
+x-t4-summary:
+  text: 1995년 시도별 65세 이상 내국인(명)을 성별, 가구의 세대 구성 및 취업 상태에 따라 집계한다. 같은 세대 구성에서 일을 한 사람의 인원을 볼 수 있다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T15:13:52+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T15:13:49+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 시도/세대구성/성/취업상태별(65세 이상) 고령자인구
 

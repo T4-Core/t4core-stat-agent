@@ -6,10 +6,33 @@
 import re
 import time
 
+from backend.agent.index_scale import SCALE_NAME, index_scale
+
 from .chart_type_llm import hcx_chat
 from .chart_type_rules import (
-    DATA_SCOPE, INTENT_TO_MEASURE, MEASURE_CHOICES, MEASURE_KEYWORDS, MEASURES, OUT_OF_SCOPE,
+    DATA_SCOPE, INTENT_TO_MEASURE, MEASURE_CHOICES, MEASURE_KEYWORDS, MEASURES, OUT_OF_SCOPE, RAW_VALUE_PATTERN,
 )
+
+_RAW_VALUE = re.compile(RAW_VALUE_PATTERN)
+TREND_INTENT = "추이"
+# [NEW 11-28] '○○ 추이' 에서 ○○ 가 이 계산이면 measure 는 ○○ (비중 추이 → share). 증감 · 합계 · 순위는 넣지 않는다
+#   ('총인구 추이' 의 '총' 이 합계로, '증감 추이' 가 증감 막대로 바뀌지 않게 — 이전 동작 그대로)
+TREND_MEASURES = ("share", "growth_rate", "index")
+
+
+def _trend_measure(text, query_bundle):
+    """'추이' 앞의 계산 → (measure, 근거) | None. 재작성 → 원 질문 → intent 순서로 본다 (각각 하나로 정해질 때만).
+    [CHANGED 11-28] 재작성이 '비중' 을 지웠다: '최근 5년 서울 출생아수가 전국에서 차지하는 비중 추이를 레이더차트로' →
+    '2021~2025년 서울특별시 전국 출생아수 시점별 추이' (intent '구성비'). 재작성만 보면 원값 추이가 됐다"""
+    for where, src in (("재작성", text), ("원 질문", query_bundle.get("original"))):
+        hits = [h for h in keyword_hits(src or "") if h in TREND_MEASURES]
+        if len(hits) == 1:
+            return hits[0], f"{where} 의 {hits[0]}"
+    raw = query_bundle.get("intent") or []
+    intents = {INTENT_TO_MEASURE.get(i) for i in ([raw] if isinstance(raw, str) else raw)} & set(TREND_MEASURES)
+    if len(intents) == 1:
+        return intents.pop(), "intent"
+    return None
 
 
 def _ns(s):
@@ -42,13 +65,24 @@ def keyword_hits(text):
 def decide_measure_rule(sub_question, query_bundle):
     """규칙으로 measure 판단 (재작성 질문만 봄). 반환: (measure, 확신 여부, 근거, 힌트)
     확신이 없으면 measure는 None으로 비워 두고 LLM이 채운다.
-    순서: ① 하위질문 끝 키워드 → ② rewritten 끝 키워드 → ③ intent 필드 → ④ 일반 키워드 → ⑤ 못 찾음"""
+    순서: ⓪ 원 질문의 지수 환산 표현 · 원값 그대로 → ① 하위질문 끝 키워드 → ② rewritten 끝 키워드 → ③ intent 필드 → ④ 일반 키워드 → ⑤ 못 찾음"""
+    # ⓪ [NEW 11-27] 원 질문의 지수 환산 표현 ('최소=0·최대=100 지수로 환산' · '월평균=100'). 재작성 질문에서는 사라져
+    #   값 조회(raw) · 증감률로 분류됐다 (레이더 20선 R01 · R10). 모듈 3 이 같은 표현으로 환산 방식을 정한다 (backend/agent/index_scale.py)
+    if scale := index_scale(query_bundle.get("original")):
+        return "index", True, f"원 질문의 지수 환산 표현 ({SCALE_NAME[scale]})", []
+    # [NEW 11-27] 원 질문이 '원값 그대로' · '지수가 아닌 원값' → raw. 재작성이 '… 추이 증감' 으로 바꿔 증감(change)으로 분류됐다 (레이더 20선 19 · 20번)
+    if m := _RAW_VALUE.search(str(query_bundle.get("original") or "")):
+        return "raw", True, f"원 질문 '{m.group(0)}' → 원값", []
     # ①② 재작성 질문 끝의 INTENTS 키워드
     for name, text in (("sub_question 끝", sub_question), ("rewritten 끝", query_bundle.get("rewritten"))):
         kw = end_intent(text)
         if kw:
             if INTENT_TO_MEASURE[kw] is None:            # 예: '범위 밖' → LLM이 확인
                 return None, False, f"{name} '{kw}' → LLM 확인", [kw]
+            # [NEW 11-28] '비중 추이' · '증감률 추이' · '지수 추이' 의 '추이' 는 보여 주는 방식(시간 흐름)이고 값은 앞의 계산이다.
+            #   '최근 5년 서울 출생아수가 전국에서 차지하는 비중 추이' 가 원값(raw) 추이로 나와 비중 대신 출생아수를 그렸다
+            if kw == TREND_INTENT and (trend := _trend_measure(text, query_bundle)):
+                return trend[0], True, f"{name} '{kw}' + {trend[1]} → {trend[0]}", []
             return INTENT_TO_MEASURE[kw], True, f"{name} '{kw}'", []
 
     # ③ QueryBundle의 intent 필드 (INTENTS와 같은 값). 하나로 정해질 때만 확신

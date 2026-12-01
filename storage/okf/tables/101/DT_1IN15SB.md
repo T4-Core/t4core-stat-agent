@@ -30,6 +30,12 @@ x-t4-table:
   - {id: T00, name: 인구, unit: 명}
   symbols:
     X: {count: 7273, meaning: 비밀보호를 위해 공표하지 않음}
+x-t4-summary:
+  text: 시군구에서 성씨와 본관별 인원(명)을 제공한다. 같은 성씨의 전체와 본관별 인원은 구분되며 남녀 항목은 따로 없다.
+  terms: [본관별 인원]
+  by: draft:describe/1
+  at: '2026-12-01T12:01:47+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 성씨ㆍ본관별 인구 - 시군구
 

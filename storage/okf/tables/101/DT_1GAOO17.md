@@ -53,6 +53,12 @@ x-t4-table:
   - {id: T5, name: 사용방수 4, unit: 가구}
   - {id: T6, name: 사용방수 5, unit: 가구}
   - {id: T7, name: 사용방수 6개이상, unit: 가구}
+x-t4-summary:
+  text: 행정구역과 자가·전세 등 점유 형태, 가구원 수를 교차해 일반가구 수(가구)를 센다. 사용하는 방 개수별 가구 수가 별도로 있다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:51+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 행정구역/점유형태/가구원수/사용방수별 총조사가구(일반가구)
 

@@ -49,6 +49,12 @@ x-t4-table:
   - {id: T20, name: 여자, unit: 명}
   symbols:
     X: {count: 1975, meaning: 비밀보호를 위해 공표하지 않음}
+x-t4-summary:
+  text: 시도별 내국인 수(명)를 성씨와 본관별로 나눈다. 같은 성씨 안의 본관별 인원과 각 본관의 남녀 인원을 확인할 수 있다.
+  terms: [본관별 인원]
+  by: draft:describe/1
+  at: '2026-12-01T12:01:47+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 직접 읽음}
 ---
 # 성별 및 성씨ㆍ본관별 인구 - 시도
 

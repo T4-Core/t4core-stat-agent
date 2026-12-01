@@ -246,6 +246,15 @@ _TOKEN = re.compile(r"\{([\w\-]+(?:\.[\w\-]+)*)\}")
 _POINT_TOKEN = re.compile(r"^(?P<step>[\w\-]+?)(?:\.(?P<kind>r|in)(?P<n>\d+))?(?:\.abs)?$")
 _SCALES = (1, 100, 0.01, 1e3, 1e-3, 1e4, 1e-4, 1e6, 1e-6, 1e8, 1e-8)     # 표시 배율 (천명 · 만 명 · % ↔ 비율)
 _CITE = re.compile(r"\[([^\[\]]{1,80})\]")
+_LABEL = re.compile(r"[A-Z]+\d+")                  # 근거 라벨 형식 (E1 …)
+
+
+def cited_labels(text: str) -> set[str]:
+    """답변의 인용 라벨. 대괄호 묶음 중 라벨 형식 토큰이 하나라도 있는 묶음만 인용으로 보고, 그 묶음의 토큰을 모두 돌려준다.
+    [CHANGED] 이전: 모든 대괄호 묶음 → 템플릿의 '없는 값: ['4세대 이상']' 목록과 머리말 '[질문]' · 차트 제목을 인용으로 판정했다 (eval1484 · 1483 74건).
+    한계: 라벨 형식 토큰이 없는 지어낸 인용('[hidden-record]' 단독)은 잡지 못한다"""
+    groups = [[x.strip() for x in m.group(1).split(",") if x.strip()] for m in _CITE.finditer(text)]
+    return {t for g in groups if any(_LABEL.fullmatch(t) for t in g) for t in g}
 
 
 def shown_tokens(run: dict) -> tuple[set[str] | None, str]:
@@ -331,7 +340,7 @@ def visibility_checks(q: Question, run: dict) -> list[Finding]:
                and not (c.unit == "개" and float(c.value) in counts)]
         out.append(Finding("invisible_citation", "stage1", "M6", not bad, ", ".join(bad), detail={"unsupported": bad}, source=src))
     if q.citation_labels is not None and text:
-        labels = {x.strip() for m in _CITE.finditer(text) for x in m.group(1).split(",") if x.strip()}
+        labels = cited_labels(text)
         # [CHANGED] 이전: labels - citation_labels — 질문에 있던 대괄호 표기('[합성 자료 검증]')를 답변이 되풀이해도 근거 라벨로 셌다 (v2 S06)
         asked = {m.group(1).strip() for m in _CITE.finditer(run.get("question") or q.question or "")}
         bad = sorted(labels - set(q.citation_labels) - asked)

@@ -57,6 +57,12 @@ x-t4-table:
   - {id: T23, name: 사별가구, unit: 가구}
   - {id: T24, name: 이혼가구, unit: 가구}
   - {id: T25, name: 미상가구, unit: 가구}
+x-t4-summary:
+  text: 행정구역과 세대구성마다 가구주의 미혼·배우자 있음·사별·이혼별 일반가구 수(가구)와 가구원 수(명)를 제공한다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:50+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 직접 읽음}
 ---
 # 행정구역/세대구성/가구주의 혼인상태별 총조사가구(일반가구)
 

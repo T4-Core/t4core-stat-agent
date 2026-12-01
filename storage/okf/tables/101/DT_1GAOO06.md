@@ -63,6 +63,12 @@ x-t4-table:
   - {id: T11, name: 10인, unit: 가구}
   - {id: T12, name: 11인이상, unit: 가구}
   - {id: T13, name: 평균가구원수, unit: ''}
+x-t4-summary:
+  text: 행정구역과 부부 등 세대 구성에 따른 일반가구 수(가구)를 센다. 혼자 사는 경우와 여럿이 사는 경우를 가구원 수별로 고를 수 있다.
+  terms: [식구 수별 가구]
+  by: draft:describe/1
+  at: '2026-12-01T12:01:50+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 직접 읽음}
 ---
 # 행정구역/세대구성/가구원수별 총조사가구(일반가구)
 

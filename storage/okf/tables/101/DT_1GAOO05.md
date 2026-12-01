@@ -60,6 +60,12 @@ x-t4-table:
   - {id: T08, name: 대학원 박사, unit: 가구}
   - {id: T09, name: 안다녔음, unit: 가구}
   - {id: T10, name: 미상, unit: 가구}
+x-t4-summary:
+  text: 행정구역 및 세대 구성별 일반가구 수(가구)를 가구주 교육 단계에 따라 나눈다. 대학원 석사 항목도 별도로 확인할 수 있다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:50+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 행정구역/세대구성/가구주의 교육정도별 총조사가구(일반가구)
 

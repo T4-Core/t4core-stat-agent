@@ -22,6 +22,12 @@ x-t4-table:
     - {code: '3', name: 저위}
   items:
   - {id: T10, name: 합계출산율, unit: ''}
+x-t4-summary:
+  text: 전국 합계출산율을 추계 가정(중위·고위·저위)별로 담은 표(1970~2072). 2022년까지는 실적치, 2023년부터는 추계값
+  terms: [출산율 전망, 미래 출산율]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:46+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: 집계 대상과 분류 기준이 근거와 일치합니다.}
 ---
 # 장래 합계출산율 / 전국
 

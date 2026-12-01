@@ -55,6 +55,12 @@ x-t4-table:
   - {id: T17, name: 7가구, unit: 호}
   - {id: T18, name: 8가구, unit: 호}
   - {id: T19, name: 9가구이상, unit: 호}
+x-t4-summary:
+  text: 2000년 시군구별 단독주택 수(호)를 단독주택 종류(일반·다가구), 연건평, 거주가구 수(1가구~9가구이상)로 나눈 표
+  terms: [다가구 주택]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:47+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: 집계 대상과 분류 기준이 근거와 일치합니다.}
 ---
 # 행정구역/연건평/단독주택의 종류/거주가구수별 단독주택(총조사)
 

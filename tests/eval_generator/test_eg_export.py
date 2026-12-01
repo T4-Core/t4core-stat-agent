@@ -76,7 +76,7 @@ def test_md_has_blocks_links_and_quotes():
                 caption="답변 차트 · c1 · 하위 질문 1")
     miss = E.Chart("c2", None, "skipped", reason="no_chart_content", caption="답변 차트 · c2")
     md = E.build_md([("demo", "1", [_item(charts=[c, miss], verdict="보류", first_failure=["M3"], tags=["t1"])])], "T")
-    assert "### A-V · chart · 보류" in md and "First Failure: M3" in md and "태그: t1" in md
+    assert "### A-V · chart · 보류" in md and "실패 검사 관련 모듈: M3" in md and "태그: t1" in md
     assert "**답변 차트 · c1 · 하위 질문 1**" in md and "![답변 차트 · c1 · 하위 질문 1](assets/demo/A-V_c1.png)" in md
     assert "- 답변 차트 · c2: 없음 (skipped, no_chart_content)" in md
     assert "> 줄1\n>\n>\n> 줄2" in md or "> 줄1" in md

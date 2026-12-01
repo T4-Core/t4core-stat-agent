@@ -95,6 +95,31 @@ def domain_terms(question, lex):
     return list(dict.fromkeys(out))
 
 
+def from_question(value, question):
+    """값이 질문에 있는 말로만 되어 있는가 — 낱말(두 글자 이상)마다 질문 안에 있어야 함 ('이주배경 내국인' ← '이주배경을 가진
+    내국인'). 재작성이 지어낸 말('재혼율')은 아님"""
+    words = [w for w in re.findall(r"[0-9A-Za-z가-힣]+", str(value or "")) if len(w) >= 2]
+    q = norm(question)
+    return bool(words) and all(norm(w) in q for w in words)
+
+
+# 통계를 달라는 일반어 — 화면에서 조건만 고른 질문('서울 통계 보여줘')에 붙는 말
+STAT_REQUEST_RE = re.compile(r"통계|자료|현황|데이터|수치")
+DEFINITION_RE = re.compile(r"뜻|의미|정의|뭐야|무엇인가|란\s*무엇")
+
+
+def condition_request(question, today=None):
+    """조건(지역·시점)만 있는 통계 요청인가 → 코드가 찾은 슬롯 이름 목록 (아니면 [])
+    HCX 가 '범위 밖' 으로 판정해도 끝내지 않고 빠진 대상을 되묻는다. 용어 뜻을 묻는 질문은 제외"""
+    if not STAT_REQUEST_RE.search(question or "") or DEFINITION_RE.search(question or ""):
+        return []
+    from datetime import date
+
+    from backend.rag.query_analyzer.extract import rule_extract
+    _, found, _ = rule_extract(question, _as_date(today) or date.today())
+    return [k for k in ("지역", "시점") if found.get(k)]
+
+
 # table_terms 에서 근거로 치지 않는 말 — 보여 주는 방식 요청 · 어디에나 붙는 일반어
 SCOPE_STOP = {"그려줘", "그려", "보여줘", "보여", "알려줘", "알려", "그래프", "원그래프", "막대그래프", "꺾은선그래프", "차트",
               "도표", "표로", "시각화", "통계", "자료", "데이터", "현황", "조사", "결과", "수치", "정보", "궁금해", "싶어"}
@@ -177,6 +202,41 @@ def region_shaped(v):
     t = str(v or "").split()[-1] if str(v or "").split() else ""
     return bool(REGION_SHAPE.match(t)) and not NOT_REGION.search(t) and t not in NOT_REGION_WORDS \
         and not re.search(r"(?:가구|주택|인구|세대|건수|명수|호수|평균|비율|이동|전입|전출|혼인|이혼|출생|사망)", t)
+
+
+def _region_term(term, raw, lex):
+    """질문 속 표현이 지역 이름인가 — 대상 보충에서 뺀다 ('서울 통계' 의 '서울' 은 성씨본관 분류 값과 같지만 지역)
+    시도 이름·줄임말, 지역 칸 값의 일부, 값 사전에서 지역으로 접지되는 지역 모양 이름"""
+    from backend.rag.ingestion.normalize import std_geo_name
+    from backend.rag.query_analyzer.extract import norm_sido
+    if norm_sido(term):
+        return True
+    t = norm(term)
+    if t and any(t in norm(v) for k in REGION_SLOTS for v in raw.get(k) or []):
+        return True
+    rg = lex.best(std_geo_name(term), "지역") if region_shaped(term) else None
+    return bool(rg and rg.grounded)
+
+
+# 빠짐 검사에서 빼는 말 — 시점·범위·요청어 (검색어가 아님)
+WORD_CHECK_STOP = {"요즘", "최근", "지금", "현재", "최신", "작년", "올해", "금년", "우리나라", "전국", "정도", "모두", "전체",
+                   "얼마", "얼마나", "기준", "가운데", "중", "수", "명", "건", "가구", "호"}
+
+
+def missing_question_words(question, text, raw, lex, limit=3):
+    """빠짐 검사 (settings.question_word_check): 질문의 명사(두 글자 이상) 중 슬롯 값·검색 문장 어디에도 없는 것 → [낱말]
+    지역 이름 · 시점·요청어 · 숫자는 뺌. 검색 문장에만 붙이고 필터에는 넣지 않음 (근거 확인 전의 말이므로)"""
+    from backend.rag.okf.drafts import morphs
+    vals = [str(v) for vs in (raw or {}).values() for v in (vs if isinstance(vs, (list, tuple)) else [vs])]
+    have = norm(" ".join([text or "", *vals]))
+    out = []
+    for form, _, _, tag in morphs(question, tags=True):
+        if not tag.startswith("NN") or len(form) < 2 or form in WORD_CHECK_STOP or form in SCOPE_STOP:
+            continue
+        if norm(form) in have or _region_term(form, raw or {}, lex):
+            continue
+        out.append(form)
+    return list(dict.fromkeys(out))[:limit]
 
 
 def fix_region_slots(raw, lex):
@@ -333,6 +393,9 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
             elif words:
                 state = rule_state(question, today, "범위 밖 판정을 뒤집음 (표 이름·열 이름)")
                 notes.append(f"재작성 모듈은 '범위 밖' 이라 했지만 질문 낱말 {words[:5]} 이(가) 수집된 표 이름·열 이름에 있어 검색함")
+        elif is_out_of_scope(state["bundle"]) and (slots := condition_request(question, today)):  # strict: 끝내지 않고 되묻기
+            state = rule_state(question, today, "범위 밖 판정을 뒤집음 (조건만 있는 통계 요청)")
+            notes.append(f"재작성 모듈은 '범위 밖' 이라 했지만 통계 요청에 조건 {slots} 이 있어 빠진 칸을 되물음")
         if not state.get("hcx_ok", True):
             notes.append(f"HCX 슬롯 추출 실패 → 코드 추출 값만 사용: {state.get('hcx_error')}")
         st.output = {"rewritten": state["bundle"].get("rewritten"), "raw_slots": state["raw_slots"],
@@ -368,6 +431,7 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
                 if swapped:
                     state = refresh_rewritten({**state, "raw_slots": raw, "sub_slots": sub_slots}, raw)
                     notes.append(f"재작성 대상이 질문에 없어 원문 표현으로 바꿈: {swapped}")
+    demoted = []  # 지웠지만 질문의 말로만 된 값 → 검색 문장에만 (settings.vocab_demote_text)
     if getattr(s, "vocab_check", "off") != "off":
         with tr.step("근거 없는 값 지우기 (정규 어휘 사전: 표 항목·분류 코드)", mode=s.vocab_check, slots=s.vocab_slots) as st:
             raw, sub_slots, vlog = vocab_prune(raw, state["sub_slots"], question, idx, lex, s, selections)
@@ -377,6 +441,8 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
                 state = refresh_rewritten({**state, "raw_slots": raw, "sub_slots": sub_slots}, raw)
             if s.vocab_check == "drop":
                 notes += [f"[어휘] {m}" for m in describe(vlog)]
+                if getattr(s, "vocab_demote_text", False):
+                    demoted = [r["value"] for r in vlog if r["verdict"] == "drop" and from_question(r["value"], question)]
             else:
                 notes += [f"[어휘·기록만] [{r['slot']}] '{r['value']}' ({r['verdict']}): {r['why']}"
                           for r in vlog if r["verdict"] != "keep"]
@@ -398,7 +464,8 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
         with tr.step("대상 보충 (질문 문장 × CSV 값 사전)", min_alias_len=s.min_alias_len) as st:
             times = " ".join(str(t) for t in raw.get("시점") or [])
             found = [(k, v, n) for k, v, n in lex.scan(question)
-                     if n and not _numeric(k) and not _numeric(v) and norm(k) not in norm(times)]
+                     if n and not _numeric(k) and not _numeric(v) and norm(k) not in norm(times)
+                     and not _region_term(k, raw, lex)]
             if found:
                 raw = {**raw, "지표": list(dict.fromkeys(v for _, v, _ in found))}
                 notes.append(f"재작성 모듈이 대상·지표를 내지 않아 질문 속 CSV 표현으로 채움: {[(k, v) for k, v, _ in found]}")
@@ -482,6 +549,16 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
                     if sf is not None and own:
                         sf["원문표현"] = own
                 notes.append(f"원문 표현 보충 (슬롯에 없던 CSV 표현): {qterms}")
+        if demoted:  # 필터로는 못 쓰는 값(사전에 없음)이지만 질문의 말 → 검색어로는 남김
+            add = [v for v in dict.fromkeys(demoted) if norm(v) not in norm(text)]
+            if add:
+                text = " ".join([text, *add]).strip()
+                notes.append(f"지운 값을 검색 문장에 남김 (필터에는 없음): {add}")
+        if getattr(s, "question_word_check", False):
+            miss = missing_question_words(question, text, raw, lex)
+            if miss:
+                text = " ".join([text, *miss]).strip()
+                notes.append(f"빠짐 검사: 슬롯·검색 문장에 없던 질문 낱말 {miss} → 검색 문장에 (필터에는 없음)")
         vb["search_text"] = text
         if getattr(s, "role_units", False):  # 분모·조건 단위
             from backend.rag.query_analyzer.roles import add_role_units

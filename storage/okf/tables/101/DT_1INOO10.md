@@ -72,6 +72,12 @@ x-t4-table:
   - {path: /tables/101/DT_1IN0514.md, rel: 지역 수준판}
   - {path: /tables/101/DT_1IN3012.md, rel: 같은 무리}
   - {path: /tables/101/DT_1IN3513.md, rel: 같은 무리}
+x-t4-summary:
+  text: 2000년 자료로 국적과 연령에 해당하는 외국인 수(명)를 남녀별로 센다. 중국의 조선족과 영아 연령 항목도 따로 구분한다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:46+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 직접 읽음}
 ---
 # 국적/성/연령별 외국인
 

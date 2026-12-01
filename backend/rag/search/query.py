@@ -64,6 +64,7 @@ class QueryView:
     want_sex: bool = False
     axis: str | None = None  # '시군구별'·'읍면동 단위' → 그 수준의 지역 분류가 있는 표
     move: dict | None = None  # 인구 이동의 범위·방향 (movement.question_move)
+    latest: bool = False  # '요즘·최근' 처럼 연도 없이 최신을 원함 (쿼리 모듈 시점요청=최신, settings.recent_as_latest)
 
 
 def _term_index():
@@ -134,6 +135,7 @@ def parse_question(question, filters=None, today=None, region_dict=None) -> Quer
             years.add(today.year + d)
     years |= {int(y) for y in f.get("시점") or [] if str(y).isdigit()}
     v.years = sorted(y for y in years if y not in v.cohort)
+    v.latest = not v.years and "최신" in (f.get("시점요청") or [])
     if re.search(r"분기", q) or QUARTER_RE.search(q):
         v.cycle.add("Q")
     if re.search(r"상반기|하반기|반기", q):  # 반기 값은 월·분기 자료로 계산

@@ -54,6 +54,12 @@ x-t4-table:
   - {id: T11, name: 고령자 남자, unit: 명}
   - {id: T12, name: 고령자 여자, unit: 명}
   - {id: T20, name: 고령자 가구, unit: 가구}
+x-t4-summary:
+  text: 1995년 자료로 시도에서 65세 이상 남녀 인원(명)과 고령자가구 수(가구)를 점유 형태와 거처별로 센다. 외국인과 특별조사구 인구는 제외한다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:49+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 시도/점유형태/거처의종류별(65세이상)
 

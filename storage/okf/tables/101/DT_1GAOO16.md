@@ -46,6 +46,12 @@ x-t4-table:
   - {id: T41, name: 식당수 0, unit: 가구}
   - {id: T42, name: 식당수 1, unit: 가구}
   - {id: T43, name: 식당수 2 이상, unit: 가구}
+x-t4-summary:
+  text: 행정구역과 식구 수별 일반가구 수(가구)를 센다. 방 수를 합산한 항목 대신 침실·거실·식당을 용도별 개수로 구분한다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:49+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 직접 읽음}
 ---
 # 행정구역/가구원수/거실수,식당수,침실수별 총조사가구(일반가구)
 

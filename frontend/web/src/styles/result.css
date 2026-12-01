@@ -5,7 +5,8 @@
 .result-card { position: absolute; display: flex; flex-direction: column; border: 1px solid var(--line-200); border-radius: 22px; background: #fff; }
 .viz-card { left: 55.44px; top: 179.46px; width: 467.3px; height: 547px; padding: 22.6px; }
 .answer-card { left: 917.6px; top: 179.46px; width: 467px; height: 547.6px; padding: 22.6px 24.6px; }
-.result-sloth { position: absolute; left: 563px; top: 245px; width: 331px; height: 367px; object-fit: contain; }
+/* 두 카드 사이 빈 곳의 정가운데(가로 720px · 세로 453px)에 중심을 두고, 가운데 기준으로 1.1배 키웁니다. */
+.result-sloth { position: absolute; left: 554.7px; top: 269.6px; width: 331px; height: 367px; object-fit: contain; transform: scale(1.1); transform-origin: 50% 50%; }
 .card-head { display: flex; align-items: center; gap: 10px; height: 34px; }
 .card-head h2 { color: var(--text-900); font-size: 16px; font-weight: 600; }
 .grow { flex: 1; }
