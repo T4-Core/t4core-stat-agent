@@ -50,6 +50,12 @@ x-t4-table:
   - {id: T21, name: 200-249, unit: 호}
   - {id: T22, name: 250-299, unit: 호}
   - {id: T23, name: 300이상, unit: 호}
+x-t4-summary:
+  text: 1995년 시도별 단독주택 수(호)를 연건평(7평미만~)과 대지면적(10평미만~)으로 나눈 표. 빈집 제외
+  terms: [단독주택 대지 평수]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:46+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: 집계 대상과 분류 기준이 근거와 일치합니다.}
 ---
 # 시도/연건평/대지면적별 단독주택
 

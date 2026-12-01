@@ -88,6 +88,12 @@ x-t4-table:
     - {code: '1905', name: 49세}
   items:
   - {id: T10, name: 연령별 출산율, unit: ''}
+x-t4-summary:
+  text: 시도별 장래 연령별 출산율(각세)과 합계출산율(TFR)을 추계 가정(중위·고위·저위)별로 담은 추계 표(2022~2052)
+  terms: [지역별 출산율 전망]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:46+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: 집계 대상과 분류 기준이 근거와 일치합니다.}
 ---
 # 장래 연령별 출산율/시도
 

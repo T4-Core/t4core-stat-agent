@@ -35,6 +35,12 @@ x-t4-table:
     examples: [0세, 1세, 2세, 3세, 4세, 5세, 6세, 7세]
   items:
   - {id: T10, name: 사망률, unit: ''}
+x-t4-summary:
+  text: 전국 장래 사망률을 성·각세 연령과 추계 가정(중위·고위·저위)별로 담은 추계 표(2022~2072). 사망자 수가 아니라 율
+  terms: [미래 사망률]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:46+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: 집계 대상과 분류 기준이 근거와 일치합니다.}
 ---
 # 장래 성 및 연령별 사망률 / 전국
 

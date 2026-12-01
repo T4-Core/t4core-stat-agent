@@ -54,6 +54,12 @@ x-t4-table:
   - {id: T11, name: 고령자 남자, unit: 명}
   - {id: T12, name: 고령자 여자, unit: 명}
   - {id: T20, name: 고령자 가구, unit: 가구}
+x-t4-summary:
+  text: 시도에서 60세 이상 남녀 인원(명)과 고령자 거주 가구 수(가구)를 자가·전세 등 점유 형태와 거처의 종류로 교차해 센다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:49+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 시도/점유형태/거처의종류별 고령자 및 고령자거주가구(60세이상)
 

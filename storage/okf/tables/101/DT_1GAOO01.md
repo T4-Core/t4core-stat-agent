@@ -40,6 +40,12 @@ x-t4-table:
   - {id: T520, name: 외국인가구원, unit: 명}
   - {id: T521, name: 외국인가구원-남, unit: 명}
   - {id: T522, name: 외국인가구원-여, unit: 명}
+x-t4-summary:
+  text: 행정구역별 전체 및 일반가구 등 유형별 가구 수(가구)와 그 가구의 가구원 수(명)를 함께 제공한다. 가구원은 남녀로 나뉜다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:51+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 행정구역별 총조사가구 및 가구원
 

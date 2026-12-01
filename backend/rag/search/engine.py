@@ -16,6 +16,7 @@ import copy
 import re
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -48,6 +49,9 @@ DEFAULTS = {
              "sub_named": 1.0, "sub_level": 0.85, "sub_miss": 0.25, "sido_miss": 0.45, "axis_miss": 0.4,
              "age_miss": 0.5, "sex_miss": 0.65, "survey_hit": 1.35, "extra_dim": 0.12, "extra_dim_floor": 0.6,
              "latest_from": None,
+             # 최신 요청(QueryView.latest)일 때만: 마지막 연도가 stale_far_from 보다 이른 표는 stale 대신 stale_far
+             # ('요즘 4인 가구' 에 2005년 한 해짜리 표가 1위로 오르던 문제). None = latest_from - 1 (2026 기준 2023 까지는 stale)
+             "stale_far": 0.2, "stale_far_from": None,
              # 주기: 분기를 물었는데 분기가 없고 월만 있음(계산으로 얻음) → cycle_derived (반기 ← 분기·월도 같음)
              "cycle_derived": 0.9,
              # 인구 이동 범위·방향 (movement.py): 묻는 이동이 표에 없음 → move_miss · 전출지×전입지 행렬로 계산 가능 → move_derived
@@ -110,10 +114,14 @@ DEFAULTS = {
 
 
 def load_settings(overrides=None):
+    """DEFAULTS ← configs/search.yaml (환경변수 SEARCH_CONFIG=경로 로 바꿈 · none 이면 읽지 않음 — 테스트가 내 PC 설정을 따라가지 않게)
+    ← overrides"""
+    import os
     s = copy.deepcopy(DEFAULTS)
     from backend.core.config import CONFIGS_DIR
-    f = CONFIGS_DIR / "search.yaml"
-    if f.exists():
+    env = (os.getenv("SEARCH_CONFIG") or "").strip()
+    f = None if env.lower() == "none" else Path(env) if env else CONFIGS_DIR / "search.yaml"
+    if f is not None and f.exists():
         import yaml
         _merge(s, yaml.safe_load(f.read_text(encoding="utf-8")) or {})
     _merge(s, overrides or {})
@@ -312,8 +320,13 @@ class TableSearch:
                 if c < 1:
                     notes.append(f"시점 {round(c, 2)}")
             elif (f.last_year() or 0) < latest:
-                out[i] *= fz["stale"]
-                notes.append("최신 자료 없음")
+                far = fz.get("stale_far_from") or latest - 1
+                if qv.latest and (f.last_year() or 0) < far:
+                    out[i] *= fz.get("stale_far", fz["stale"])
+                    notes.append(f"최신 자료 없음 ({far}년 이전에 끝남)")
+                else:
+                    out[i] *= fz["stale"]
+                    notes.append("최신 자료 없음")
             if qv.cycle:
                 exact = bool(qv.cycle & f.cycles)
                 ok = exact or ("Q" in qv.cycle and "M" in f.cycles) or ("H" in qv.cycle and (f.cycles & sub_cycle))

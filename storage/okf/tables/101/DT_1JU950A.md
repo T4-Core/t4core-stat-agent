@@ -60,6 +60,12 @@ x-t4-table:
   - {id: T19, name: 1969-1960, unit: 호}
   - {id: T20, name: 1959-1950, unit: 호}
   - {id: T21, name: 1949이전, unit: 호}
+x-t4-summary:
+  text: 1995년 시도별 주택 수(호)를 주택 종류, 연건평, 건축 연도별로 나눈다. 비어 있는 주택은 제외한다.
+  terms: [집 지은 연도별 주택 수]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:47+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: '수정 반영: 사실과 반복 문구를 정리하고 모호한 노후 기준을 없앴습니다.'}
 ---
 # 시도/주택의종류/연건평/건축년도별 주택
 

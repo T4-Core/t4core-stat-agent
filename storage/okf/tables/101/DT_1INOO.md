@@ -34,6 +34,12 @@ x-t4-table:
   - {id: T21, name: 구성비(남자), unit: '%'}
   - {id: T22, name: 구성비(여자), unit: '%'}
   - {id: T30, name: 성비, unit: ''}
+x-t4-summary:
+  text: 외국인을 제외한 행정구역별 인원(명)을 개별 나이·연령대와 남녀로 나눈다. 연령 구성비(%)와 성비를 직접 제공한다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:51+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 행정구역/연령/성별 총조사인구
 

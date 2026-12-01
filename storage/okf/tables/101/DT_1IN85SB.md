@@ -31,6 +31,12 @@ x-t4-table:
   - {id: T2, name: 인구, unit: 명}
   siblings:
   - {path: /tables/101/DT_1INOOSB.md, rel: 같은 무리}
+x-t4-summary:
+  text: 1985년 시군구의 가구 수(가구)와 인구(명)를 성씨 및 본관에 따라 보여준다. 가구 수는 가구주의 성씨와 본관을 기준으로 집계한다.
+  terms: [성씨별 인구]
+  by: draft:describe/1
+  at: '2026-12-01T15:13:52+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T15:13:49+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 행정구역(구시군)/성씨·본관별 가구 및 인구
 

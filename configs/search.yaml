@@ -16,3 +16,13 @@
 # concepts: {enabled: true, path: null, add: 3}                         # 개념 카탈로그 (concepts.py build → <CSV 값 사전>/concepts.json)
 # okf: {enabled: true, value_weight: 0.9}       # OKF 개념의 승인된 별칭 → 그 표의 값 표현 (search/okf_terms.py). 비교: compare --okf off on
 
+
+# LLM 재정렬 켬 — 검색 상위 후보(약 12~19개)만 LLM 이 표 카드를 읽고 다시 줄 세움 (backend/rag/rerank)
+#   커버리지 셋 132문항(질의 분석 HCX 고정): hit@1 검색만 0.530 → 0.720 (엄격), 대체 정답 반영 0.591 → 0.818 · HCX 재정렬보다 유의하게 나음
+#   model 을 꼭 적는다 — 비우면 configs/llm.yaml 의 대화 모델을 쓰고, 재정렬 캐시 키에 모델이 남지 않음
+#   키 = .env 의 OPENAI_API_KEY. 질의 단위마다 1회 호출 (분모 단위는 건너뜀). 실패·빈 답이면 원래 순서 그대로
+llm_rerank:
+  enabled: true
+  model: gpt-6.1-terra
+  okf: true          # 카드에 OKF 정의(KOSIS 주석) · 표 설명 · 질문에 걸린 개념 줄
+  traits: true       # 카드에 후보끼리 다른 성질만 '구분:' 줄 (총괄표·비율·성별·연령·주기·집계 기준)

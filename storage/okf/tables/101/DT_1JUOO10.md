@@ -26,6 +26,12 @@ x-t4-table:
   - {id: T13, name: 연립, unit: 호}
   - {id: T14, name: 다세대, unit: 호}
   - {id: T15, name: 영업용 건물내 주택, unit: 호}
+x-t4-summary:
+  text: 2000년 시군구별 미거주 주택(빈집) 수(호)를 주택 종류(단독·아파트·연립·다세대 등)로 나눈 표
+  terms: [빈집 수, 빈 아파트]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:47+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: 집계 대상과 분류 기준이 근거와 일치합니다.}
 ---
 # 행정구역/주택의 종류별 미거주 주택(빈집)
 

@@ -115,6 +115,12 @@ x-t4-table:
   - {id: T1, name: 인구, unit: 명}
   - {id: T2, name: 남자, unit: 명}
   - {id: T3, name: 여자, unit: 명}
+x-t4-summary:
+  text: 시도별 15세 이상 인원(명)을 연령·혼인상태·교육 단계로 나눠 남녀 인원을 제공한다. 외국인은 집계에서 제외한다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:47+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 시도/성/연령/혼인상태/교육정도별 총조사인구(15세 이상)
 

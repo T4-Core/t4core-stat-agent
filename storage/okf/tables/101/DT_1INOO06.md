@@ -45,6 +45,12 @@ x-t4-table:
   - {id: T41, name: 동수, unit: 개}
   - {id: T42, name: 읍수, unit: 개}
   - {id: T43, name: 면수, unit: 개}
+x-t4-summary:
+  text: 인구 규모 범위에 해당하는 시·구·군과 동·읍·면의 개수(개)를 센다. 각 구간에서 사람 수 대신 지역 수를 보여준다.
+  terms: [동네 개수]
+  by: draft:describe/1
+  at: '2026-12-01T12:01:49+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 인구규모별 행정구역수
 

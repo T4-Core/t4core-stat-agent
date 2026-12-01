@@ -83,6 +83,12 @@ x-t4-table:
   - {id: T20, name: 생존수(명), unit: ''}
   - {id: T30, name: 정지인구(명), unit: ''}
   - {id: T40, name: 기대여명(년), unit: ''}
+x-t4-summary:
+  text: '시도별 장래 생명표: 성·연령별 사망확률, 생존수, 정지인구, 기대여명(년)을 추계 가정(중위·고위·저위)별로 담은 표(2022~2052)'
+  terms: [지역별 기대여명]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:46+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: 집계 대상과 분류 기준이 근거와 일치합니다.}
 ---
 # 장래 생명표/시도
 

@@ -2,7 +2,7 @@
 조건 검증·되묻기 — 필수 슬롯 3개 (시점·지역·대상)
 
   시점 규칙 (configs/pipeline.yaml)
-    - 시점이 비었는데 질문에 '최근·요즘·현재…' → base_year (2026년)
+    - 시점이 비었는데 질문에 '최근·요즘·현재…' → base_year (2026년). recent_as_latest 면 시점을 비움 (표마다 최신 연도)
     - 시점이 비었는데 '추이·변화…' 또는 의도 '추이' → 최근 trend_years 년 (2022~2026년)   ('추이'가 '최근'보다 우선)
     - 시점이 비었는데 비교축이 연도(해끼리 비교: '혼인건수가 가장 적은 해는?') → year_compare_years
         0(기본) = 시점을 비워 둠 → View 가 표의 수록 기간 전체를 씀 (되묻기에서도 시점이 빠졌다고 보지 않음)
@@ -24,7 +24,7 @@ from backend.rag.query_analyzer.grounding import target_tables, target_values
 
 # 질문에 시점이 '명시'됐는가 — 연도·작년·N년 전·최근 N년·월·분기 등. 명시가 없으면 재작성 모듈의 시점 추정('요즘' → 최신 연도)을
 # 설정 규칙('요즘' → base_year, '추이' → 최근 N년)으로 바꿈. '최근 3년'처럼 기간이 명시된 표현은 재작성 모듈 해석을 그대로 둠
-EXPLICIT_TIME_RE = re.compile(r"\d{4}|\d+\s*(?:년|개년)|작년|올해|금년|전년|내년|재작년|지난\s*해|\d+\s*월|분기|반기|"
+EXPLICIT_TIME_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)|\d+\s*(?:년|개년)|작년|올해|금년|전년|내년|재작년|지난\s*해|\d+\s*월|분기|반기|"
                               r"(?:일|이|삼|사|오|육|칠|팔|구|십)\s*년\s*(?:간|전|동안)")
 
 
@@ -34,7 +34,8 @@ def apply_time_rules(raw_slots, question, intents, s):
         return raw_slots, []
     q = re.sub(r"\s+", "", question or "")
     trend = any(w in q for w in s.trend_words) or any(i in s.trend_intents for i in intents or [])
-    recent = next((w for w in s.recent_words if w in q), None)
+    latest_on = getattr(s, "recent_as_latest", False)
+    recent = next((w for w in [*s.recent_words, *(["최신"] if latest_on else [])] if w in q), None)
     prev = raw_slots.get("시점")
     tag = f" (재작성 모듈 추정 {prev} 대신)" if prev else ""
     axis = year_axis(raw_slots, s)
@@ -50,6 +51,9 @@ def apply_time_rules(raw_slots, question, intents, s):
         return ({**raw_slots, "시점": [f"{y}년" for y in yrs]},
                 [f"'{why}' → 최근 {s.trend_years}년 ({yrs[0]}~{yrs[-1]}년){tag}"])
     if recent:
+        if getattr(s, "recent_as_latest", False):  # 연도를 정하지 않고 표마다 최신 연도 (공표가 늦은 표도 후보로)
+            return ({**raw_slots, "시점": [], "시점요청": ["최신"]},
+                    [f"'{recent}' → 시점 없이 각 표의 최신 연도 (최신 공표 기준){tag}"])
         return {**raw_slots, "시점": [f"{s.base_year}년"]}, [f"'{recent}' → {s.base_year}년{tag}"]
     return raw_slots, []
 
@@ -63,7 +67,8 @@ def missing_required(grounded, raw_slots, s):
     """→ [(슬롯, 이유)]"""
     out = []
     whole_period = year_axis(raw_slots, s) and s.year_compare_years <= 0   # 수록 기간 전체를 쓰므로 시점이 없어도 됨
-    if "시점" in s.required_slots and not grounded.get("시점") and not whole_period:
+    latest = "최신" in (raw_slots.get("시점요청") or [])                      # '요즘' 을 일부러 비운 시점 — 되묻지 않음
+    if "시점" in s.required_slots and not grounded.get("시점") and not whole_period and not latest:
         out.append(("시점", "시점이 없음 (연도·'최근'·'추이' 같은 표현이 없음)"))
     if "지역" in s.required_slots and not grounded.get("지역"):
         out.append(("지역", "지역이 없음"))

@@ -84,6 +84,12 @@ x-t4-table:
   - {id: T1, name: 계, unit: 명, total: true}
   - {id: T2, name: 남자, unit: 명}
   - {id: T3, name: 여자, unit: 명}
+x-t4-summary:
+  text: 1990년 시도별 65세 이상 내국인(명)을 성별·직업군 및 일자리에서의 지위로 구분한다. 같은 직업에서 고용원을 두는 사업주와 고용원이 없는 자영자를 나눠 볼 수 있다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T15:13:52+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T15:13:49+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 시도/직업/성/종사상지위 고령자인구(65세이상)
 
