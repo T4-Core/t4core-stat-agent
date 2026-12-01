@@ -13,7 +13,7 @@
   resolve.py    검색 문장 다듬기 · 표 메타 기준 못 맞춘 조건(unmet)
   siblings.py   형제 표 해소 ((계)/(남)/(여) · 전국/시도/시군구판 · 연도판)
   concepts.py   개념 카탈로그 (같은 값을 주는 표 묶음)
-  llm_rerank.py (선택) LLM 재정렬
+  (선택) 재정렬은 backend/rag/rerank (llm.py · ce.py). 예전 이름 llm_rerank.py · ce_rerank.py 는 그 모듈을 가리킴
   tuning/       골든셋 비교 · 가중치 맞추기 · 일상어 사전 캐내기
 """
 from backend.rag.search.engine import TableSearch, get_search, search_fn
