@@ -95,6 +95,14 @@ def domain_terms(question, lex):
     return list(dict.fromkeys(out))
 
 
+def from_question(value, question):
+    """값이 질문에 있는 말로만 되어 있는가 — 낱말(두 글자 이상)마다 질문 안에 있어야 함 ('이주배경 내국인' ← '이주배경을 가진
+    내국인'). 재작성이 지어낸 말('재혼율')은 아님"""
+    words = [w for w in re.findall(r"[0-9A-Za-z가-힣]+", str(value or "")) if len(w) >= 2]
+    q = norm(question)
+    return bool(words) and all(norm(w) in q for w in words)
+
+
 # 통계를 달라는 일반어 — 화면에서 조건만 고른 질문('서울 통계 보여줘')에 붙는 말
 STAT_REQUEST_RE = re.compile(r"통계|자료|현황|데이터|수치")
 DEFINITION_RE = re.compile(r"뜻|의미|정의|뭐야|무엇인가|란\s*무엇")
@@ -402,6 +410,7 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
                 if swapped:
                     state = refresh_rewritten({**state, "raw_slots": raw, "sub_slots": sub_slots}, raw)
                     notes.append(f"재작성 대상이 질문에 없어 원문 표현으로 바꿈: {swapped}")
+    demoted = []  # 지웠지만 질문의 말로만 된 값 → 검색 문장에만 (settings.vocab_demote_text)
     if getattr(s, "vocab_check", "off") != "off":
         with tr.step("근거 없는 값 지우기 (정규 어휘 사전: 표 항목·분류 코드)", mode=s.vocab_check, slots=s.vocab_slots) as st:
             raw, sub_slots, vlog = vocab_prune(raw, state["sub_slots"], question, idx, lex, s, selections)
@@ -411,6 +420,8 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
                 state = refresh_rewritten({**state, "raw_slots": raw, "sub_slots": sub_slots}, raw)
             if s.vocab_check == "drop":
                 notes += [f"[어휘] {m}" for m in describe(vlog)]
+                if getattr(s, "vocab_demote_text", False):
+                    demoted = [r["value"] for r in vlog if r["verdict"] == "drop" and from_question(r["value"], question)]
             else:
                 notes += [f"[어휘·기록만] [{r['slot']}] '{r['value']}' ({r['verdict']}): {r['why']}"
                           for r in vlog if r["verdict"] != "keep"]
@@ -517,6 +528,11 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
                     if sf is not None and own:
                         sf["원문표현"] = own
                 notes.append(f"원문 표현 보충 (슬롯에 없던 CSV 표현): {qterms}")
+        if demoted:  # 필터로는 못 쓰는 값(사전에 없음)이지만 질문의 말 → 검색어로는 남김
+            add = [v for v in dict.fromkeys(demoted) if norm(v) not in norm(text)]
+            if add:
+                text = " ".join([text, *add]).strip()
+                notes.append(f"지운 값을 검색 문장에 남김 (필터에는 없음): {add}")
         vb["search_text"] = text
         if getattr(s, "role_units", False):  # 분모·조건 단위
             from backend.rag.query_analyzer.roles import add_role_units

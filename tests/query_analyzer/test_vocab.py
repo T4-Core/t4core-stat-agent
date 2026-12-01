@@ -267,6 +267,26 @@ def test_analyze_drops_invented_indicator(idx, tmp_path):
     assert {r["value"] for r in step["output"]} == {"재혼율", "초혼"}
 
 
+def test_analyze_demote_keeps_question_words_in_text(idx, tmp_path):
+    """vocab_demote_text: 사전에 없어 지운 값 중 질문의 말로만 된 값('이주배경 부부')은 검색 문장에만 남기고 필터에는
+    넣지 않음 (CSV 표현이 아니라 '원문 표현 보충' 으로도 안 돌아옴). 지어낸 값('재혼율')은 남기지 않음. 기본(끔)은 예전 그대로"""
+    q = "2023년 서울 이주배경을 가진 부부의 혼인 건수"
+    raw = {"시점": ["2023년"], "지역": ["서울"], "지표": ["혼인건수", "재혼율"], "조건": ["이주배경 부부"]}
+    off = _analyze(q, raw, idx, tmp_path)
+    on = _analyze(q, raw, idx, tmp_path, vocab_demote_text=True)
+    assert "이주배경" not in off["search_text"] and not off["view_bundle"]["filters"].get("조건")
+    assert "이주배경 부부" in on["search_text"] and "재혼율" not in on["search_text"]
+    assert not on["view_bundle"]["filters"].get("조건") and on["view_bundle"]["filters"]["지표"] == ["혼인건수"]
+    assert any(n.startswith("지운 값을 검색 문장에 남김") for n in on["notes"])
+
+
+def test_from_question():
+    from backend.rag.query_analyzer.analyze import from_question
+    assert from_question("이주배경 내국인", "이주배경을 가진 내국인 여자는 요즘 몇 명이야?")
+    assert not from_question("재혼율", "2023년 서울 혼인 건수")
+    assert not from_question("", "아무 질문")
+
+
 def test_analyze_log_mode_keeps(idx, tmp_path):
     q = "2023년 서울 혼인 건수"
     a = _analyze(q, {"시점": ["2023년"], "지역": ["서울"], "지표": ["혼인건수", "재혼율"]}, idx, tmp_path, vocab_check="log")
