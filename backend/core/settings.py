@@ -44,6 +44,8 @@ class Settings(BaseModel):
     vocab_check: str = "drop"                    # drop = 지움(지역·성별 값은 그 칸으로 옮김) / log = 기록만 / off
     vocab_slots: list[str] = Field(default_factory=lambda: ["대상", "지표", "조건"])
     vocab_alias_fill: bool = True                # 질문의 별칭('싱글맘') → 정규 이름('모+미혼자녀')을 조건에 더함
+    slot_prompt_mode: str = "strict"             # strict = 지금 프롬프트 / relaxed = 지표를 확신할 때만·내용어 보존·역할·제외·단위 (slots.RELAX_SYS)
+    question_word_check: bool = False            # 질문의 명사 중 슬롯·검색 문장 어디에도 없는 것 → 검색 문장 끝에 (최대 3, 필터에는 없음)
     vocab_demote_text: bool = False              # drop 으로 지운 값 중 질문에 있는 말로만 된 값 → 필터에선 빼고 검색 문장에만 남김
                                                  # ('이주배경 내국인' 이 사전에 없어 지워지면 검색어에서도 사라지던 문제). 기본 끔
     vocab_path: str = ""                         # 비우면 CSV_INDEX_DIR/vocab.json (없으면 CSV 값 사전으로 바로 만듦)

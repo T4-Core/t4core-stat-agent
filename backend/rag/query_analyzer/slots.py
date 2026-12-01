@@ -180,12 +180,27 @@ SLOT_FORMAT = ('[출력 형식] JSON 객체 하나만 출력한다. 다른 설�
                '"sub_questions": [slots와 같은 슬롯 키 + "의도": "값 조회"(문자열 하나)인 객체, ...]}')
 
 
+# 완화 덧붙임 (settings.slot_prompt_mode = relaxed) — 강한 모델이 칸을 억지로 채우지 않고 질문의 뜻을 그대로 옮기게.
+# 위 규칙과 겹치면 이쪽이 이김. 접지·근거 없는 값 지우기 같은 뒤 검증은 그대로 (지어낸 값은 거기서 걸러짐)
+RELAX_SYS = """[덧붙임 — 아래가 위 규칙과 충돌하면 아래를 따른다]
+- 지표: 질문이 세는 것을 통계 용어로 확신할 때만 쓴다. '몇 명이야' 만으로 "인구수" 를, '몇 개' 만으로 "개수" 를 넣지 않는다.
+  확신이 없으면 [] 로 두고 대상에 질문 표현을 그대로 둔다 ('다문화 출생아' 면 지표 "출생아수", '등록외국인' 이면 대상 "등록외국인" 만)
+- 질문의 내용어(무엇을 세는지 · 조건 · 관계)는 빠짐없이 어느 슬롯에든 담는다. 맞는 칸이 없으면 조건에 질문 표현 그대로 쓴다
+  ('이주배경을 가진 내국인' → 대상 "이주배경 내국인")
+- 부부·가족 관계의 역할을 바꾸지 않는다: '한국인 남편과 외국인 아내' 는 남편이 한국인, 아내가 외국인
+- '~을 빼고', '~ 제외' 는 조건에 "제외=…" 로 남긴다
+- 질문의 단위를 지킨다: '몇 가구' 는 가구 수, '몇 명' 은 사람 수, '몇 호' 는 주택 수, '몇 건' 은 사건 수"""
+
+
 def build_slot_messages(question, today=None):
     """반환: (messages, info). info = 코드 추출·용어 사전 결과 (검증에서 다시 씀)"""
+    from backend.core.settings import get_settings
+
     from .extract import recent_spans
     q2, found, notes = rule_extract(question, today)  # 코드 추출 (상대 시점 변환 포함)
     hits = lookup_terms(q2)  # 용어 사전
-    system = "\n\n".join([SLOT_SYS, build_slot_few_shot(), SLOT_FORMAT])
+    relaxed = getattr(get_settings(), "slot_prompt_mode", "strict") == "relaxed"
+    system = "\n\n".join([SLOT_SYS, *([RELAX_SYS] if relaxed else []), build_slot_few_shot(), SLOT_FORMAT])
     user = "\n\n".join(p for p in [f"[오늘 날짜] {today or date.today()}",  # 시점 규칙('요즘'·'최신') 기준
                                      build_term_block(hits), build_hint_block(found), wrap_question(q2)] if p)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]

@@ -218,6 +218,27 @@ def _region_term(term, raw, lex):
     return bool(rg and rg.grounded)
 
 
+# 빠짐 검사에서 빼는 말 — 시점·범위·요청어 (검색어가 아님)
+WORD_CHECK_STOP = {"요즘", "최근", "지금", "현재", "최신", "작년", "올해", "금년", "우리나라", "전국", "정도", "모두", "전체",
+                   "얼마", "얼마나", "기준", "가운데", "중", "수", "명", "건", "가구", "호"}
+
+
+def missing_question_words(question, text, raw, lex, limit=3):
+    """빠짐 검사 (settings.question_word_check): 질문의 명사(두 글자 이상) 중 슬롯 값·검색 문장 어디에도 없는 것 → [낱말]
+    지역 이름 · 시점·요청어 · 숫자는 뺌. 검색 문장에만 붙이고 필터에는 넣지 않음 (근거 확인 전의 말이므로)"""
+    from backend.rag.okf.drafts import morphs
+    vals = [str(v) for vs in (raw or {}).values() for v in (vs if isinstance(vs, (list, tuple)) else [vs])]
+    have = norm(" ".join([text or "", *vals]))
+    out = []
+    for form, _, _, tag in morphs(question, tags=True):
+        if not tag.startswith("NN") or len(form) < 2 or form in WORD_CHECK_STOP or form in SCOPE_STOP:
+            continue
+        if norm(form) in have or _region_term(form, raw or {}, lex):
+            continue
+        out.append(form)
+    return list(dict.fromkeys(out))[:limit]
+
+
 def fix_region_slots(raw, lex):
     """지역·전출지·전입지 칸의 값 중 지역으로는 CSV 근거가 없고 지표로는 근거가 있는 값 → 지표로 옮김
     (HCX 가 '혼인건수' 를 지역 칸에 넣은 경우. 재작성 모듈 검증을 지나쳐도 여기서 한 번 더). 반환: (슬롯, 옮긴 값 목록)"""
@@ -533,6 +554,11 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
             if add:
                 text = " ".join([text, *add]).strip()
                 notes.append(f"지운 값을 검색 문장에 남김 (필터에는 없음): {add}")
+        if getattr(s, "question_word_check", False):
+            miss = missing_question_words(question, text, raw, lex)
+            if miss:
+                text = " ".join([text, *miss]).strip()
+                notes.append(f"빠짐 검사: 슬롯·검색 문장에 없던 질문 낱말 {miss} → 검색 문장에 (필터에는 없음)")
         vb["search_text"] = text
         if getattr(s, "role_units", False):  # 분모·조건 단위
             from backend.rag.query_analyzer.roles import add_role_units

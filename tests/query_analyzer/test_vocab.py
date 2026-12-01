@@ -322,3 +322,25 @@ def test_analyze_uses_saved_vocab_file(idx, profiles, tmp_path):
     q = "2023년 서울 혼인 건수"
     a = _analyze(q, {"시점": ["2023년"], "지역": ["서울"], "지표": ["혼인건수", "재혼율"]}, idx, tmp_path, vocab_path=str(p))
     assert a["view_bundle"]["filters"]["지표"] == ["혼인건수"]
+
+
+def test_question_word_check_adds_missing_nouns(idx, tmp_path):
+    """빠짐 검사 (question_word_check): 슬롯·검색 문장에 없던 질문의 명사를 검색 문장에만 (필터 그대로). 기본은 그대로"""
+    q = "2023년 서울 이주배경을 가진 부부의 혼인 건수"
+    raw = {"시점": ["2023년"], "지역": ["서울"], "지표": ["혼인건수"]}
+    off = _analyze(q, raw, idx, tmp_path)
+    on = _analyze(q, raw, idx, tmp_path, question_word_check=True)
+    assert "배경" not in off["search_text"] and "배경" in on["search_text"]
+    assert "서울" not in on["search_text"].replace(off["search_text"], "")          # 지역·시점은 더하지 않음
+    assert on["view_bundle"]["filters"] == off["view_bundle"]["filters"]
+    assert any(n.startswith("빠짐 검사") for n in on["notes"])
+
+
+def test_relaxed_slot_prompt(monkeypatch):
+    """slot_prompt_mode=relaxed 면 시스템 프롬프트에 완화 덧붙임 (기본 strict 는 그대로)"""
+    from backend.core import settings as S
+    from backend.rag.query_analyzer import slots
+    monkeypatch.setattr(S, "get_settings", lambda: S.Settings())
+    assert slots.RELAX_SYS not in slots.build_slot_messages("서울 인구", __import__("datetime").date(2026, 12, 1))[0][0]["content"]
+    monkeypatch.setattr(S, "get_settings", lambda: S.Settings(slot_prompt_mode="relaxed"))
+    assert slots.RELAX_SYS in slots.build_slot_messages("서울 인구", __import__("datetime").date(2026, 12, 1))[0][0]["content"]
