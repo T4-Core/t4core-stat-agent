@@ -180,6 +180,23 @@ A0 조기 중단 기대는 하위 질문 보류 사유와 **분리해서** 입�
 
 귀책: ① 종류 선택은 M2, M2가 고른 종류가 M3 검증에서 대체됐으면 M3. ② · ④는 M3(chart_contents). ③ 축 범위는 M5, combo가 아닌 종류에 y2를 붙인 경우는 M3.
 
+### 4.6 정답 차트 대조 (판정 규칙 버전 4 이상, 골든셋 문항만) [NEW KOS-61]
+`Case.golden`이 있는 문항(`eval.generator.golden`으로 변환한 KOSIS 골든셋)에만 적용한다. 정답 차트(`gold.charts`: K 형식은 labels × series, C 형식은 `ChartContent`)를 점 `(라벨 집합, 값, 역할)`으로 펼쳐 출력 `chart_contents`와 짝짓는다. 값은 정답 원값과 비교한다(정수 ±0.5, 그 밖 0.005 또는 상대 1e-6. 배율 1 · 100 · 0.01 · 1000 · 0.001 허용). 라벨은 지역 · 시점 정규화, 남성 ↔ 남자, `0 - 4세` ↔ `0~4세`, 포함 관계(`출생` ⊂ `출생아수(명)`)로 맞춘다. 정답 차트마다 점이 가장 많이 맞는 출력 차트 하나를 대응시킨다.
+
+| 코드 | 검사 | 단계 |
+|---|---|---|
+| `gold_chart_type` | 최종 유형 = 정답 유형 (`grouped_bar` = 막대 + 계열 2개 이상). 차트 결과 판정은 ①`chart_outcome`이 맡는다 | 지표 |
+| `gold_chart_values` | 정답 점과 라벨이 같은 출력 점의 값이 다름 | 1단계 미달 |
+| `gold_chart_points` | 정답 점이 차트에 없음(`False`, 보류 · `chart_unmet`). 라벨 대응이 불확실하거나 정답에 없는 점 · 차트가 더 있으면 미확정(`None`, 검토 필요) | 2단계 |
+| `gold_chart_roles` | 값이 정답과 다른 축 역할(scatter x · y, bubble size, combo y · y2, dumbbell start · end, treemap parent) | 1단계 미달 |
+| `gold_chart_zero` | 0 기준 차트(막대 · 누적 막대 · 면적, K `domain=include_zero`)의 값 축 최솟값이 0 초과. 음수가 있으면 최솟값을 덮으면 된다 | 1단계 미달 |
+| `gold_chart_unit` | 표시 배율(만 명 · 천 명)이 정답과 다름. 표시 선택이라 판정에 넣지 않는다 | 지표 |
+| `gold_chart_partial` | 자료 누락 문항에서 숨긴 대상을 그림 | 1단계 미달 |
+
+출력 유형이 정답과 다르면(예: 산점도 대신 막대 둘) 남은 출력 차트 전체로 값만 대조하고 `gold_chart_roles` · `gold_chart_zero`는 보지 않는다(정답 유형의 규칙이다. 유형 불일치는 ①이 보류로 판정한다). 차트가 하나도 없으면 `gold_chart_type` 지표만 남긴다. 귀책은 M3(chart_contents), 유형은 M2.
+
+골든셋 claim의 역할: 원값(identity)과 C 형식 차트 행 값은 `INTERMEDIATE`(차트 · 근거 값)다. 질문용 계산(`execution`) · 답변 문장(`value_checks`)에서 요구하지 않고 이 절의 대조로만 본다. 계산값(증감률 · 비중 · 지수 · 차이)은 질문이 요구한 `FINAL`이다. 골든셋은 `strict_final: false`다(차트로 보여 달라는 질문에 모든 수치를 문장으로 쓰라고 요구하지 않는다). 문장 판단 조건(1위 보류, 비율 1위와 수량 1위 구별 등)은 판정 시트의 `scoring_checks`로 사람이 판정한다.
+
 ## 5. 지표
 
 | 모듈 | 지표 | 정의 |

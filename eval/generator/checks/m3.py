@@ -155,6 +155,8 @@ def check(spec: SubQuestion, exp: SubExpect, res: SubResult, run: dict) -> list[
             out.append(Finding("operand", "stage1", "M3", not missing, f"없는 피연산자 {missing}", spec.key,
                                {"inputs": allc}))
     for vs in spec.values:
+        if vs.role != "FINAL":
+            continue                 # [NEW KOS-61] INTERMEDIATE(차트 · 근거 값)는 질문용 계산 결과로 요구하지 않는다
         c, p = find_value(valued, vs, op, spec.match.region_any)
         if p is AMBIGUOUS:
             out.append(Finding("execution", "stage1", "M3", None, f"기대값 {vs.key} 에 맞는 결과 점이 여럿 (지역으로 좁힐 수 없음)", spec.key))
