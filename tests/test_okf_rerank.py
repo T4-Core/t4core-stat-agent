@@ -61,7 +61,7 @@ def test_table_definitions(okf):
     assert not any(x.startswith("일반가구 = 전체가구") for x in defs)     # 단서도 산식도 없는 줄
     cat = json.loads((okf["root"] / B.current(okf["root"]) / "catalog.json").read_text(encoding="utf-8"))
     assert cat["DT_1JC1516"]["definitions"] == defs and cat["DT_1JC1517"]["definitions"] == []
-    assert B.BUILD_VERSION == "okf-build/2"
+    assert B.BUILD_VERSION == "okf-build/3"
 
 
 # ── 2) rerank_notes ────────────────────────────────────────────
@@ -113,6 +113,16 @@ def test_rerank_okf_cards(plain_card):
     assert len(calls) == 2 and "추가 기준" not in calls[1]["sys"]
     LR.rerank("장기 체류 외국인", QV, H, F, 3, _chat({"order": [2]}, calls), okf_notes=notes)
     assert len(calls) == 2                                                # OKF 가 같으면 캐시
+
+
+def test_rerank_description_cards(plain_card):
+    """정의가 없는 표의 '설명:' 줄 → 기준 13 을 더함 (정의·개념 기준 8·9 는 붙지 않음)"""
+    calls = []
+    notes = {"B": ["설명: 시군구별 주택 수(호). 가구 수가 아님 · 일상어: 집 수"]}
+    hits, note = LR.rerank("집이 몇 채", QV, H, F, 3, _chat({"order": [2, 1, 3]}, calls), okf_notes=notes)
+    assert [h["tbl_id"] for h in hits] == ["B", "A", "C"] and note == "llm+okf"
+    assert "13) '설명'" in calls[0]["sys"] and "8) '정의'" not in calls[0]["sys"]
+    assert "[2] B\n    설명: 시군구별 주택 수(호)" in calls[0]["user"]
 
 
 def test_rerank_keep_if_unsure(plain_card):

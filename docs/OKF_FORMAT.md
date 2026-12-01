@@ -70,6 +70,25 @@ x-t4-table:
 
 프로필에서 사라진 표는 지우지 않고 `status: deprecated` 로 둔다. 새 표가 있으면 사람이 `superseded_by: /tables/…` 를 적는다. 그러면 개념의 binds 가 그 경로를 따라간다(검사는 경고로 알림).
 
+### 표 설명 — `x-t4-summary` (`backend/rag/okf/describe.py`)
+
+KOSIS 주석에 정의가 없는 표(1,092개 중 722개)는 재정렬 카드에 '정의:' 줄이 없다. 그래서 표 구조(분류 · 항목 · 단위 · 기간 · 주석)만 보고
+'한 칸이 무엇을 세는가' 를 한두 문장으로 적어 둔다. 표 생성기가 책임지는 키가 아니라서 표 파일을 다시 만들어도 남는다.
+
+```yaml
+x-t4-summary:
+  text: 시군구별 일반가구를 세대구성으로 나눈 가구 수(가구)와 평균 가구원 수(명). 주택 수가 아니라 가구 수
+  terms: [한부모 가구 수]          # 같은 것을 가리키는 일상어 — 재정렬 카드에만 (검색 별칭이 아님)
+  by: draft:describe/1
+  at: '…'
+  review: {verdict: ok, by: '…', at: '…'}
+```
+
+- 쓰는 법: `describe export` 로 표 사실(jsonl)을 내보내고, 그것만 보고 설명을 쓴 뒤 `describe apply <jsonl> --review <검수 jsonl>`.
+- `apply` 검사: 길이 30~260자 · 일상어 6개 · 20자 이하 · **표 사실에 없는 숫자 금지**(지어낸 통계값을 막음) · 검수 verdict 가 ok 인 것만.
+- 쓰는 곳: 빌드가 `catalog.json summary` 로 옮기고, 재정렬 카드(`llm_rerank.okf`)는 정의가 없는 표에 `설명: … · 일상어: …` 줄을 붙인다(재정렬 기준 13).
+  검색 점수 · 질의 분석에는 쓰지 않는다.
+
 ## 개념 파일 — `type: Stat Concept` (사람이 관리)
 
 ```yaml
@@ -133,7 +152,7 @@ x-t4-concept:
 | `vocab.json` | 정규 어휘 사전 (프로필 + CSV 값 사전). `query_analyzer/vocab.get_vocab` 이 OKF 빌드를 먼저 읽음 |
 | `aliases.json` | 개념의 사용 가능 별칭 → 정규 이름 (vocab_aliases.csv 대신) |
 | `vocab_vectors.<임베더>.npz` | `--embed` 로. 벡터 후보(`vocab_suggest.py`)가 vocab.json 옆에서 찾음 |
-| `catalog.json` | 표 요약 (`Catalog.table`). `definitions` = 표 파일 '# 주석' 중 정의·집계 대상·산식 줄 (최대 3, 빌드 2부터) |
+| `catalog.json` | 표 요약 (`Catalog.table`). `definitions` = 표 파일 '# 주석' 중 정의·집계 대상·산식 줄 (최대 3, 빌드 2부터) · `summary` = 표 설명 `x-t4-summary` (빌드 3부터) |
 | `codebooks.json` | 큰 차원의 코드 전체 (`Catalog.has_code`) |
 | `concepts.json` · `backlinks.json` | 개념 + 표 → 개념 역링크 (`Catalog.concepts_for`) |
 | `manifest.json` | 해시 · 개수 · 검사 결과 |
@@ -149,7 +168,9 @@ cat.has_code("DT_1JC1516", "행정구역별(시군구)", code="29010")     # 큰
 cat.concepts_for(["DT_1JC1516"], question, rewritten)
 ```
 
-`concepts_for` 는 후보 표를 링크한 개념(+ dim_kind 규칙 개념) 중에서, 질문·재작성에 제목·별칭·not·묶인 이름이 나온 것만 돌려준다. 역링크 전부를 붙이지 않는다. 에이전트 컨텍스트와 답변 주의사항에 쓴다.
+`concepts_for` 는 후보 표를 링크한 개념(+ dim_kind 규칙 개념) 중에서, 질문·재작성에 제목·별칭·not·묶인 이름이 **낱말로** 나온 것만 돌려준다. 역링크 전부를 붙이지 않는다. 에이전트 컨텍스트와 답변 주의사항에 쓴다.
+- 낱말 경계: 앞은 다른 글자가 붙지 않아야 하고, 뒤는 조사(은·는·이·가·의 …)와 세는 말(수·건수·명·자·아)만 붙어도 된다.
+  '등록외국인' · '외국인주민' 속 '외국인', '출생지' 속 '출생' 에는 걸지 않는다. '외국인이' · '출생아 수' 는 건다. 이름 안의 띄어쓰기는 무시한다.
 
 ## 작업 순서
 

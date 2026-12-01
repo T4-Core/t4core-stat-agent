@@ -10,7 +10,8 @@
               상위 top_n 뒤에 붙여(engine._with_siblings) 나란히 비교하게 한다. LLM 뒤에 형제 규칙을 한 번 더 적용
 하위 단위     그 단위가 찾는 것을 [찾는 것]으로, 원래 질문은 맥락으로 준다 (원래 질문 기준으로 줄 세우면 분모·조건 표가 밀림).
               분모 단위는 규칙(engine._denominator)이 고른 순서를 그대로 둔다 (llm_rerank.skip_roles)
-OKF (llm_rerank.okf)   카드에 표의 정의(KOSIS 주석: 개념·집계 대상·산식)와 질문에 걸린 승인된 개념(별칭·같은 뜻 아님)을 덧붙임
+OKF (llm_rerank.okf)   카드에 표의 정의(KOSIS 주석: 개념·집계 대상·산식) — 정의가 없는 표는 표 설명(okf/describe.py: 설명 ·
+              일상어, 기준 13) — 와 질문에 걸린 승인된 개념(별칭·같은 뜻 아님)을 덧붙임
               (search/okf_terms.rerank_notes). 표 이름만으로는 못 가르는 형제 — '당해연도 혼인 비율'(초혼 경험자/인구) ↔
               '누적 혼인 비율'(혼인 경험자/인구), '장기국제이동'(1년 초과) ↔ '국제이동'(90일 초과) — 을 정의로 가르게
 불확실 (llm_rerank.keep_if_unsure)   LLM 이 맨 앞 표를 정할 근거가 없다고 하면(sure=false) 원래 순서를 그대로 둠
@@ -49,6 +50,9 @@ SYS_OKF = ("\n추가 기준 (카드에 '정의'·'개념' 이 있을 때):\n"
            "8) '정의' 는 KOSIS 주석(개념·집계 대상·산식), '개념' 은 검수된 개념 사전이다. 표 이름이 비슷하면 질문의 말이 정의·산식과"
            " 맞는 표를 앞에 (예: '그해 결혼한 비율' ↔ 당해연도 초혼 경험자/인구, '지금까지 결혼한 비율' ↔ 누적 혼인 경험자/인구)\n"
            "9) '주의: 질문의 X 는 이 개념과 같은 뜻이 아님' 이 붙은 표는 뒤로. '질문의 X = 이 개념' 이 붙은 표는 앞으로")
+SYS_DESC = ("\n추가 기준 (카드에 '설명' 이 있을 때 — KOSIS 정의가 없는 표를 표 구조로 풀어 쓴 글):\n"
+            "13) '설명' 의 세는 대상(가구·사람·주택·건)과 성격(건수·비율·평균)이 질문이 묻는 것과 맞는 표를 앞에."
+            " '일상어' 는 질문의 말이 그 표를 가리키는 다른 표현이다")
 SYS_SURE = ("\n질문만으로 맨 앞 표를 정할 근거가 없으면(둘 이상이 똑같이 맞거나, 질문이 어느 쪽인지 말하지 않음) sure 를 false 로."
             " 근거가 있으면 true. JSON: {\"order\": [번호…], \"sure\": true|false}")
 SYS_TRAITS = ("\n추가 기준 (카드에 '구분'·'형제 차이'·'집계 기준' 이 있을 때 — 후보끼리 다른 점만 적혀 있다):\n"
@@ -189,7 +193,9 @@ def rerank(question, qv, hits, facets, top_n=12, chat_fn=None, sib=None, concept
                 + "\n".join(card(n, h, facets[h["tbl_id"]], sib_of, con_of, okf_notes.get(h["tbl_id"]))
                             for n, h in enumerate(head, 1)))
         has_okf = any(x.startswith(("정의", "개념")) for v in okf_notes.values() for x in v)
-        sys_prompt = SYS + (SYS_OKF if has_okf else "") + (SYS_TRAITS if traits else "") + (SYS_SURE if keep_if_unsure else "")
+        has_desc = any(x.startswith("설명") for v in okf_notes.values() for x in v)
+        sys_prompt = SYS + (SYS_OKF if has_okf else "") + (SYS_DESC if has_desc else "") + (SYS_TRAITS if traits else "") \
+            + (SYS_SURE if keep_if_unsure else "")
         why = ""
         try:
             if chat_fn is None:
@@ -201,7 +207,7 @@ def rerank(question, qv, hits, facets, top_n=12, chat_fn=None, sib=None, concept
             out = out if isinstance(out, dict) else {}
             order = [int(x) for x in out.get("order") or [] if str(x).lstrip("-").isdigit()]
             sure = out.get("sure") is not False  # 빠지면 확실한 것으로 (기존 동작)
-            note = "llm" + ("+okf" if has_okf else "") + ("+traits" if traits else "") + extra \
+            note = "llm" + ("+okf" if has_okf or has_desc else "") + ("+traits" if traits else "") + extra \
                 + (f"@{model}" if model else "")
         except Exception as e:  # noqa: BLE001  (재정렬은 보조 단계 — 실패해도 검색 결과는 그대로)
             return hits, f"실패: {e.__class__.__name__}: {str(e)[:100]}"
