@@ -43,3 +43,23 @@ def test_recent_word_as_latest_when_configured():
     assert raw["시점"] == [] and "최신 연도" in rules[0]
     assert apply_time_rules({"시점": ["2025년"]}, "작년 다문화 출생아는 몇 명이야?", [], on) == ({"시점": ["2025년"]}, [])
     assert "최근 5년" in apply_time_rules({}, "최근 다문화 출생아 추이", ["추이"], on)[1][0]
+
+
+def test_recent_latest_marker_and_words():
+    """최신 요청 표시(시점요청=최신) · '최신' 은 설정을 켰을 때만 최근 단어 · strict 에서도 일부러 비운 시점은 되묻지 않음"""
+    on = S.model_copy(update={"base_year": 2025, "recent_as_latest": True})
+    raw, _ = apply_time_rules({"시점": ["2025년"]}, "요즘 4인 가구 수", [], on)
+    assert raw["시점요청"] == ["최신"]
+    assert apply_time_rules({}, "최신 4인 가구 수", [], on)[0]["시점요청"] == ["최신"]
+    assert apply_time_rules({}, "최신 4인 가구 수", [], S.model_copy(update={"base_year": 2025}))[1] == []
+    grounded = {"지역": [{"grounded": True}], "대상": [{"grounded": True, "value": "4인 가구"}]}
+    assert not [x for x in missing_required(grounded, raw, on) if x[0] == "시점"]
+    assert [x for x in missing_required(grounded, {"시점": []}, on) if x[0] == "시점"]
+
+
+def test_four_digit_amount_is_not_a_year():
+    """'1000만원' 같은 네 자리 수는 명시 연도가 아님 → '요즘' 규칙이 적용됨. 19xx·20xx 는 연도"""
+    s = S.model_copy(update={"base_year": 2025})
+    raw, rules = apply_time_rules({}, "요즘 소득 1000만원 이상 가구", [], s)
+    assert raw["시점"] == ["2025년"] and rules
+    assert apply_time_rules({"시점": ["2020년"]}, "요즘 말고 2020 기준 가구", [], s)[1] == []

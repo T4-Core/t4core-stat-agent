@@ -258,3 +258,23 @@ def test_prune_units_keeps_main_copy_with_role_units():
              _u("k-2", "일반가구", 지표=["일반가구"], 역할="분모")]
     out, _ = prune_units(q, units)
     assert [u["unit"] for u in out] == ["main", "k-1", "k-2"]
+
+
+# ── 최신 요청 (쿼리 모듈 시점요청=최신, settings.recent_as_latest) ─────────────────────
+def test_latest_request_pushes_long_ended_tables_further(s):
+    """'요즘' 을 연도 없이 넘기면(시점요청=최신) 마지막 연도가 latest_from - 1 보다 이른 표는 stale 대신 stale_far.
+    표시가 없으면(기존 동작) 똑같이 stale. FR_* 는 2024 까지(LATEST_FROM 이상) 라 깎이지 않음"""
+    assert parse_question("요즘 외국인주민 자녀", {"시점요청": ["최신"]}, "2026-11-18").latest
+    assert not parse_question("요즘 외국인주민 자녀", {"시점": [2020], "시점요청": ["최신"]}, "2026-11-18").latest
+    q0 = parse_question("외국인주민 자녀수", {}, "2026-11-18")
+    q1 = parse_question("외국인주민 자녀수", {"시점요청": ["최신"]}, "2026-11-18")
+    f0, _ = s.feasibility(q0)
+    f1, why1 = s.feasibility(q1)
+    lasts = [fc.last_year() or 0 for fc in s.ch.facets]
+    assert any(x < 2023 for x in lasts) and any(x >= 2024 for x in lasts)   # 코퍼스에 두 경우가 다 있음
+    for i, fc in enumerate(s.ch.facets):
+        last = fc.last_year() or 0
+        if last >= 2024:
+            assert f0[i] == f1[i]
+        elif last < 2023:
+            assert f1[i] < f0[i] and any("이전에 끝남" in n for n in (why1[i] or []))
