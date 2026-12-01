@@ -27,6 +27,14 @@ def _no_hidden_internal_errors(request, caplog):
     assert not hidden, f"계산 중 예기치 못한 예외가 사유 뒤에 숨었다: {hidden}"
 
 
+# [NEW 12-01] backend/agent/switches.py 의 '권장 1 View 신뢰' 스위치(기본 켬)를 끈 상태로 돌린다.
+# 표에 질문 지표와 맞는 항목이 없으면 계산을 보류하는 동작(스위치 끔)을 확인하는 테스트가 @pytest.mark.usefixtures("trust_view_off") 로 쓴다
+@pytest.fixture
+def trust_view_off(monkeypatch):
+    from backend.agent import switches
+    monkeypatch.setattr(switches, "TRUST_VIEW_INDICATOR", False)
+
+
 # [NEW 11-23] OKF 지식 카탈로그: 내 PC 의 실제 빌드(storage/okf_build/CURRENT)가 테스트에 섞이지 않게 비어 있는 폴더로.
 # 빌드를 쓰는 테스트(test_okf*.py)는 자기 빌드를 만들어 config.OKF_BUILD_DIR 을 다시 바꾼다
 @pytest.fixture(autouse=True)
