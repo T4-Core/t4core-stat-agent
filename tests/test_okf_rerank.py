@@ -76,6 +76,17 @@ def test_rerank_notes(okf):
     assert rerank_notes(["DT_1JC1517"], "2020년 세종 일반가구 수") == {}   # 질문에 개념이 안 나오고 정의도 없음
 
 
+def test_rerank_notes_definition_and_summary(okf):
+    """정의(KOSIS 주석)가 있는 표에도 설명이 있으면 정의 다음 줄에 붙음 (주석은 '한 칸이 무엇인가' 를 말하지 않음)"""
+    from backend.rag.okf import describe as D
+    b = okf["bundle"]
+    text = "시군구별 일반가구 수(가구)를 세대구성으로 나눈 표. 평균 가구원 수(명)도 있음"
+    assert D.apply(b, [{"tbl_id": "DT_1JC1516", "summary": text, "terms": ["식구 수별 가구"]}])["applied"] == 1
+    assert B.build(b, okf["root"], b.parent / "profiles", None, log=lambda *_: None)["ok"]
+    n = rerank_notes(["DT_1JC1516"], "2020년 세종 일반가구 수")["DT_1JC1516"]
+    assert n[0].startswith("정의: 주1) 모+미혼자녀") and n[1] == f"설명: {text} · 일상어: 식구 수별 가구"
+
+
 def test_rerank_notes_without_build(tmp_path, monkeypatch):
     from backend.core import config
     monkeypatch.setattr(config, "OKF_BUILD_DIR", tmp_path / "none")
