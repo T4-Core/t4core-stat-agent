@@ -8,6 +8,7 @@ import { FigureChart } from '../../../src/components/StatChart';
 import type { ModuleKey } from '../adapters/issues';
 import { moduleStyle } from '../adapters/moduleColors';
 import { decodeResponses } from '../runner/responseCodec';
+import { GradeSplit } from './GradePanel';
 import '../styles/pipeline.css';
 
 type D = Record<string, any>;
@@ -346,6 +347,45 @@ function Views({ r }: { r: D }) {
 }
 
 // ── ③ 모듈 2 ──
+/** 슬롯 값 목록을 한 줄로. 연도처럼 길면 앞 3개 … 끝 값 (n개) */
+function slotValues(values: unknown) {
+  const items = list(values).map(String);
+  return items.length > 8 ? `${items.slice(0, 3).join(', ')} … ${items[items.length - 1]} (${items.length}개)` : items.join(', ');
+}
+
+/** 모듈 2가 하위 질문마다 View를 질문 조건(시점 · 지역 · 지표 …)으로 거른 결과. 백엔드 응답 modules.filtered_views */
+function FilteredViews({ items }: { items: D[] }) {
+  if (items.length === 0) {
+    return <Det title="하위 질문별 View 필터링 결과"><Empty>이 기록에는 필터링 결과가 없습니다 (필터링 결과를 응답에 넣기 전에 실행한 기록이거나, 모듈 2까지 오지 않았습니다).</Empty></Det>;
+  }
+  const columns = (info: D) => Object.entries(info.slot_cols ?? {}).map(([slot, column]) => `${slot} → ${column}`).join(', ') || '없음';
+  return (
+    <Det title={`하위 질문별 View 필터링 결과 ${items.length}개 (질문 조건으로 거른 뒤 남은 행)`}>
+      <p className="pd-small">하위 질문의 슬롯 값(없으면 전체 질문의 값)과 글자가 같은 행만 남깁니다. 값이 든 열을 찾지 못한 슬롯은 거르지 않습니다. 모듈 3은 이 결과가 아니라 거르기 전 View를 받아 직접 행을 고릅니다.</p>
+      <ObjTable
+        items={items.map((f) => ({ 차트: f.chart_id ?? '-', '하위 질문': f.sub_question ?? '-', View: f.record_id ? <TableCell tbl={tblOf(f.record_id)} /> : '-', '행 수 (전 → 후)': f.rows_after === undefined ? '-' : `${f.rows_before ?? '?'} → ${f.rows_after}`, '거른 열': f.filter_info ? columns(f.filter_info) : '-', '못 거른 슬롯': list(f.filter_info?.unmatched_slots).join(', ') || '-', 비고: f.note ?? '' }))}
+        rowClass={(item) => (String(item['행 수 (전 → 후)']).endsWith('→ 0') ? 'is-drop' : '')}
+      />
+      {items.filter((f) => f.record_id).map((f, index) => {
+        const info: D = f.filter_info ?? {};
+        return (
+          <StepBox key={`${f.record_id}-${index}`} title={`${f.chart_id ?? '-'} · ${f.sub_question ?? ''} — ${f.rows_before ?? '?'}행 → ${f.rows_after}행`}>
+            {f.note && <div className={`pd-box ${f.rows_after === 0 ? 'is-err' : 'is-info'}`}>{f.note}</div>}
+            <Kv pairs={[
+              ['View', <RecordIds key="v" ids={[f.record_id]} />],
+              ['하위 질문 id', f.sub_question_id],
+              ['거를 때 쓴 값', Object.keys(info.slot_values ?? {}).length ? <div key="s">{Object.entries(info.slot_values).map(([slot, values]) => <div key={slot}>{slot}: {slotValues(values)}{info.slot_cols?.[slot] ? ` → 열 '${info.slot_cols[slot]}'` : ' (맞는 열 없음 → 거르지 않음)'}</div>)}</div> : '없음'],
+              ['지표 열 · 단위', `${info.indicator_col ?? '-'} · ${text(info.unit)}`],
+            ]} />
+            <DataTable columns={f.columns} rows={list(f.rows)} />
+            {f.truncated && <p className="pd-small">응답에는 남은 {f.rows_after}행 중 앞 {list(f.rows).length}행만 담았습니다.</p>}
+          </StepBox>
+        );
+      })}
+    </Det>
+  );
+}
+
 function Module2({ r }: { r: D }) {
   const m = r.modules;
   if (!m) return <Empty>모듈이 돌지 않음</Empty>;
@@ -359,8 +399,10 @@ function Module2({ r }: { r: D }) {
       {list(m.chart_errors).length > 0 && <><h4>모듈 2 · 연결 알림</h4><ObjTable items={list(m.chart_errors)} keys={['node', 'chart_id', 'level', 'reason']} rowClass={(e) => (e.level === 'info' ? 'is-drop' : '')} /></>}
       <Mid>
         <p className="pd-small">{NO_TRACE}</p>
+        <FilteredViews items={list(m.filtered_views)} />
         <Det title={`출력: 차트 요청 ChartRequest ${list(m.charts).length}개`}><ObjTable items={list(m.charts).map((c) => ({ chart_id: c.chart_id, sub_question_ids: c.sub_question_ids, chart_type: c.chart_type, fallback_chart: c.fallback_chart, measure: c.measure, requirements: c.requirements, view_ids: list(c.view_ids).map(shortId), reason: c.reason }))} /></Det>
         <Json title="모듈 2 출력 chart_plan" value={plan} />
+        <Json title="필터링 결과 filtered_views 전체" value={m.filtered_views} />
       </Mid>
     </>
   );
@@ -643,7 +685,8 @@ function Stage({ id, module, no, title, sub, children }: { id: string; module: M
   );
 }
 
-function Pipeline({ response }: { response: ChatResponse }) {
+/** side: 최종 결과 아래 오른쪽 칸에 둘 내용 (기대값 · 채점). 왼쪽에는 중간 단계가 그대로 들어갑니다. */
+function Pipeline({ response, side }: { response: ChatResponse; side?: ReactNode }) {
   const r = response as unknown as D;
   const root = useRef<HTMLDivElement>(null);
   const [expand, setExpand] = useState({ signal: 0, stages: true, deep: false });
@@ -662,39 +705,41 @@ function Pipeline({ response }: { response: ChatResponse }) {
       <TablesContext.Provider value={tables}>
         <div className="pd-root" ref={root}>
           <FinalResult r={r} />
-          <h3 className="pd-section-title">중간 단계</h3>
-          {Object.keys(r.timings ?? {}).length > 0 && <div className="pd-chips">{Object.entries(r.timings).map(([key, value]) => <Chip key={key}>{key} {Number(value).toFixed(1)}초</Chip>)}</div>}
-          <nav className="pd-flow" aria-label="단계 바로가기">
-            {SECTIONS.map(({ key, no, title, sub }) => (
-              <span className="pd-flow-group" key={key}>
-                <button type="button" className={`pd-flow-step ${flowClass(r, key)}`} style={moduleStyle(STAGE_MODULE[key])} onClick={() => go(`pd-sec-${key}`)}>
-                  <b>{no === 'QA' ? '' : `${no} `}{title.replace(/^모듈 \d /, '')}</b><span>{sub(r)}</span>
-                </button>
-                {(GATES_AFTER[key] ?? []).map((point) => {
-                  const state = gateState(qa, point);
-                  return state && <button key={point} type="button" className={`pd-flow-gate is-${state[0]}`} title={`${GATE_INFO[point][0]}: ${state[1]}`} onClick={() => go(`pd-gate-${point}`)}>{point}</button>;
-                })}
-              </span>
-            ))}
-          </nav>
-          <div className="pd-tools">
-            <button type="button" onClick={() => set(true, true)}>중간 결과까지 모두 펼치기</button>
-            <button type="button" onClick={() => set(true, false)}>단계만 펼치기</button>
-            <button type="button" onClick={() => set(false, false)}>모두 접기</button>
-          </div>
-          {SECTIONS.map(({ key, no, title, Body, sub }) => (
-            <div key={key}>
-              <Stage id={`pd-sec-${key}`} module={STAGE_MODULE[key]} no={no} title={title} sub={sub(r)}><Body r={r} /></Stage>
-              {(GATES_AFTER[key] ?? []).map((point) => <Gate key={point} qa={qa} point={point} />)}
+          <GradeSplit side={side}>
+            <h3 className="pd-section-title">중간 단계</h3>
+            {Object.keys(r.timings ?? {}).length > 0 && <div className="pd-chips">{Object.entries(r.timings).map(([key, value]) => <Chip key={key}>{key} {Number(value).toFixed(1)}초</Chip>)}</div>}
+            <nav className="pd-flow" aria-label="단계 바로가기">
+              {SECTIONS.map(({ key, no, title, sub }) => (
+                <span className="pd-flow-group" key={key}>
+                  <button type="button" className={`pd-flow-step ${flowClass(r, key)}`} style={moduleStyle(STAGE_MODULE[key])} onClick={() => go(`pd-sec-${key}`)}>
+                    <b>{no === 'QA' ? '' : `${no} `}{title.replace(/^모듈 \d /, '')}</b><span>{sub(r)}</span>
+                  </button>
+                  {(GATES_AFTER[key] ?? []).map((point) => {
+                    const state = gateState(qa, point);
+                    return state && <button key={point} type="button" className={`pd-flow-gate is-${state[0]}`} title={`${GATE_INFO[point][0]}: ${state[1]}`} onClick={() => go(`pd-gate-${point}`)}>{point}</button>;
+                  })}
+                </span>
+              ))}
+            </nav>
+            <div className="pd-tools">
+              <button type="button" onClick={() => set(true, true)}>중간 결과까지 모두 펼치기</button>
+              <button type="button" onClick={() => set(true, false)}>단계만 펼치기</button>
+              <button type="button" onClick={() => set(false, false)}>모두 접기</button>
             </div>
-          ))}
+            {SECTIONS.map(({ key, no, title, Body, sub }) => (
+              <div key={key}>
+                <Stage id={`pd-sec-${key}`} module={STAGE_MODULE[key]} no={no} title={title} sub={sub(r)}><Body r={r} /></Stage>
+                {(GATES_AFTER[key] ?? []).map((point) => <Gate key={point} qa={qa} point={point} />)}
+              </div>
+            ))}
+          </GradeSplit>
         </div>
       </TablesContext.Provider>
     </ExpandContext.Provider>
   );
 }
 
-export function PipelineDashboard({ encoded, labels }: { encoded: string; labels?: string[] }) {
+export function PipelineDashboard({ encoded, labels, side }: { encoded: string; labels?: string[]; side?: ReactNode }) {
   const [responses, setResponses] = useState<ChatResponse[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [index, setIndex] = useState(0);
@@ -719,7 +764,7 @@ export function PipelineDashboard({ encoded, labels }: { encoded: string; labels
           {responses.map((_, position) => <button key={position} type="button" role="tab" aria-selected={index === position} className={index === position ? 'is-on' : ''} onClick={() => setIndex(position)}>{labels?.[position] ?? `응답 ${position + 1}`}</button>)}
         </div>
       )}
-      <Pipeline key={index} response={responses[index]} />
+      <Pipeline key={index} response={responses[index]} side={side} />
     </>
   );
 }

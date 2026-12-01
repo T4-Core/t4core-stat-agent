@@ -3,7 +3,10 @@ import { useState } from 'react';
 import type { ModuleKey } from '../adapters/issues';
 import { moduleStyle } from '../adapters/moduleColors';
 import type { StepData, StepState } from '../adapters/steps';
+import type { Feedback } from '../adapters/feedback';
 import type { RunItem } from '../runner/useQueryRunner';
+import { FeedbackPanel } from './FeedbackPanel';
+import { GradeBadge, GradePanel, GradeSplit } from './GradePanel';
 import { PipelineDashboard } from './PipelineDashboard';
 import { badgeOf, formatSeconds, numberOf } from './runView';
 
@@ -64,9 +67,16 @@ function StepPanel({ step }: { step: StepData }) {
   );
 }
 
-type Props = { item: RunItem; onClose: () => void; rerunMode?: 'run' | 'draft'; onRerun: (question: string) => void };
+type Props = {
+  item: RunItem;
+  onClose: () => void;
+  rerunMode?: 'run' | 'draft';
+  onRerun: (question: string) => void;
+  /** 사람 피드백을 저장한 뒤 목록에 반영합니다. */
+  onFeedback: (position: number, feedback: Feedback | null) => void;
+};
 
-export function QueryDetail({ item, onClose, rerunMode = 'run', onRerun }: Props) {
+export function QueryDetail({ item, onClose, rerunMode = 'run', onRerun, onFeedback }: Props) {
   const result = item.result;
   const [viewIndex, setViewIndex] = useState(0);
   const view = result?.views[viewIndex];
@@ -74,6 +84,19 @@ export function QueryDetail({ item, onClose, rerunMode = 'run', onRerun }: Props
   const stepKey = picked ?? (view ? firstProblem(view.steps) : null);
   const step = view?.steps.find((entry) => entry.key === stepKey);
   const badge = badgeOf(item);
+  // 최종 결과 아래 오른쪽 칸: 기대값과 채점 결과, 그 아래 사람 피드백
+  // 저장하면 피드백 칸을 새로 그려 저장된 내용에서 다시 시작합니다.
+  const side = (
+    <>
+      <GradePanel expected={item.expected} grade={result?.grade} />
+      <FeedbackPanel
+        key={`${item.runId ?? 'unsaved'}-${item.feedback?.updatedAt ?? ''}`}
+        runId={item.runId}
+        feedback={item.feedback}
+        onSaved={(feedback) => onFeedback(item.position, feedback)}
+      />
+    </>
+  );
 
   const rerun = () => {
     // 저장된 결과에서는 입력칸에 넣기만 합니다.
@@ -88,6 +111,7 @@ export function QueryDetail({ item, onClose, rerunMode = 'run', onRerun }: Props
         <span className="adm-detail-no">{numberOf(item.position)}</span>
         <h2 title={item.question}>{item.question}</h2>
         <span className={`adm-badge is-${badge.tone}`}>{badge.label}</span>
+        {item.expected && <GradeBadge verdict={result?.grade?.verdict} />}
         <span className="adm-grow" />
         {result && <span className="adm-detail-time">{formatSeconds(result.activeMs)}</span>}
         <button type="button" className="adm-button is-outline" onClick={rerun}>{rerunMode === 'draft' ? '다시 테스트' : '다시 실행'}</button>
@@ -101,12 +125,14 @@ export function QueryDetail({ item, onClose, rerunMode = 'run', onRerun }: Props
 
       {!result?.gz && view?.notice && <p className="adm-notice" role="status">{view.notice}</p>}
 
-      {result?.gz ? <PipelineDashboard encoded={result.gz} labels={result.labels} /> : !view ? (
-        <div className="adm-message is-error">
-          <span className="adm-message-label">백엔드 오류</span>
-          <p>{result?.message ?? (item.state === 'skipped' ? '실행하지 않은 쿼리입니다.' : '결과가 없습니다.')}</p>
-          {result && <small>백엔드가 실패한 모듈을 알려주지 않아 모듈별 통계에는 포함되지 않습니다.</small>}
-        </div>
+      {result?.gz ? <PipelineDashboard encoded={result.gz} labels={result.labels} side={side} /> : !view ? (
+        <GradeSplit side={side}>
+          <div className="adm-message is-error">
+            <span className="adm-message-label">백엔드 오류</span>
+            <p>{result?.message ?? (item.state === 'skipped' ? '실행하지 않은 쿼리입니다.' : '결과가 없습니다.')}</p>
+            {result && <small>백엔드가 실패한 모듈을 알려주지 않아 모듈별 통계에는 포함되지 않습니다.</small>}
+          </div>
+        </GradeSplit>
       ) : (
         <>
         {/* 이전 형식 기록도 결론을 먼저 보여줍니다. */}
@@ -129,6 +155,7 @@ export function QueryDetail({ item, onClose, rerunMode = 'run', onRerun }: Props
             </div>
           )}
         </section>
+        <GradeSplit side={side}>
         <div className="adm-detail-body">
           <nav className="adm-timeline" aria-label="중간 단계">
             <h3>중간 단계</h3>
@@ -145,6 +172,7 @@ export function QueryDetail({ item, onClose, rerunMode = 'run', onRerun }: Props
           </nav>
           {step && <StepPanel key={`${viewIndex}-${step.key}`} step={step} />}
         </div>
+        </GradeSplit>
         </>
       )}
     </section>

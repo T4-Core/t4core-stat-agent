@@ -1,4 +1,6 @@
 // 쿼리 한 줄의 상태 표시와 숫자를 계산합니다.
+import { checkStats } from '../adapters/feedback';
+import type { Verdict } from '../adapters/grade';
 import { summarizeIssues, type AdminIssue } from '../adapters/issues';
 import { queryKey } from '../adapters/queryKey';
 import type { RunItem } from '../runner/useQueryRunner';
@@ -52,6 +54,36 @@ export function mergeByQuery(items: RunItem[]) {
     return { ...latest, clarified: list.some((item) => item.clarified), result: { ...latest.result, issues: [...issues.values()] } };
   });
 }
+
+/**
+ * 결과 화면 맨 위 숫자와 HTML 보고서가 함께 쓰는 통계.
+ * 쿼리 · 답변 · 차트 · 채점은 같은 질문을 한 번으로(최신 실행) 세고, 사람 피드백은 실행마다 셉니다.
+ */
+export function resultCounts(items: RunItem[], extraSkipped = 0) {
+  const unique = mergeByQuery(items);
+  const finished = unique.filter((item) => item.result);
+  const charted = finished.filter((item) => (item.result?.summary.chartCount ?? 0) > 0);
+  const graded = finished.filter((item) => item.result?.grade);
+  const verdicts: Record<Verdict, number> = { pass: 0, partial: 0, fail: 0, check: 0 };
+  for (const item of graded) {
+    const verdict = item.result?.grade?.verdict;
+    if (verdict) verdicts[verdict] += 1;
+  }
+  return {
+    unique: unique.length,
+    finished: finished.length,
+    skipped: unique.filter((item) => item.state === 'skipped').length + extraSkipped,
+    answered: finished.filter((item) => item.result?.summary.hasAnswer).length,
+    charts: charted.reduce((total, item) => total + (item.result?.summary.chartCount ?? 0), 0),
+    chartedQueries: charted.length,
+    hasExpected: items.some((item) => item.expected),
+    graded: graded.length,
+    verdicts,
+    feedback: checkStats(items.map((item) => item.feedback)),
+  };
+}
+
+export const percentOf = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 
 export const formatSeconds =(ms: number) => `${(ms / 1000).toFixed(1)}초`;
 

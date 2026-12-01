@@ -1,6 +1,7 @@
 // 실행 1회(묶음) 단위의 기록을 읽습니다. 저장된 쿼리가 없는 묶음은 제외됩니다.
 import { restoreItem, type SavedRun } from '../adapters/restore';
 import { supabase } from './client';
+import { fetchRunFeedback } from './feedback';
 
 const PAGE_SIZE = 30;
 // 저장된 상세가 커서 결과는 조금씩 나눠 읽습니다.
@@ -34,7 +35,7 @@ export async function fetchBatchResult(batchId: string) {
   const runs: SavedRun[] = [];
   for (;;) {
     const { data, error } = await supabase.from('adm_test_runs')
-      .select('position,query,status,qa_status,has_answer,chart_count,timings,detail,adm_run_issues(occurrences,sample_path,adm_issue_groups!inner(module,point,kind,severity,path_pattern,message))')
+      .select('id,position,query,status,qa_status,has_answer,chart_count,timings,detail,adm_run_issues(occurrences,sample_path,adm_issue_groups!inner(module,point,kind,severity,path_pattern,message))')
       .eq('batch_id', batchId)
       .order('position')
       .range(runs.length, runs.length + RESULT_PAGE_SIZE - 1);
@@ -43,11 +44,13 @@ export async function fetchBatchResult(batchId: string) {
     runs.push(...page);
     if (page.length < RESULT_PAGE_SIZE) break;
   }
+  // 사람 피드백은 따로 읽습니다. 피드백 표가 아직 없어도 결과는 열립니다.
+  const feedback = await fetchRunFeedback(runs.map((run) => run.id));
   return {
     owner: batch.owner_login as string,
     totalCount: batch.total_count as number,
     createdAt: batch.created_at as string,
-    items: runs.map(restoreItem),
+    items: runs.map((run) => restoreItem(run, feedback.get(run.id) ?? null)),
   };
 }
 

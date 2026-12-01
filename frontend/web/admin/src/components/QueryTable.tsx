@@ -2,6 +2,7 @@
 // 결과 화면에서는 쿼리를 누르면 그 줄 바로 아래에 상세가 펼쳐집니다. (같은 줄을 다시 누르거나 접기를 누르면 닫힘)
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { RunItem } from '../runner/useQueryRunner';
+import { GradeBadge } from './GradePanel';
 import { badgeOf, countsOf, formatSeconds, numberOf } from './runView';
 
 function LiveTime({ since }: { since: number }) {
@@ -13,9 +14,9 @@ function LiveTime({ since }: { since: number }) {
   return <>{formatSeconds(Math.max(0, now - since))}</>;
 }
 
-type RowProps = { item: RunItem; selected: boolean; current: boolean; onSelect?: (position: number) => void; detail?: ReactNode };
+type RowProps = { item: RunItem; selected: boolean; current: boolean; graded: boolean; onSelect?: (position: number) => void; detail?: ReactNode };
 
-function Row({ item, selected, current, onSelect, detail }: RowProps) {
+function Row({ item, selected, current, graded, onSelect, detail }: RowProps) {
   const ref = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
   const badge = badgeOf(item);
@@ -60,6 +61,7 @@ function Row({ item, selected, current, onSelect, detail }: RowProps) {
       <span>{numberOf(item.position)}</span>
       <span className="adm-queue-question" title={item.question}>{item.question}</span>
       <span><i className={`adm-badge is-${badge.tone}`}>{badge.label}</i></span>
+      {graded && <span>{item.expected ? <GradeBadge verdict={item.result?.grade?.verdict} /> : '-'}</span>}
       <span>{finished && !outOfScope ? item.result?.summary.chartCount : '-'}</span>
       <span>{finished && !outOfScope ? warnings : '-'}</span>
       <span>{finished && !outOfScope ? errors : '-'}</span>
@@ -87,16 +89,18 @@ type Props = {
   /** 고른 쿼리 줄 바로 아래에 펼칠 상세 */
   renderDetail?: (item: RunItem) => ReactNode;
   scroll?: boolean;
+  /** 기대값을 연결한 쿼리가 있으면 '채점' 칸을 보여줍니다. */
+  graded?: boolean;
 };
 
-export function QueryTable({ items, current = -1, selected = null, onSelect, renderDetail, scroll = false }: Props) {
+export function QueryTable({ items, current = -1, selected = null, onSelect, renderDetail, scroll = false, graded = false }: Props) {
   return (
-    <section className="adm-queue" aria-label="쿼리 목록">
-      <div className="adm-queue-row is-head"><span>#</span><span>질문</span><span>상태</span><span>차트</span><span>QA</span><span>에러</span><span>시간</span></div>
+    <section className={`adm-queue${graded ? ' has-grade' : ''}`} aria-label="쿼리 목록">
+      <div className="adm-queue-row is-head"><span>#</span><span>질문</span><span>상태</span>{graded && <span>채점</span>}<span>차트</span><span>QA</span><span>에러</span><span>시간</span></div>
       <div className={scroll ? 'adm-queue-list is-scroll' : 'adm-queue-list'}>
         {items.map((item) => {
           const isSelected = item.position === selected;
-          return <Row key={item.position} item={item} current={item.position === current} selected={isSelected} onSelect={onSelect} detail={isSelected ? renderDetail?.(item) : undefined} />;
+          return <Row key={item.position} item={item} current={item.position === current} selected={isSelected} graded={graded} onSelect={onSelect} detail={isSelected ? renderDetail?.(item) : undefined} />;
         })}
         {items.length === 0 && <p className="adm-queue-empty">이 모듈에서 문제가 발견된 쿼리가 없습니다.</p>}
       </div>
