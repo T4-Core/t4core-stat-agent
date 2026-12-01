@@ -67,6 +67,7 @@ def alias_line(entries) -> str:
 def rerank_notes(tbl_ids, *texts, settings=None, max_chars=220) -> dict:
     """LLM 재정렬 카드에 붙일 OKF 정보 → {tbl_id: [줄]} (빌드가 없거나 오류면 {})
       정의   표의 KOSIS 주석 중 정의·집계 대상·산식 (catalog.json 'definitions' — okf build 2 부터)
+      설명   표 설명 · 일상어 (catalog.json 'summary' — 표 파일 x-t4-summary, okf build 3 부터). 정의가 있으면 그 뒤에
       개념   질문·재작성에 제목·별칭·같은 뜻 아님·묶인 이름이 나온 개념(초안·폐기 제외) 중 이 표에 묶인 것
              (질문의 별칭이면 '질문의 X = 이 개념', 같은 뜻 아님이면 '주의: 질문의 X 는 이 개념과 다른 말')"""
     try:
@@ -79,8 +80,10 @@ def rerank_notes(tbl_ids, *texts, settings=None, max_chars=220) -> dict:
         return {}
     ids = [str(t) for t in tbl_ids]
     out = {}
+    from backend.rag.okf.describe import card_line
     for t in ids:
-        defs = (cat.table(t) or {}).get("definitions") or []
+        tb = cat.table(t) or {}
+        defs = tb.get("definitions") or []
         if defs:
             line, n = [], 0
             for d in defs:
@@ -89,6 +92,8 @@ def rerank_notes(tbl_ids, *texts, settings=None, max_chars=220) -> dict:
                 line.append(d)
                 n += len(d)
             out.setdefault(t, []).append("정의: " + " / ".join(line))
+        if tb.get("summary"):  # 표 설명 (describe.py) — 정의는 주석 몇 줄뿐이라 '한 칸이 무엇인가' 는 설명이 말함
+            out.setdefault(t, []).append(card_line(tb["summary"]))
     try:
         hits = cat.concepts_for(ids, *texts, limit=10)
     except Exception:  # noqa: BLE001

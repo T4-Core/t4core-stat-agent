@@ -102,6 +102,8 @@ def to_view_filters(f, intent=None, notes=None, label=""):
             notes.append(f"{tag}[시점] '{v}' → {m[1]} (View 모듈은 연도 단위)")
     if years:
         out["시점"] = sorted(set(years))
+    elif "최신" in (f.get("시점요청") or []):  # '요즘' 을 일부러 비운 시점 → 검색이 오래전에 끝난 표를 더 뒤로 (QueryView.latest)
+        out["시점요청"] = ["최신"]
     regions = list(dict.fromkeys(std_geo_name(r) for r in f.get("지역") or []))
     if "전국" in regions:
         if regions == ["전국"]:      # 전국만 → 지역을 비워 View 기본값(전국 합계)으로

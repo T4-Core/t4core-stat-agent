@@ -248,6 +248,29 @@ def test_catalog_lookup(env):
     assert cat.concept("/concepts/household/single-mother.md")["pending"] == ["모자가정"]
 
 
+def test_concepts_for_word_boundary(env):
+    """개념 이름은 낱말로 나올 때만 — 다른 낱말의 일부('등록외국인' · '외국인주민' 속 '외국인')는 걸지 않음.
+    조사('외국인이') · 세는 말('출생아 수')은 붙어도 됨"""
+    b = env["bundle"]
+    concept(b, "pop/foreigner", {"title": "외국인", "x-t4-concept": {
+        "aliases": [{"text": "싱글맘"}], "not": [{"text": "귀화자", "why": "한국 국적을 얻은 사람"}],
+        "binds": binds_mo()["x-t4-concept"]["binds"]}})
+    concept(b, "pop/birth", {"title": "출생", "x-t4-concept": {"binds": binds_mo()["x-t4-concept"]["binds"]}})
+    _build(env)
+    cat = Catalog.current(with_overrides({"okf_build_dir": str(env["root"])}))
+
+    def ids(text):
+        return sorted(c["id"].rsplit("/", 1)[-1] for c in cat.concepts_for(["DT_1JC1516"], text))
+    assert ids("2024년 등록외국인 수") == []
+    assert ids("시군구별 외국인주민 현황") == []
+    assert ids("서울에 사는 외국인이 몇 명") == ["foreigner.md"]
+    assert ids("싱글맘들의 수") == ["foreigner.md"]                   # 별칭 + 조사
+    assert ids("귀화자는 몇 명") == ["foreigner.md"]                  # 같은 뜻 아님도 낱말로
+    assert ids("2023년 출생아 수") == ["birth.md"]                    # 세는 말 '아'
+    assert ids("출생지별 인구") == []
+    assert ids("국내 출생 건수") == ["birth.md"]
+
+
 def test_alias_active_rules():
     assert alias_active({}, {"text": "a"})
     assert not alias_active({"status": "draft"}, {"text": "a"})
@@ -328,3 +351,39 @@ def test_vocab_reads_okf_build(env):
     assert V.vocab_path(direct) == env["tmp"] / "mine.json"
     # vocab 의 build 명령은 OKF 빌드 폴더에 쓰지 않음
     assert V.vocab_path(s, okf=False).name == "vocab.json" and env["root"] not in V.vocab_path(s, okf=False).parents
+
+
+# ── 7) 표 설명 (describe.py) ─────────────────────────────────────
+def test_describe_export_apply_build(env):
+    """정의 없는 표의 사실 → 설명 검사 → 표 파일 x-t4-summary (표를 다시 만들어도 남음) → catalog summary → 재정렬 카드 '설명:'"""
+    from backend.rag.okf import describe as D
+    from backend.rag.search.okf_terms import rerank_notes
+    b = env["bundle"]
+    facts = env["tmp"] / "facts.jsonl"
+    assert D.export(b, facts) == 3
+    f = {json.loads(x)["tbl_id"]: json.loads(x) for x in facts.read_text(encoding="utf-8").splitlines()}
+    assert f["DT_1JC1516"]["items"] == [["일반가구", "가구"], ["평균 가구원 수", "명"]]
+    assert "모+미혼자녀" in f["DT_1JC1516"]["dims"][1]["codes"]
+    good = {"tbl_id": "DT_1JC1516", "summary": "시군구별 일반가구를 세대구성(부부·한부모 등)으로 나눈 가구 수(가구)와 평균 가구원 수(명). "
+            "2015~2025 수록. 주택 수가 아니라 가구 수", "terms": ["한부모 가구 수"]}
+    bad = [{"tbl_id": "DT_POP_T", "summary": "짧음"},
+           {"tbl_id": "DT_POP_M", "summary": "시도별 남자 인구를 연령으로 나눈 표. 2024년 서울 남자는 4,512,345명이다 (주민등록 기준)"},
+           {"tbl_id": "DT_NONE", "summary": "x" * 40}]
+    res = D.apply(b, [good, *bad])
+    assert res["applied"] == 1 and {r["tbl_id"] for r in res["rejected"]} == {"DT_POP_T", "DT_POP_M", "DT_NONE"}
+    assert any("숫자" in w for r in res["rejected"] if r["tbl_id"] == "DT_POP_M" for w in r["why"])
+    # 검수에서 ok 가 아닌 것은 쓰지 않음
+    assert D.apply(b, [{**good, "tbl_id": "DT_POP_T", "summary": "시도별 인구(계)를 연령으로 나눈 사람 수(명). 주민등록 기준 2024"}],
+                   review={"DT_POP_T": {"verdict": "fix", "by": "review:x"}})["applied"] == 0
+    T.generate(b, env["prof"], log=lambda *_: None)          # 표를 다시 만들어도 설명은 남음
+    p = b / "tables" / "101" / "DT_1JC1516.md"
+    assert Doc.read(p).meta["x-t4-summary"]["terms"] == ["한부모 가구 수"]
+    assert D.export(b, facts) == 2                                       # 설명이 있는 표는 다시 내보내지 않음
+    _build(env)
+    st = with_overrides({"okf_build_dir": str(env["root"])})
+    cat = Catalog.current(st)
+    assert cat.table("DT_1JC1516")["summary"]["text"].startswith("시군구별 일반가구")
+    assert cat.table("DT_POP_T")["summary"] is None
+    notes = rerank_notes(["DT_1JC1516", "DT_POP_T"], "세종 한부모 가구", settings=st)
+    assert notes["DT_1JC1516"][0].startswith("설명: 시군구별") and "일상어: 한부모 가구 수" in notes["DT_1JC1516"][0]
+    assert "DT_POP_T" not in notes

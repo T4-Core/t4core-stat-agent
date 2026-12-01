@@ -65,6 +65,12 @@ x-t4-table:
   - {id: T32, name: 호텔·여관 등, unit: 가구}
   - {id: T33, name: 기숙사회시설, unit: 가구}
   - {id: T34, name: 기타, unit: 가구}
+x-t4-summary:
+  text: 행정구역과 가구주 성·나이에 따른 일반가구 수(가구)를 센다. 단독·아파트·연립·다세대나 영업용 건물 안의 주택을 구분한다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:49+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 행정구역/가구주의 성/연령/거처의 종류별 총조사가구(일반가구)
 

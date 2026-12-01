@@ -45,6 +45,12 @@ x-t4-table:
   - {id: T5, name: 가구원수, unit: 명}
   - {id: T6, name: 집단가구수, unit: 가구}
   - {id: T7, name: 집단가구원수, unit: 명}
+x-t4-summary:
+  text: 2000년 시군구별 거처 수(개)·총가구·일반가구·집단가구 수(가구)·가구원 수(명)를 거처 종류로 나눈 총괄 표. 외국인·빈집 제외.
+  terms: [거처 수와 거주 가구 수]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:47+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: '수정 반영: 주택 외 거처도 포함하므로 집 수로 줄이면 범위가 달라집니다.'}
 ---
 # 행정구역/거처의 종류별 거처수,가구수,핵수,가구원
 

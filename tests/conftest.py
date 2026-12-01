@@ -7,6 +7,7 @@ sys.path.insert(0, str(ROOT))
 
 # 내 PC 의 configs/llm.yaml 이 GPT 를 골라도 테스트(가짜 HCX _post · 시나리오 하위 프로세스)는 HCX 경로로
 os.environ["LLM_CONFIG"] = "none"
+os.environ["SEARCH_CONFIG"] = "none"  # configs/search.yaml (재정렬 켬 등) 을 읽지 않음 — 테스트는 엔진 기본값
 
 
 # [NEW 11-17] 모듈 3 의 run_steps 는 한 단계의 예기치 못한 예외를 사유("내부 오류로 계산하지 못함")로 바꿔 요청 전체가 멈추지 않게 한다.

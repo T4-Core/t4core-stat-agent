@@ -61,6 +61,12 @@ x-t4-table:
   - {id: T15, name: 사글세, unit: 가구}
   - {id: T16, name: 무상, unit: 가구}
   - {id: T17, name: 미상, unit: 가구}
+x-t4-summary:
+  text: 행정구역과 가구주 성·나이에 따른 일반가구 수(가구)를 센다. 자가·전세와 보증금의 유무별 월세 등을 따로 볼 수 있다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:49+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 행정구역/가구주의 연령/성/거처의 점유형태별 총조사가구(일반가구)
 

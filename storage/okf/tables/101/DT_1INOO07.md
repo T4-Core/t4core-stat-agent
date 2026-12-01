@@ -88,6 +88,12 @@ x-t4-table:
   - {id: T1, name: 인구, unit: 명}
   - {id: T2, name: 남자, unit: 명}
   - {id: T3, name: 여자, unit: 명}
+x-t4-summary:
+  text: 행정구역별 인원(명)을 나이·혼인상태·세대 구성에 따라 남녀로 나눈다. 집단가구·외국인·특별조사구는 제외한다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:50+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 행정구역/성/연령/혼인상태/세대구성별 총조사인구
 

@@ -40,6 +40,12 @@ x-t4-table:
   - {id: T314, name: 다세대주택, unit: 호}
   - {id: T315, name: 영업용건물내 주택, unit: 호}
   - {id: T320, name: 주택이외의 거처, unit: 호}
+x-t4-summary:
+  text: 행정구역별 남녀와 한국인·외국인 인원(명), 가구 수(가구), 주택 수(호)를 한 표에서 보는 총괄 자료다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:51+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 직접 읽음}
 ---
 # 행정구역별 총조사인구,가구 및 주택
 

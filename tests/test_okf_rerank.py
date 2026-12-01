@@ -61,7 +61,7 @@ def test_table_definitions(okf):
     assert not any(x.startswith("일반가구 = 전체가구") for x in defs)     # 단서도 산식도 없는 줄
     cat = json.loads((okf["root"] / B.current(okf["root"]) / "catalog.json").read_text(encoding="utf-8"))
     assert cat["DT_1JC1516"]["definitions"] == defs and cat["DT_1JC1517"]["definitions"] == []
-    assert B.BUILD_VERSION == "okf-build/2"
+    assert B.BUILD_VERSION == "okf-build/3"
 
 
 # ── 2) rerank_notes ────────────────────────────────────────────
@@ -74,6 +74,17 @@ def test_rerank_notes(okf):
     w = rerank_notes(["DT_1JC1517"], "2020년 세종 미혼모 가구 수")
     assert w == {"DT_1JC1517": ["개념 'single-mother' — 어머니와 미혼 자녀로 된 가구 · 주의: 질문의 '미혼모' 는 이 개념과 같은 뜻이 아님"]}
     assert rerank_notes(["DT_1JC1517"], "2020년 세종 일반가구 수") == {}   # 질문에 개념이 안 나오고 정의도 없음
+
+
+def test_rerank_notes_definition_and_summary(okf):
+    """정의(KOSIS 주석)가 있는 표에도 설명이 있으면 정의 다음 줄에 붙음 (주석은 '한 칸이 무엇인가' 를 말하지 않음)"""
+    from backend.rag.okf import describe as D
+    b = okf["bundle"]
+    text = "시군구별 일반가구 수(가구)를 세대구성으로 나눈 표. 평균 가구원 수(명)도 있음"
+    assert D.apply(b, [{"tbl_id": "DT_1JC1516", "summary": text, "terms": ["식구 수별 가구"]}])["applied"] == 1
+    assert B.build(b, okf["root"], b.parent / "profiles", None, log=lambda *_: None)["ok"]
+    n = rerank_notes(["DT_1JC1516"], "2020년 세종 일반가구 수")["DT_1JC1516"]
+    assert n[0].startswith("정의: 주1) 모+미혼자녀") and n[1] == f"설명: {text} · 일상어: 식구 수별 가구"
 
 
 def test_rerank_notes_without_build(tmp_path, monkeypatch):
@@ -113,6 +124,16 @@ def test_rerank_okf_cards(plain_card):
     assert len(calls) == 2 and "추가 기준" not in calls[1]["sys"]
     LR.rerank("장기 체류 외국인", QV, H, F, 3, _chat({"order": [2]}, calls), okf_notes=notes)
     assert len(calls) == 2                                                # OKF 가 같으면 캐시
+
+
+def test_rerank_description_cards(plain_card):
+    """정의가 없는 표의 '설명:' 줄 → 기준 13 을 더함 (정의·개념 기준 8·9 는 붙지 않음)"""
+    calls = []
+    notes = {"B": ["설명: 시군구별 주택 수(호). 가구 수가 아님 · 일상어: 집 수"]}
+    hits, note = LR.rerank("집이 몇 채", QV, H, F, 3, _chat({"order": [2, 1, 3]}, calls), okf_notes=notes)
+    assert [h["tbl_id"] for h in hits] == ["B", "A", "C"] and note == "llm+okf"
+    assert "13) '설명'" in calls[0]["sys"] and "8) '정의'" not in calls[0]["sys"]
+    assert "[2] B\n    설명: 시군구별 주택 수(호)" in calls[0]["user"]
 
 
 def test_rerank_keep_if_unsure(plain_card):

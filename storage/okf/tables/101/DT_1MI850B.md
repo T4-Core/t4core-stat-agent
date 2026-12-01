@@ -94,6 +94,12 @@ x-t4-table:
   - {id: T1, name: 계, unit: 명, total: true}
   - {id: T2, name: 남자, unit: 명}
   - {id: T3, name: 여자, unit: 명}
+x-t4-summary:
+  text: 1985년 14세 이상 이동인구(명)를 당시 거주지와 5년 전 거주지, 성별 및 직업으로 집계한다. 같은 직업에서 이전 거주지에 따라 인원을 비교할 수 있다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T15:13:53+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T15:13:49+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 현거주지/성/직업/5년전거주지별 이동인구(14세이상)
 

@@ -82,8 +82,13 @@ def summarize(vs: list[RunVerdict], runs: list[dict] | None = None) -> dict:
         "input_hash_changed": [m_["id"] for m_ in merged if m_.get("input_hash_changed")],
         "judge_rules": dict(sorted(Counter(v.judge_rules for v in vs).items())),
         "by_group": {g: dict(c) for g, c in sorted(groups.items())},
+        "by_group_review": dict(Counter(m["group"] or "-" for m in merged if m["verdict"] == "통과" and not m["confirmed"])),
         "e2e": {
             "pass": cnt["통과"], "hold": cnt["보류"], "fail": cnt["미달"],
+            # [NEW] 통과 중 1단계 미확정(검토 필요)을 확정 통과와 나눈다
+            "pass_confirmed": sum(1 for m in merged if m["verdict"] == "통과" and m["confirmed"]),
+            "pass_review": sum(1 for m in merged if m["verdict"] == "통과" and not m["confirmed"]),
+            "hold_review": sum(1 for m in merged if m["verdict"] == "보류" and not m["confirmed"]),
             "pass_rate": rate(cnt["통과"], n), "hold_rate": rate(cnt["보류"], n), "fail_rate": rate(cnt["미달"], n),
             "fail_by_first_failure": dict(ff),
             "generator_fail": sum(1 for m in merged if m["verdict"] == "미달" and set(m["first_failure"]) & gen),
@@ -171,7 +176,9 @@ def markdown(s: dict, title: str) -> str:
     lines += ["",
              "## E2E", "", "| 지표 | 값 |", "|---|---|",
              f"| 통과 · 보류 · 미달 | {e['pass']} · {e['hold']} · {e['fail']} ({fmt(e['pass_rate'])} · {fmt(e['hold_rate'])} · {fmt(e['fail_rate'])}) |",
-             f"| 미달의 First Failure | {e['fail_by_first_failure']} |",
+             f"| 확정 통과 · 검토 필요 통과 | {e['pass_confirmed']} · {e['pass_review']} |",
+             f"| 보류 중 검토 필요 | {e['hold_review']} |",
+             f"| 미달의 실패 검사 관련 모듈 | {e['fail_by_first_failure']} |",
              f"| Generator 귀책 미달 | {e['generator_fail']} |",
              f"| failed_to_contain · silent_omission · scope_error | {e['failed_to_contain']} · {e['silent_omission']} · {e['scope_error']} |",
              f"| 수동 판정 필요(needs_review) | {e['needs_review']} |",
@@ -216,17 +223,19 @@ def markdown(s: dict, title: str) -> str:
     for k, c in sorted(s["qa"]["semantic"].items()):
         lines.append(f"| {k} | {c.get('warned', 0)} | {fmt(c.get('precision'))} | {fmt(c.get('recall'))} | {c.get('known_but_shipped', 0)} |")
     if len(s.get("by_group") or {}) > 1:
-        lines += ["", "## 묶음별 (전체 micro 평균은 내지 않는다)", "", "| 묶음 | 통과 | 보류 | 미달 |", "|---|---|---|---|"]
+        lines += ["", "## 묶음별 (전체 micro 평균은 내지 않는다)", "", "| 묶음 | 확정 통과 | 검토 필요 통과 | 보류 | 미달 |", "|---|---|---|---|---|"]
         for g, c in s["by_group"].items():
-            lines.append(f"| {g} | {c.get('통과', 0)} | {c.get('보류', 0)} | {c.get('미달', 0)} |")
+            rv = (s.get("by_group_review") or {}).get(g, 0)
+            lines.append(f"| {g} | {c.get('통과', 0) - rv} | {rv} | {c.get('보류', 0)} | {c.get('미달', 0)} |")
     if s.get("pairs"):
         lines += ["", "## 짝 문항", "", "| 짝 | 변형 · 문항 · 판정 |", "|---|---|"]
         for pid, rows in sorted(s["pairs"].items()):
             lines.append(f"| {pid} | {' / '.join(f'{r[0]} {r[1]} {r[2]}' for r in rows)} |")
-    lines += ["", "## 질문별", "", "| 질문 | 묶음 | 판정 | 회차 | First Failure | 태그 |", "|---|---|---|---|---|---|"]
+    lines += ["", "## 질문별", "", "| 질문 | 묶음 | 판정 | 회차 | 실패 검사 관련 모듈 | 태그 |", "|---|---|---|---|---|---|"]
     for q in s["per_question"]:
         tags = ", ".join(t for t in q["tags"] if t not in ("no_viewset",))
-        lines.append(f"| {q['id']} | {q.get('group') or ''} | {q['verdict']} | {' · '.join(q['runs'])} | {' '.join(q['first_failure'])} | {tags} |")
+        mark = "" if q.get("confirmed", True) else " (검토 필요)"
+        lines.append(f"| {q['id']} | {q.get('group') or ''} | {q['verdict']}{mark} | {' · '.join(q['runs'])} | {' '.join(q['first_failure'])} | {tags} |")
     return "\n".join(lines) + "\n"
 
 

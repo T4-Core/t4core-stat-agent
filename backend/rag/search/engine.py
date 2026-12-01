@@ -16,6 +16,7 @@ import copy
 import re
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -48,6 +49,9 @@ DEFAULTS = {
              "sub_named": 1.0, "sub_level": 0.85, "sub_miss": 0.25, "sido_miss": 0.45, "axis_miss": 0.4,
              "age_miss": 0.5, "sex_miss": 0.65, "survey_hit": 1.35, "extra_dim": 0.12, "extra_dim_floor": 0.6,
              "latest_from": None,
+             # 최신 요청(QueryView.latest)일 때만: 마지막 연도가 stale_far_from 보다 이른 표는 stale 대신 stale_far
+             # ('요즘 4인 가구' 에 2005년 한 해짜리 표가 1위로 오르던 문제). None = latest_from - 1 (2026 기준 2023 까지는 stale)
+             "stale_far": 0.2, "stale_far_from": None,
              # 주기: 분기를 물었는데 분기가 없고 월만 있음(계산으로 얻음) → cycle_derived (반기 ← 분기·월도 같음)
              "cycle_derived": 0.9,
              # 인구 이동 범위·방향 (movement.py): 묻는 이동이 표에 없음 → move_miss · 전출지×전입지 행렬로 계산 가능 → move_derived
@@ -82,6 +86,10 @@ DEFAULTS = {
     "llm_rerank": {"enabled": False, "top_n": 12, "add_siblings": 4, "skip_roles": ["분모"],
                    "okf": False, "keep_if_unsure": False,  # okf: 카드에 표 정의·개념 (llm_rerank.py) · 불확실하면 원래 순서
                    "traits": False, "thinking": None, "think_tokens": None,  # 구분 줄 (traits.py) · HCX-007 추론 low|medium|high
+                   # 리랭커만 쓸 대화 모델 (rerank/llm.py). None = 앱 대화 모델(configs/llm.yaml) 그대로. 예: "gpt-6-luna"
+                   "model": None,
+                   # 순서 적용: replace = LLM 순서 그대로 · blend = 원래 순위와 순위 융합 (rerank/llm.py)
+                   "mode": "replace", "blend_k": 5, "blend_weight": 1.0, "base_weight": 1.0,
                    # 조건부 호출 (gate): None = 늘 부름 (기존). {"ratio": r, "same_group": bool} = 1·2위 점수 비 ≥ r 이거나
                    # (same_group) 1·2위가 같은 형제 무리·같은 값 묶음일 때만 부름 — 1위가 뚜렷하면 HCX 를 쓰지 않음
                    "gate": None},
@@ -106,10 +114,14 @@ DEFAULTS = {
 
 
 def load_settings(overrides=None):
+    """DEFAULTS ← configs/search.yaml (환경변수 SEARCH_CONFIG=경로 로 바꿈 · none 이면 읽지 않음 — 테스트가 내 PC 설정을 따라가지 않게)
+    ← overrides"""
+    import os
     s = copy.deepcopy(DEFAULTS)
     from backend.core.config import CONFIGS_DIR
-    f = CONFIGS_DIR / "search.yaml"
-    if f.exists():
+    env = (os.getenv("SEARCH_CONFIG") or "").strip()
+    f = None if env.lower() == "none" else Path(env) if env else CONFIGS_DIR / "search.yaml"
+    if f is not None and f.exists():
         import yaml
         _merge(s, yaml.safe_load(f.read_text(encoding="utf-8")) or {})
     _merge(s, overrides or {})
@@ -308,8 +320,13 @@ class TableSearch:
                 if c < 1:
                     notes.append(f"시점 {round(c, 2)}")
             elif (f.last_year() or 0) < latest:
-                out[i] *= fz["stale"]
-                notes.append("최신 자료 없음")
+                far = fz.get("stale_far_from") or latest - 1
+                if qv.latest and (f.last_year() or 0) < far:
+                    out[i] *= fz.get("stale_far", fz["stale"])
+                    notes.append(f"최신 자료 없음 ({far}년 이전에 끝남)")
+                else:
+                    out[i] *= fz["stale"]
+                    notes.append("최신 자료 없음")
             if qv.cycle:
                 exact = bool(qv.cycle & f.cycles)
                 ok = exact or ("Q" in qv.cycle and "M" in f.cycles) or ("H" in qv.cycle and (f.cycles & sub_cycle))
@@ -449,23 +466,9 @@ class TableSearch:
         return out
 
     def _rerank_gate(self, ids, final, gate):
-        """LLM 재정렬을 부를까 — 1·2위가 경합할 때만: 점수 비 ≥ ratio, 또는 (same_group) 같은 형제 무리·같은 값 묶음
-        → (부를까, 안 부를 때 메모)"""
-        if len(ids) < 2:
-            return False, "건너뜀 (후보 하나)"
-        a, b = (float(final[self._pos[t]]) for t in ids[:2])
-        hi, lo = max(a, b), min(a, b)               # 형제 해소로 순서가 바뀌었을 수 있음 — 비는 늘 ≤ 1
-        ratio = lo / hi if hi > 0 else 1.0
-        if ratio >= float(gate.get("ratio", 1.01)):
-            return True, None
-        if gate.get("same_group"):
-            g = getattr(self.sib, "of", {}) or {}
-            if g.get(ids[0]) and g.get(ids[0]) == g.get(ids[1]):
-                return True, None
-            k = (self.concept_of or {}).get(ids[0])
-            if k is not None and k == (self.concept_of or {}).get(ids[1]):
-                return True, None
-        return False, f"건너뜀 (1·2위 점수 비 {ratio:.2f} — 경합 아님)"
+        """LLM 재정렬을 부를까 (rerank.gate_check)"""
+        from backend.rag.rerank import gate_check
+        return gate_check(self, ids, final, gate)
 
     def _foreign_basis(self, feas, why, text, question):
         """기준 없는 '외국인' 질문 → 출입국·인구총조사의 외국인 표를 뒤로 (기본 기준 = 외국인주민현황)"""
@@ -622,30 +625,27 @@ class TableSearch:
         final, fused, order = self.fuse(prep)
         pool_ids = [self.docs[i].id for i in np.argsort(-fused, kind="stable")[:50] if fused[i] > 0]
         used = {n for n in rk if float(self.s["weights"].get(n, 0))}
-        lr, sb = self.s["llm_rerank"], self.s["siblings"]
+        sb = self.s["siblings"]
         sex_text = question if unit == "main" or self._generic(query) else query  # 하위 질의는 그 문장의 성별로
         role = prep.get("role")
-        use_llm = bool(self.llm) and role not in set(lr.get("skip_roles") or [])
-        ce = self.s.get("ce_rerank") or {}
-        use_ce = bool(ce.get("enabled")) and role not in set(ce.get("skip_roles") or [])
-        n_head = max(top_k, int(lr.get("top_n", 12)) + int(lr.get("add_siblings", 0))) if use_llm else top_k
-        if use_ce:
-            n_head = max(n_head, int(ce.get("top_n", 20)))
+        # 재정렬 (backend/rag/rerank) — LLM·교차 인코더가 모두 꺼져 있으면 모듈을 불러오지 않음 (재정렬 없는 검색 그대로)
+        RR = None
+        if self.llm or (self.s.get("ce_rerank") or {}).get("enabled"):
+            from backend.rag import rerank as RR
+            use_llm, use_ce = RR.active(self.s, self.llm, role)
+            n_head = RR.head_size(self.s, use_llm, use_ce, top_k)
+        else:
+            use_llm = use_ce = False
+            n_head = top_k
         ids = [self.docs[i].id for i in order[:max(n_head, int(sb.get("window", 12))) + 20] if final[i] > 0]
         sib_notes = {}
         if sb.get("enabled", True):  # 형제 표 해소
             allowed = {self.docs[i].id for i in np.nonzero(final > 0)[0]}
             ids, sib_notes = self.sib.resolve(ids, qv, sex_text, filters, int(sb.get("window", 12)), allowed)
-        gate_note = None
-        if use_llm and lr.get("gate"):
-            use_llm, gate_note = self._rerank_gate(ids, final, lr["gate"])
-        n_add = int(lr.get("add_siblings", 0)) + (int(self.s["concepts"].get("add", 0)) if self.concepts else 0)
-        if not use_llm:
-            n_head = top_k if not use_ce else max(top_k, int(ce.get("top_n", 20)))
-        if use_llm and n_add:  # LLM 이 형제·같은 개념 표를 나란히 보게 상위 top_n 뒤에 붙임
-            ids = self._with_siblings(ids, int(lr.get("top_n", 12)), int(lr.get("add_siblings", 0)), final,
-                                      int(self.s["concepts"].get("add", 0)))
-            n_head = max(top_k, int(lr.get("top_n", 12)) + n_add)
+        gate_note, n_add = None, 0
+        if RR is not None:
+            use_llm, gate_note = RR.gate(self, ids, final, use_llm)
+            ids, n_head, n_add = RR.widen(self, ids, final, use_llm, use_ce, n_head, top_k)
 
         def hit(rnk, tid):
             i = self._pos[tid]
@@ -664,43 +664,10 @@ class TableSearch:
         hits = [hit(r, t) for r, t in enumerate(ids[:n_head], 1)]
         llm_note = None
         main_like = unit == "main" or (self._generic(query) and role != "분모")
-        if use_ce and hits:  # (선택) 교차 인코더 재정렬 → 형제 무리 안의 선택은 좌표 규칙이 마지막으로
-            from backend.rag.search.ce_rerank import rerank as ce_rerank
-            hits, ce_note = ce_rerank(question if main_like else query, hits, self.facets, ce, self._ce_cards(ce),
-                                      getattr(self, "ce_score_fn", None))
-            llm_note = ce_note
-            if sb.get("enabled", True):
-                by = {h["tbl_id"]: h for h in hits}
-                again, more = self.sib.resolve([h["tbl_id"] for h in hits], qv, sex_text, filters, len(hits), set())
-                hits = [dict(by[t], rank=r) for r, t in enumerate(again, 1)]
-                for h in hits:
-                    if h["tbl_id"] in more:
-                        h["stages"] = {**h.get("stages", {}), "sibling_after_ce": more[h["tbl_id"]]}
-        if self.llm and not use_llm:
-            llm_note = gate_note or f"건너뜀 (역할 {role})"
-        if use_llm and hits:  # (선택) LLM 재정렬 — 상위 top_n 을 표 구조 요약으로 다시 줄 세움
-            from backend.rag.search.llm_rerank import rerank
-            target, context = (question, None) if main_like else (query, question)
-            n_rr = len(hits) if n_add else lr.get("top_n", 12)
-            okf_notes = None
-            if lr.get("okf"):
-                from backend.rag.search.okf_terms import rerank_notes
-                okf_notes = rerank_notes([h["tbl_id"] for h in hits[:n_rr]], question, query)
-            hits, llm_note = rerank(target, qv, hits, self.facets, n_rr, self.chat_fn, sib=self.sib,
-                                    concept_of=self.concept_of, context=context, role=role, okf_notes=okf_notes,
-                                    keep_if_unsure=bool(lr.get("keep_if_unsure")), traits=bool(lr.get("traits")),
-                                    traits_own_defs=not lr.get("okf"), thinking=lr.get("thinking"),
-                                    think_tokens=lr.get("think_tokens"))
-            from backend.rag.search.llm_rerank import UNSURE
-            kept = bool(llm_note) and llm_note.endswith(UNSURE)
-            # 불확실 → 원래 순서 그대로 (형제 규칙을 다시 돌리면 top_n 뒤에 끼운 형제가 정답 자리를 차지 — 11/24 keep 버그)
-            if sb.get("enabled", True) and not kept:  # 무리 안의 선택은 좌표 규칙이 마지막으로 (LLM 은 무리 사이 순서)
-                by = {h["tbl_id"]: h for h in hits}
-                again, more = self.sib.resolve([h["tbl_id"] for h in hits], qv, sex_text, filters, len(hits), set())
-                hits = [dict(by[t], rank=r) for r, t in enumerate(again, 1)]
-                for h in hits:
-                    if h["tbl_id"] in more:
-                        h["stages"] = {**h.get("stages", {}), "sibling_after_llm": more[h["tbl_id"]]}
+        if RR is not None:  # (선택) 교차 인코더 → LLM 재정렬, 각각 뒤에 형제 규칙
+            hits, llm_note = RR.apply(self, hits, question=question, query=query, qv=qv, main_like=main_like, role=role,
+                                      sex_text=sex_text, filters=filters, use_llm=use_llm, use_ce=use_ce, n_add=n_add,
+                                      gate_note=gate_note)
         hits = hits[:top_k]
         if filters is not None:
             self._attach_conditions(hits, filters)
@@ -713,31 +680,9 @@ class TableSearch:
                 "siblings": sib_notes, "trace": []}
 
     def _with_siblings(self, ids, top_n, extra, final, extra_concept=0):
-        """상위 5개 안의 무리마다 빠진 형제(모두 extra 개까지), 다음 같은 개념(같은 값을 주는 표, extra_concept 개까지)을
-        상위 top_n '뒤' 에 붙임 — 앞 순위는 그대로 두고 LLM 이 나란히 보고 고르게. 계수가 0 인 표는 빼고"""
-        head, extras = list(ids[:top_n]), []
-
-        def take(t):
-            if t not in head and t not in extras and final[self._pos[t]] > 0:
-                extras.append(t)
-                return True
-            return False
-        added = 0
-        for tid in head[:5]:
-            for t in self.sib.siblings(tid):
-                if added >= extra:
-                    break
-                added += take(t)
-        added = 0
-        for tid in head[:5]:
-            k = self.concept_of.get(tid)
-            if k is None:
-                continue
-            for t in sorted(self.concepts[k], key=lambda x: -final[self._pos[x]]):
-                if added >= extra_concept:
-                    break
-                added += take(t)
-        return head + extras + [t for t in ids[top_n:] if t not in extras]
+        """LLM 이 나란히 보게 형제·같은 개념 표를 상위 top_n 뒤에 붙임 (rerank.with_extras)"""
+        from backend.rag.rerank import with_extras
+        return with_extras(self, ids, top_n, extra, final, extra_concept)
 
     def _attach_periods(self, hits, want):
         """요청 연도가 있으면 결과마다 있는/없는 연도 + 이어붙이기 계획 (표시·View 용 — 순위에는 쓰지 않음)"""

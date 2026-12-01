@@ -59,6 +59,12 @@ x-t4-table:
   - {id: T33, name: 사별, unit: 명}
   - {id: T34, name: 이혼, unit: 명}
   - {id: T35, name: 미상, unit: 명}
+x-t4-summary:
+  text: 행정구역에서 가구주와의 관계 및 성별 인원(명)을 센다. 15세 미만과 15세 이상 혼인상태별 인원이 나뉘고 외국인은 제외한다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:49+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 행정구역/가구주와의 관계/성/혼인상태별 총조사인구
 

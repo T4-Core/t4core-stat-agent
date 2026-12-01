@@ -85,6 +85,12 @@ x-t4-table:
   - {id: T30, name: 성비, unit: ''}
   symbols:
     '-': {count: 163, meaning: '- 외국인 제외(단, 1960년은 외국인 포함)'}
+x-t4-summary:
+  text: 시도판으로 연령대별 전체와 남녀 인원(명)을 집계한다. 성비도 직접 제공하며 시군구·읍면동판과 지역 수준이 다르다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:49+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: '수정 반영: 넓은 일상어 뺌'}
 ---
 # 총조사인구 총괄(시도/성/연령별)
 

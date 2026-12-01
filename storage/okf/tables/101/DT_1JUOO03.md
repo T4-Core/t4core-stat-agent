@@ -57,6 +57,12 @@ x-t4-table:
   - {id: T7, name: 8인, unit: 호}
   - {id: T8, name: 9인, unit: 호}
   - {id: T9, name: 10인이상, unit: 호}
+x-t4-summary:
+  text: 2000년 시군구별 주택 수(호)를 주택 종류(단독·아파트·연립·다세대 등), 연건평, 거주인수(1∼3인~10인이상)로 나눈 표
+  terms: [집 평수, 식구 수별 주택]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:47+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: 집계 대상과 분류 기준이 근거와 일치합니다.}
 ---
 # 행정구역/주택의 종류/연건평/거주인수별 총조사주택
 

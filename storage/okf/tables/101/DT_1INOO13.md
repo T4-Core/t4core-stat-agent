@@ -58,6 +58,12 @@ x-t4-table:
   - {id: T3, name: 여자, unit: 명}
   siblings:
   - {path: /tables/101/DT_1IN0517.md, rel: 지역 수준판}
+x-t4-summary:
+  text: 2000년 자료로 국적과 교육 단계에 해당하는 외국인 수(명)를 남녀별로 센다. 국적 항목에서 중국의 조선족이 별도로 구분된다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:46+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 직접 읽음}
 ---
 # 국적/성/교육정도별 외국인
 

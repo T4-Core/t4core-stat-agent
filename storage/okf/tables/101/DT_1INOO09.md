@@ -64,6 +64,12 @@ x-t4-table:
   - {id: T1, name: 인구, unit: 명}
   - {id: T2, name: 남자, unit: 명}
   - {id: T3, name: 여자, unit: 명}
+x-t4-summary:
+  text: 2000년 자료로 지역별 외국인 인원(명)을 남녀와 연령별로 제공한다. 영아와 그 이후의 연령대를 나누며 국적별 분류는 없다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:48+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 시도/성/연령별 외국인
 

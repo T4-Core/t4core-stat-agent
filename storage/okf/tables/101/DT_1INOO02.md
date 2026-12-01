@@ -68,6 +68,12 @@ x-t4-table:
   - {id: T1, name: 인구, unit: 명}
   - {id: T2, name: 남자, unit: 명}
   - {id: T3, name: 여자, unit: 명}
+x-t4-summary:
+  text: 행정구역의 6세 이상 인원(명)을 성·나이·교육정도별로 센다. 재학과 초등학교 등 교육 범주가 있으며 외국인은 제외한다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:51+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 행정구역/연령/성/교육정도별 총조사 인구(6세이상)
 
