@@ -63,3 +63,10 @@ def test_four_digit_amount_is_not_a_year():
     raw, rules = apply_time_rules({}, "요즘 소득 1000만원 이상 가구", [], s)
     assert raw["시점"] == ["2025년"] and rules
     assert apply_time_rules({"시점": ["2020년"]}, "요즘 말고 2020 기준 가구", [], s)[1] == []
+
+
+def test_latest_marker_reaches_view_filters():
+    """시점요청=최신 은 View·검색 필터까지 (명시 연도가 있으면 넣지 않음)"""
+    from backend.rag.query_analyzer.adapter import to_view_filters
+    assert to_view_filters({"대상": ["4인가구"], "시점요청": ["최신"]})["시점요청"] == ["최신"]
+    assert "시점요청" not in to_view_filters({"시점": ["2020년"], "시점요청": ["최신"]})
