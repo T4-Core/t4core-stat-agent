@@ -21,6 +21,8 @@ class Settings(BaseModel):
     base_year_mode: str = "data"                 # data = CSV 값 사전의 최신 연도 / fixed = base_year
     trend_years: int = 5
     recent_words: list[str] = Field(default_factory=lambda: ["최근", "요즘", "현재", "지금", "근래", "요새"])
+    recent_as_latest: bool = False               # '요즘·최근' → base_year 대신 시점 없음(표마다 최신 연도). 공표가 한 해 늦은 표가
+                                                 # 연도 계수(year_floor)로 잘리던 문제. 기본 끔
     trend_words: list[str] = Field(default_factory=lambda: ["추이", "변화", "흐름", "추세", "동향", "변동"])
     trend_intents: list[str] = Field(default_factory=lambda: ["추이"])
     year_axes: list[str] = Field(default_factory=lambda: ["연도", "연도별", "년도", "해", "시점", "기간", "연간"])

@@ -2,7 +2,7 @@
 조건 검증·되묻기 — 필수 슬롯 3개 (시점·지역·대상)
 
   시점 규칙 (configs/pipeline.yaml)
-    - 시점이 비었는데 질문에 '최근·요즘·현재…' → base_year (2026년)
+    - 시점이 비었는데 질문에 '최근·요즘·현재…' → base_year (2026년). recent_as_latest 면 시점을 비움 (표마다 최신 연도)
     - 시점이 비었는데 '추이·변화…' 또는 의도 '추이' → 최근 trend_years 년 (2022~2026년)   ('추이'가 '최근'보다 우선)
     - 시점이 비었는데 비교축이 연도(해끼리 비교: '혼인건수가 가장 적은 해는?') → year_compare_years
         0(기본) = 시점을 비워 둠 → View 가 표의 수록 기간 전체를 씀 (되묻기에서도 시점이 빠졌다고 보지 않음)
@@ -50,6 +50,8 @@ def apply_time_rules(raw_slots, question, intents, s):
         return ({**raw_slots, "시점": [f"{y}년" for y in yrs]},
                 [f"'{why}' → 최근 {s.trend_years}년 ({yrs[0]}~{yrs[-1]}년){tag}"])
     if recent:
+        if getattr(s, "recent_as_latest", False):  # 연도를 정하지 않고 표마다 최신 연도 (공표가 늦은 표도 후보로)
+            return {**raw_slots, "시점": []}, [f"'{recent}' → 시점 없이 각 표의 최신 연도 (최신 공표 기준){tag}"]
         return {**raw_slots, "시점": [f"{s.base_year}년"]}, [f"'{recent}' → {s.base_year}년{tag}"]
     return raw_slots, []
 
