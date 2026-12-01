@@ -8,6 +8,7 @@
   PDF 는 HTML 을 Chrome 헤드리스로 인쇄한다 (새 의존성 없음). A4 에 문항마다 위에 질문 · 답변, 아래에 차트 이미지(전부, 한 줄에 2개씩 줄바꿈)를 배치한다. 차트 크기는 82mm 폭 고정이다.
 """
 import argparse
+import functools
 import html
 import json
 import re
@@ -42,6 +43,7 @@ class Chart:
     small: str | None = None
     source: str = "generator"       # "golden"(데이터셋 charts/<ID>.json 정답 차트) | "generator"(모듈 5가 그린 답변 차트)
     caption: str = ""
+    src_png: str | None = None      # [NEW KOS-61] 골든셋 정답 PNG (데이터셋 golden_png/ 의 절대 경로). render_pngs 가 out 으로 복사한다
 
 
 @dataclass
@@ -115,6 +117,29 @@ def golden_chart(root: Path, case_id: str) -> Chart:
     return Chart("golden", spec.get("chart_type"), "none", reason=why, source="golden", caption="골든 차트 없음")
 
 
+@functools.lru_cache(maxsize=8)
+def _golden_index(root: str) -> dict:
+    """[NEW KOS-61] 골든셋 변환 데이터셋: {문항: [정답 PNG 경로 · 유형]} (cases.json 의 Case.golden.gold.charts[].image)"""
+    meta = json.loads((Path(root) / "cases.json").read_text(encoding="utf-8"))
+    out = {}
+    for c in meta.get("cases") or []:
+        g = (c.get("golden") or {}).get("gold") or {}
+        out[c["id"]] = [(Path(root) / "golden_png" / Path(ch["image"]).name, ch.get("type") or (ch.get("chart_content") or {}).get("chart_type"))
+                        for ch in g.get("charts") or [] if ch.get("image")]
+    return out
+
+
+def golden_charts(root: Path, case_id: str) -> list[Chart]:
+    """[NEW KOS-61] charts/<ID>.json(v2) 이 없고 골든셋 정답 PNG 가 있으면 PNG 그대로 쓴다"""
+    if (root / "charts" / f"{case_id}.json").exists():
+        return [golden_chart(root, case_id)]
+    pngs = _golden_index(str(root)).get(case_id)
+    if not pngs:
+        return [golden_chart(root, case_id)]
+    return [Chart(f"golden{i}", t, "drawn", source="golden", caption=f"골든 차트 {i} (정답 기준 · {t})", src_png=str(p))
+            for i, (p, t) in enumerate(pngs, 1)]
+
+
 def charts_of(run: dict) -> list[Chart]:
     """modules.drawn 전부 + 그리지 못한 차트(render_status). 합친 차트(c1+c2)는 맨 뒤"""
     mods = trace.mods(run)
@@ -153,7 +178,7 @@ def load_items(runs_path: Path, dataset_root: Path, limit: int | None = None) ->
             dataset=name, version=version, id=r["id"], group=v.get("group") or "", verdict=v.get("verdict") or "판정 없음",
             first_failure=v.get("first_failure") or [], tags=[t for t in v.get("tags") or [] if t != "no_viewset"],
             question=r.get("question") or "", answer=((r.get("result") or {}).get("answer") or r.get("error") or ""),
-            confirmed=v.get("confirmed", True), caveats=_caveat_texts(r), charts=sorted([golden_chart(dataset_root, r["id"])] + charts_of(r), key=chart_order)))
+            confirmed=v.get("confirmed", True), caveats=_caveat_texts(r), charts=sorted(golden_charts(dataset_root, r["id"]) + charts_of(r), key=chart_order)))
     items.sort(key=lambda i: i.id)
     return items[:limit] if limit else items
 
@@ -196,6 +221,16 @@ def render_pngs(items: list[Item], out: Path, workers: int = 4, force: bool = Fa
     for it in items:
         d = out / "assets" / _safe(it.dataset)
         for c in it.charts:
+            if c.src_png and Path(c.src_png).exists():         # [NEW KOS-61] 정답 PNG 는 다시 그리지 않고 복사 · 축소만
+                from PIL import Image
+                d.mkdir(parents=True, exist_ok=True)
+                full, small = d / f"{it.id}_{_safe(c.chart_id)}.png", d / f"{it.id}_{_safe(c.chart_id)}_s.png"
+                if force or not (full.exists() and small.exists()):
+                    shutil.copyfile(c.src_png, full)
+                    im = Image.open(full).convert("RGB")
+                    im.resize((SMALL, round(im.height * SMALL / im.width)), Image.LANCZOS).quantize(colors=64).save(small, optimize=True)
+                c.png, c.small = full.relative_to(out).as_posix(), small.relative_to(out).as_posix()
+                continue
             if c.status != "drawn" or not c.figure:
                 continue
             base = f"{it.id}_{_safe(c.chart_id)}"

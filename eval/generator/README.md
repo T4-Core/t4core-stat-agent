@@ -20,6 +20,10 @@ python -m eval.generator.v2 check --dataset <v2 경로>
 python -m eval.generator.run --mode isolated --v2 <v2 경로> --runs 2 --tag v2_isolated
 python -m eval.generator.run --mode isolated --v2 <v2 경로> --slots eval/generator/questions/v2_slots.json --runs 2 --tag v2_isolated_slots
 python -m eval.generator.report storage/runs/eval_generator/v2_isolated/runs.jsonl.gz --v2 <v2 경로>
+# 6) KOSIS 골든셋 (questions/README.md 골든셋 절)
+python -m eval.generator.golden verify  --src ../output/kosis_golden32
+python -m eval.generator.golden convert --src ../output/kosis_golden32 --slots eval/generator/questions/golden32_slots.json --out ../output/kosis_golden32_v2
+python -m eval.generator.run --mode isolated --v2 ../output/kosis_golden32_v2 --runs 3 --tag g32
 ```
 
 ## 대규모 실행 (샤딩 · 재개)
@@ -45,6 +49,9 @@ python -m eval.generator.report storage/runs/eval_generator/all/runs.jsonl.gz --
 | `resolve.py` | 좌표 · CalcInput → 원본 행, `operands_valid` |
 | `claim.py` | 답변 문장의 claim 추출 (숫자 + 단위 + 부호 + 방향어 + 지역 · 연도 레이블, 한국어 수량 합산) |
 | `binding.py` | claim 기준 numeric_match · 단위 · 부호 · semantic_ok (binding 기대가 없으면 N/A) |
+| `golden.py` | [NEW KOS-61] KOSIS 골든셋 → v2 데이터셋 변환 (근거 셀 → View Record · 입력 단위, 정답 → claim · 차트 기대), raw CSV 대조 |
+| `checks/chart_gold.py` | [NEW KOS-61] 골든셋 정답 차트 대조 (점 · 값 · 축 역할 · 0 기준 · 부분 차트). 판정 규칙 버전 4 이상 |
+| `questions/golden32_slots.json` | [NEW KOS-61] golden32 입력 슬롯 (질문 원문 기준, 변환기가 query_bundle 에 넣음) |
 | `schema_v2.py` · `v2.py` | v2 데이터셋 스키마 · 내부 Question 변환, 경로 · 해시 검증, probe 실행 기록 · fixture, 입력 슬롯 overlay 적용 · 검증 |
 | `questions/v2_slots.json` | v2 isolated 입력 슬롯 overlay (oracle 질의 분석 형식) |
 | `checks/chart_structure.py` | 차트 구조 판정: 요구 결과 · 조건(정답 좌표 기준) · 표시 · 좌표 포함. 판정 규칙 버전(`JUDGE_RULES`) 2 이상 실행에만 적용 |
