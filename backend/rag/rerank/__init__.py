@@ -140,7 +140,9 @@ def apply(engine, hits, *, question, query, qv, main_like, role, sex_text, filte
                             concept_of=engine.concept_of, context=context, role=role, okf_notes=okf_notes,
                             keep_if_unsure=bool(lr.get("keep_if_unsure")), traits=bool(lr.get("traits")),
                             traits_own_defs=not lr.get("okf"), thinking=lr.get("thinking"),
-                            think_tokens=lr.get("think_tokens"))
+                            think_tokens=lr.get("think_tokens"), model=lr.get("model") or None,
+                            mode=lr.get("mode") or "replace", blend_k=lr.get("blend_k", 5),
+                            blend_weight=lr.get("blend_weight", 1.0), base_weight=lr.get("base_weight", 1.0))
         kept = bool(note) and note.endswith(UNSURE)
         # 불확실 → 원래 순서 그대로 (형제 규칙을 다시 돌리면 top_n 뒤에 끼운 형제가 정답 자리를 차지 — 11/24 keep 버그)
         if sb.get("enabled", True) and not kept:

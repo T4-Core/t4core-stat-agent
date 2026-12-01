@@ -21,9 +21,15 @@ OKF (llm_rerank.okf)   카드에 표의 정의(KOSIS 주석: 개념·집계 대�
 추론 (llm_rerank.thinking: low|medium|high)   HCX-007 추론을 켬. 구조화 출력과 함께 못 써서 형식을 프롬프트로 주고 글에서
               JSON 을 뽑음. 느림(질의 단위마다 수십 초) · 추론 토큰 비용. 실패·빈 답이면 추론 없이 한 번 더 (메모 '추론 실패 → 일반').
               추론 글은 파일 캐시(llm_rerank_cache.jsonl)의 why 에 남김 — 왜 그 순서인지 사람이 볼 수 있게
+모델 (llm_rerank.model)   비우면 앱 대화 모델(configs/llm.yaml) 그대로. 주면 리랭커만 그 모델로 (예: gpt-6-luna →
+              질의 분석은 HCX 로 두고 재정렬만 GPT). 캐시 키·메모에 모델이 들어감 (다른 모델의 캐시를 섞어 쓰지 않게) —
+              비우면 키가 예전과 같아 이전 실행의 재정렬 캐시를 그대로 이어받음
+섞기 (llm_rerank.mode: blend)   LLM 순서로 통째로 바꾸지 않고 원래 순위와 순위 융합 (blend_k · blend_weight · base_weight).
+              11/30 easy: replace 는 1위 얻음 12 · 잃음 13 — 잃은 쪽은 모두 원래 1위가 정답이던 문항
 """
 from __future__ import annotations
 
+import functools
 import json
 import threading
 from pathlib import Path
@@ -145,13 +151,17 @@ def _ask(chat_fn, sys_prompt, user, schema, thinking, think_tokens):
 
 
 def rerank(question, qv, hits, facets, top_n=12, chat_fn=None, sib=None, concept_of=None, context=None, role=None,
-           okf_notes=None, keep_if_unsure=False, traits=False, traits_own_defs=True, thinking=None, think_tokens=None):
+           okf_notes=None, keep_if_unsure=False, traits=False, traits_own_defs=True, thinking=None, think_tokens=None,
+           model=None, mode="replace", blend_k=5, blend_weight=1.0, base_weight=1.0):
     """→ (다시 줄 세운 hits, 메모). 실패하면 hits 그대로. sib: SiblingResolver (있으면 카드에 형제 표시)
     context: 하위 검색 단위일 때 원래 질문 (question 은 그 단위가 찾는 것), role: 분모·조건
     okf_notes: {tbl_id: [줄]} (okf_terms.rerank_notes) — 있으면 카드에 붙이고 기준 8·9 를 더함
     keep_if_unsure: LLM 이 sure=false 면 원래 순서 (메모 끝이 UNSURE — 엔진은 이때 형제 규칙을 다시 돌리지 않음)
     traits: 구분 줄 (traits.py) · traits_own_defs=False 면 표 자신의 정의는 빼고 조사 공통만 (okf_notes 의 '정의:' 와 겹치지 않게)
-    thinking: 'low'|'medium'|'high' — HCX-007 추론 (chat_fn 에 thinking·with_thinking 인자를 넘김)"""
+    thinking: 'low'|'medium'|'high' — HCX-007 추론 (chat_fn 에 thinking·with_thinking 인자를 넘김)
+    model: 리랭커만 쓸 대화 모델 (chat_fn 에 model 인자로). None 이면 model 인자를 넘기지 않음 (예전 호출 그대로)
+    mode: replace = LLM 순서로 바꿈 (기존) · blend = blend_weight/(blend_k+LLM 순위) + base_weight/(blend_k+원래 순위)
+      로 다시 줄 세움. 섞는 방식은 캐시 키에 넣지 않음 — 같은 LLM 답으로 섞는 값만 바꿔 다시 잴 수 있게"""
     head, tail = hits[:top_n], hits[top_n:]
     if len(head) < 2:
         return hits, None
@@ -165,7 +175,7 @@ def rerank(question, qv, hits, facets, top_n=12, chat_fn=None, sib=None, concept
     thinking = thinking if thinking and str(thinking).lower() != "none" else None
     key = json.dumps([question, context, role, [h["tbl_id"] for h in head],
                       sorted([k, v] for k, v in okf_notes.items() if k in {h["tbl_id"] for h in head}), bool(keep_if_unsure)]
-                     + ([thinking] if thinking else []), ensure_ascii=False)
+                     + ([thinking] if thinking else []) + ([f"model={model}"] if model else []), ensure_ascii=False)
     with _lock:
         got = _cache.get(key)
     order, sure = got if got else (None, True)
@@ -184,12 +194,15 @@ def rerank(question, qv, hits, facets, top_n=12, chat_fn=None, sib=None, concept
         try:
             if chat_fn is None:
                 from backend.core.llm import chat as chat_fn
+            if model:
+                chat_fn = functools.partial(chat_fn, model=model)
             out, extra, why = _ask(chat_fn, sys_prompt, user, SCHEMA_SURE if keep_if_unsure else SCHEMA, thinking,
                                    think_tokens)
             out = out if isinstance(out, dict) else {}
             order = [int(x) for x in out.get("order") or [] if str(x).lstrip("-").isdigit()]
             sure = out.get("sure") is not False  # 빠지면 확실한 것으로 (기존 동작)
-            note = "llm" + ("+okf" if has_okf else "") + ("+traits" if traits else "") + extra
+            note = "llm" + ("+okf" if has_okf else "") + ("+traits" if traits else "") + extra \
+                + (f"@{model}" if model else "")
         except Exception as e:  # noqa: BLE001  (재정렬은 보조 단계 — 실패해도 검색 결과는 그대로)
             return hits, f"실패: {e.__class__.__name__}: {str(e)[:100]}"
         order = list(dict.fromkeys(n for n in order if 1 <= n <= len(head)))
@@ -206,10 +219,17 @@ def rerank(question, qv, hits, facets, top_n=12, chat_fn=None, sib=None, concept
     if keep_if_unsure and not sure:
         return hits, f"{note} {UNSURE}"
     order = order + [n for n in range(1, len(head) + 1) if n not in order]  # 빠진 번호는 원래 순서로 뒤에
+    llm_rank = {n: r for r, n in enumerate(order, 1)}
+    if mode == "blend":  # 원래 순위(번호)와 LLM 순위를 순위 융합 — 원래 1위가 LLM 순위 한두 칸 차이로 뒤집히지 않게
+        k, w, wb = float(blend_k), float(blend_weight), float(base_weight)
+        val = {n: w / (k + llm_rank[n]) + wb / (k + n) for n in llm_rank}
+        order = sorted(llm_rank, key=lambda n: (-val[n], n))
+        note = f"{note}+blend"
     out = []
     for r, n in enumerate(order, 1):
         h = dict(head[n - 1])
-        h["stages"] = {**h.get("stages", {}), "llm": {"rank": r, "score": None}, "fused": {"rank": h["rank"], "score": h["score"]}}
+        h["stages"] = {**h.get("stages", {}), "llm": {"rank": llm_rank[n], "score": None},
+                       "fused": {"rank": h["rank"], "score": h["score"]}}
         h["rank"] = r
         out.append(h)
     return out + tail, note

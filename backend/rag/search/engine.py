@@ -82,6 +82,10 @@ DEFAULTS = {
     "llm_rerank": {"enabled": False, "top_n": 12, "add_siblings": 4, "skip_roles": ["분모"],
                    "okf": False, "keep_if_unsure": False,  # okf: 카드에 표 정의·개념 (llm_rerank.py) · 불확실하면 원래 순서
                    "traits": False, "thinking": None, "think_tokens": None,  # 구분 줄 (traits.py) · HCX-007 추론 low|medium|high
+                   # 리랭커만 쓸 대화 모델 (rerank/llm.py). None = 앱 대화 모델(configs/llm.yaml) 그대로. 예: "gpt-6-luna"
+                   "model": None,
+                   # 순서 적용: replace = LLM 순서 그대로 · blend = 원래 순위와 순위 융합 (rerank/llm.py)
+                   "mode": "replace", "blend_k": 5, "blend_weight": 1.0, "base_weight": 1.0,
                    # 조건부 호출 (gate): None = 늘 부름 (기존). {"ratio": r, "same_group": bool} = 1·2위 점수 비 ≥ r 이거나
                    # (same_group) 1·2위가 같은 형제 무리·같은 값 묶음일 때만 부름 — 1위가 뚜렷하면 HCX 를 쓰지 않음
                    "gate": None},
