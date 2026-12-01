@@ -9,14 +9,36 @@
 """
 from __future__ import annotations
 
+import functools
 import json
+import re
 import threading
+import unicodedata
 from pathlib import Path
 
 from backend.rag.csv_index.store import norm
 from backend.rag.okf.build import build_root, current
 
 _CACHE, _LOCK = {}, threading.Lock()
+
+# 개념 이름이 질문에 '낱말로' 나왔는가 — 단순 부분 문자열이면 '등록외국인' · '외국인주민' 속 '외국인',
+# '출생지' 속 '출생' 에도 개념 줄이 붙음 (재정렬 카드 오탐). 앞은 낱말 경계, 뒤는 조사 · 세는 말까지만 허용.
+# 이름 안의 띄어쓰기는 무시 ('외국인 주민' = '외국인주민')
+_WORD = "0-9a-z가-힣"
+_TAIL = r"(?:자|아)?(?:은|는|이|가|을|를|의|에|에서|에게|와|과|로|으로|도|만|들|이나|나|란|이란|보다|까지|부터|별|수|건수|건|명|중)*"
+_SPACE = re.compile(r"[^0-9a-z가-힣]+")
+
+
+def _text(s):
+    """비교용 글: NFKC · 소문자 · 글자가 아닌 것은 띄어쓰기 하나로"""
+    return " " + _SPACE.sub(" ", unicodedata.normalize("NFKC", str(s or "")).lower()).strip() + " "
+
+
+@functools.lru_cache(maxsize=4096)
+def _word_rx(word):
+    w = norm(word)
+    body = r"\s?".join(re.escape(ch) for ch in w)
+    return re.compile(rf"(?<![{_WORD}]){body}{_TAIL}(?![{_WORD}])")
 
 
 class Catalog:
@@ -76,8 +98,8 @@ class Catalog:
         return next((c for c in self.concepts() if c["id"] == cid), None)
 
     def concepts_for(self, tbl_ids, *texts, limit=5):
-        """후보 표를 링크한 개념(+ dim_kind 규칙 개념) 중, 질문·재작성에 제목·별칭·not·묶인 이름이 나온 것"""
-        t = norm(" ".join(str(x or "") for x in texts))
+        """후보 표를 링크한 개념(+ dim_kind 규칙 개념) 중, 질문·재작성에 제목·별칭·not·묶인 이름이 낱말로 나온 것"""
+        t = _text(" ".join(str(x or "") for x in texts))
         back = self._j("backlinks.json")
         ids = list(dict.fromkeys([c for tid in tbl_ids for c in back.get("tables", {}).get(str(tid), [])] +
                                  back.get("rules", [])))
@@ -89,7 +111,7 @@ class Catalog:
             words = [("제목", c["title"])] + [("별칭", a) for a in c["aliases"]] + \
                     [("같은 뜻 아님", n["text"]) for n in c["not"]] + \
                     [("묶인 이름", b["name"]) for b in c["binds"] if b.get("name")]
-            hit = next(((why, w) for why, w in words if len(norm(w)) >= 2 and norm(w) in t), None)
+            hit = next(((why, w) for why, w in words if len(norm(w)) >= 2 and _word_rx(w).search(t)), None)
             if not hit:
                 continue
             out.append({"id": cid, "title": c["title"], "description": c["description"], "matched": {hit[0]: hit[1]},
