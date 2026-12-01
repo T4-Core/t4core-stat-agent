@@ -94,7 +94,51 @@ def decide_charts(bundle: QueryBundle, view_input: dict[str, Any], use_llm: bool
     records = records_of(view_input)
     errors += unknown_view_ids(charts, records)
     charts += skipped_sets(out["errors"], bundle, charts, view_input)
-    return {"charts": charts, "errors": errors, "records": records, "chart_plan": plan}
+    # [NEW 12-01] filtered_views: 모듈 3 은 쓰지 않는다 (확인용 · run_modules 가 filtered_views_summary 로 줄여 응답에 넣는다)
+    return {"charts": charts, "errors": errors, "records": records, "chart_plan": plan,
+            "filtered_views": out.get("filtered_views")}
+
+
+FILTERED_MAX_ROWS = 200      # [NEW 12-01] 응답에 넣는 하위 질문별 남은 행 수 상한 (거르기 전 원본 행은 records 에 있다)
+
+
+def filtered_views_summary(bundle, view_input: dict[str, Any], filtered_views=None) -> list[dict[str, Any]]:
+    """[NEW 12-01] 모듈 2 가 하위 질문마다 View 를 거른 결과 → 관리자 화면 '모듈 2 중간 결과' 용 (모듈 3 은 쓰지 않는다)
+    하위 질문마다 {chart_id · sub_question_id · 하위 질문 · View · 거르기 전 → 후 행 수 · filter_info · 남은 행(앞 FILTERED_MAX_ROWS 행)}.
+    모듈 2 의 filtered_views 를 그대로 쓴다. 0행이라 모듈 2 가 출력에서 뺀 하위 질문은 같은 함수(filter_view)로 다시 걸러
+    어느 슬롯에서 0행이 됐는지 보여준다 (규칙만 · HCX 없음). 짝 · View 가 없는 하위 질문은 note 만 남긴다"""
+    import copy
+
+    from backend.agent.chart_decision.chart_decision_module.chart_type_loader import slim_query_bundle, slim_view_input
+    from backend.agent.chart_decision.chart_decision_module.chart_type_matcher import match_units
+    from backend.agent.chart_decision.chart_decision_module.chart_type_view_filter import filter_view
+    try:
+        qb = slim_query_bundle(bundle.model_dump(mode="json", by_alias=True) if hasattr(bundle, "model_dump") else dict(bundle))
+        matches, missing = match_units(qb, slim_view_input(copy.deepcopy(view_input)))   # 모듈 2 와 같은 순서로 짝짓기
+        done = {}
+        for fv in filtered_views or []:
+            fv = fv.model_dump(mode="json", by_alias=True) if hasattr(fv, "model_dump") else fv
+            if rid := ((fv or {}).get("record") or {}).get("id"):
+                done[rid] = fv
+        out = []
+        for m in matches:
+            view, rid = m["view"], m["view"]["record"]["id"]
+            fv = done.get(rid) or filter_view(view, m["sub_filter"], qb["filters"])
+            table = fv["record"]["table"]
+            rows = list(table.get("rows") or [])
+            note = None
+            if not rows:
+                note = "필터 결과 0행 → 모듈 2 가 이 하위 질문을 건너뜀 (차트 없음)"
+            elif rid not in done:
+                note = "모듈 2 출력에 없는 View (QA 가 뺐을 수 있음) — 같은 규칙으로 다시 거른 결과"
+            out.append({"chart_id": m["chart_id"], "sub_question_id": m["sub_question_id"], "sub_question": m["sub_question"],
+                        "record_id": rid, "tbl_id": view.get("tbl_id"),
+                        "rows_before": len(view["record"]["table"].get("rows") or []), "rows_after": len(rows),
+                        "filter_info": fv.get("filter_info") or {}, "columns": list(table.get("columns") or []),
+                        "rows": rows[:FILTERED_MAX_ROWS], "truncated": len(rows) > FILTERED_MAX_ROWS, "note": note})
+        return out + [{"sub_question": e.get("sub_question"), "note": e.get("reason")} for e in missing]
+    except Exception as e:  # noqa: BLE001  (확인용 값이라 실패해도 답변은 낸다)
+        return [{"note": f"필터링 결과를 만들지 못함: {e.__class__.__name__}: {str(e)[:150]}"}]
 
 
 def _figure_json(fig):
@@ -122,12 +166,13 @@ def _draw(plan, m3: Module3Output, notes: list[str], errors: list[str] | None = 
 
 def run_modules(vs: dict[str, Any], use_llm_chart: bool = True, draw: bool = True, max_rows: int = 50,
                 decision=None, chat: Callable[..., Any] | None = None) -> dict[str, Any]:
-    """ViewSet(status=ok) → {charts, chart_errors, chart_plan, module3, drawn, answer, notes}
+    """ViewSet(status=ok) → {charts, chart_errors, chart_plan, module3, drawn, answer, notes, …, filtered_views}
     chat = core.llm.chat 과 같은 모양 (모듈 3·6). decision 을 주면 모듈 3 은 HCX 를 부르지 않는다"""
+    from backend.agent import switches
     from backend.agent.answer_compose.pipeline import run_module6
     from backend.agent.chart_calculate.pipeline import run_module3
     from backend.schemas.answer import Module6Request
-    notes: list[str] = []
+    notes: list[str] = [switches.summary()]       # [NEW 12-01] 어느 분기(모델 · 프롬프트 · View 신뢰)로 돌린 결과인지
     vb = dict(vs.get("view_bundle") or {})
     vb.setdefault("query_id", vs.get("query_id"))
     vb.setdefault("original", vs.get("original") or "")
@@ -157,7 +202,8 @@ def run_modules(vs: dict[str, Any], use_llm_chart: bool = True, draw: bool = Tru
     return {"charts": [c.model_dump(mode="json") for c in charts], "chart_errors": d["errors"],
             "chart_plan": d["chart_plan"], "records": [r.model_dump(mode="json") for r in records],
             "module3": m3.model_dump(mode="json"), "drawn": drawn, "answer": m6.model_dump(mode="json"), "notes": notes,
-            **chart_status}
+            **chart_status,
+            "filtered_views": filtered_views_summary(bundle, view_input, d.get("filtered_views"))}   # [NEW 12-01] 관리자 화면용
 
 
 def as_answer_result(mods: dict[str, Any]) -> dict[str, Any]:

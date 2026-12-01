@@ -7,8 +7,10 @@
 """
 import json
 import re
+from functools import partial
 from typing import Any, Callable
 
+from backend.agent import switches
 from backend.agent.answer_compose.reasons import humanize
 from backend.agent.answer_compose.facts import Facts, has_value, is_list, key_text, points
 from backend.agent.answer_compose.placeholder import DIRECTIONAL
@@ -91,7 +93,9 @@ def build_prompt(f: Facts, caveats: list[Caveat]) -> str:
 
 
 def initial_messages(f: Facts, caveats: list[Caveat]) -> list[dict[str, str]]:
-    return [{"role": "system", "content": ANSWER_COMPOSE_SYS}, {"role": "user", "content": build_prompt(f, caveats)}]
+    # [NEW 12-01] 프롬프트는 backend/agent/switches.py (USE_HCX_PROMPT: HCX용 / 다른 모델용 prompts_other.py)
+    return [{"role": "system", "content": switches.prompt("ANSWER_COMPOSE_SYS", ANSWER_COMPOSE_SYS)},
+            {"role": "user", "content": build_prompt(f, caveats)}]
 
 
 def retry_messages(messages: list[dict[str, str]], draft: str, problems: list[str]) -> list[dict[str, str]]:
@@ -117,7 +121,9 @@ def _short(e: Exception) -> str:
 def ask(messages: list[dict[str, str]], chat: Callable[..., Any] | None = None) -> tuple[Any, str | None, str | None]:
     """HCX 호출 → (원 응답, 답변 초안, 오류 사유). 오류면 초안은 None"""
     if chat is None:
-        from backend.core.llm import chat      # HCX 를 실제로 부를 때만 import (테스트는 HCX 설정 없이 돈다)
+        from backend.core.llm import chat as core_chat      # HCX 를 실제로 부를 때만 import (테스트는 HCX 설정 없이 돈다)
+        # [NEW 12-01] 대화 모델은 backend/agent/switches.py (USE_HCX). 테스트처럼 chat 을 넣어 부르면 그대로 쓴다
+        chat = partial(core_chat, model=switches.chat_model())
     try:
         raw = chat(messages, schema=ANSWER_COMPOSE_SCHEMA, max_tokens=MAX_TOKENS)
     except Exception as e:  # noqa: BLE001  (HcxError, 네트워크 오류 — 답변 전체를 멈추지 않는다)

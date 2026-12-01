@@ -35,9 +35,10 @@ from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from backend.agent import switches
 from backend.agent.chart_calculate import region_scope
 from backend.agent.chart_calculate.condition import find_axis, item_column_value, selected_values
-from backend.agent.chart_calculate.indicator import correspondence, is_category_label, matches_any
+from backend.agent.chart_calculate.indicator import correspondence, is_category_label, matches, matches_any, measure_compatible
 from backend.agent.chart_calculate.calculate import SELECTED_LABEL, TIME_COL, _only_unit_added, step_key
 from backend.agent.chart_calculate.validate import TOTAL_LABELS, totals_in
 from backend.agent.chart_calculate.display import (STANDARD_UNITS, data_digits, make_display, ratio_unit, register, result_unit,
@@ -92,6 +93,8 @@ WHOLE_TOTAL_LABELS = {"계", "합계", "총계", "전체"}   # [NEW 11-20] 분�
 AXIS = "비교축"                         # 고정 조건에 싣는 참고 값 (범주 비교 질문인지)
 _TIME_AXES = {"연도", "연도별", "시점", "년도", "해", "기간", "연간"}   # 비교축이 시간인 질문 (가장 많은 해)
 TOTAL_FREE_OPS = {"rank", "extreme"}      # 범주 비교 질문이면 조건에서 총계(전국 · 계)를 빼는 연산
+# [NEW 12-01 권장 2] 조각 · 칸이 나눔 값인 차트. 총계 행(계 · 전국)은 조각 · 칸이 아니다 (drop_part_totals)
+PART_TOTAL_CHARTS = {"heatmap", "stacked_bar", "pie", "donut", "treemap"}
 # [MOVED 11-11] AGE_HINTS · CATEGORY_HINTS → select.py
 PER_CATEGORY_INTENTS = {"비교", "순위"}  # 범주끼리 견주는 질문은 합치지 않는다
 # 질문의 지역이 '진짜 지역 이름'인지: 재작성 모듈이 지역 칸에 지역이 아닌 말('지역 혼인건수')을 넣는 경우가 있어, 그런 값 때문에 계산을 보류하지 않는다
@@ -123,6 +126,21 @@ def _substituted_years(rec: Record) -> set[str]:
             req = n.requested if isinstance(n.requested, (list, tuple)) else [n.requested]
             out |= {str(y) for y in req if y is not None}
     return out
+
+
+def _table_name(rec: Record) -> str:
+    """[NEW 12-01] View 의 표 이름. 모듈 3 에는 표 이름 칸이 없어 설명 글에서 꺼낸다
+    (설명 글 = 표 이름 · 조사명 · 조건 · 항목 · 단위 순서 — backend/rag/view/build.py). 조사명을 못 찾으면 ' 시점' 앞까지"""
+    text, survey = (rec.lexical_text or "").strip(), str(rec.metadata.get("survey_nm") or "").strip()
+    if survey and f" {survey}" in text:
+        return text.split(f" {survey}", 1)[0].strip()
+    return text.split(" 시점", 1)[0].strip()
+
+
+def _items_text(items: list[str]) -> str:
+    """[NEW 12-01] 항목 이름 목록 → 한 줄 (3개를 넘으면 '첫 항목 외 N개')"""
+    names = [str(i) for i in dict.fromkeys(items)]
+    return ", ".join(names) if len(names) <= 3 else f"{names[0]} 외 {len(names) - 1}개"
 
 
 TITLE_MAX = 40
@@ -332,6 +350,9 @@ class _Planner:
         self.single_pick: dict[str, str] = {}     # [NEW 11-26] 넓힌 차트 계획(chart_id) → 질문이 묻던 쪽 (max · min). 질문용 계산을 채울 때 extreme 으로
         self.scale: str | None = None             # [NEW 11-27] 원 질문이 요청한 지수 환산 방식 (minmax · mean). None 이면 기준 시점 = 100 지수
         self.cycle: str | None = None             # [NEW 11-27] 원 질문이 요청한 주기 (M · Q · H). 받은 표가 다르면 보류 (cycle_mismatch)
+        # [NEW 12-01 권장 1] 'View 신뢰' 로 보류하지 않고 표의 값으로 계산한 계획 (tag → {items, table, wanted}). 차트 제목을 실제 항목 이름으로
+        self.substituted: dict[str, dict] = {}
+        self.axis_noted: set[tuple[str, str]] = set()   # [NEW 12-01 권장 2] 나눔 표 메모를 남긴 (tag, record_id) — 같은 메모를 되풀이하지 않게
 
     def scaled_index(self, tag: str, op: str, d: "_Args") -> "_Args":
         """[NEW 11-27] 환산 지수(0~100 · 평균=100)는 기준 시점을 쓰지 않는다 → HCX 가 적은 base · from · to 를 지운다.
@@ -352,6 +373,35 @@ class _Planner:
         self.warnings.append(warning)
         sub, chart, op = self.scope.get(tag, (None, None, None))
         self.withheld_list.append(Withheld(sub_question_id=sub, chart_id=chart, op=op, text=warning))
+
+    def substitute(self, tag: str, rec: Record, wanted: list[str], items: list[str]) -> bool:
+        """[NEW 12-01 권장 1] 'View 신뢰' (backend/agent/switches.py 의 TRUST_VIEW_INDICATOR).
+        표에 질문 지표와 맞는 항목이 하나도 없을 때 부른다. 켜져 있으면 보류하지 않고 그 표의 값으로 계산한다 → True.
+        남기는 것: 개발자 메모 · 사용자 주의사항(ChartPlan.warnings → 모듈 6 주의사항) · 대체 기록(차트 제목을 실제 항목 이름으로).
+        꺼져 있으면 False (부른 쪽이 지금처럼 보류한다)"""
+        if not switches.TRUST_VIEW_INDICATOR:
+            return False
+        table = _table_name(rec) or rec.id
+        shown = _items_text(items)
+        self.note(tag, f"[View 신뢰] 요청 지표 {wanted} 와 맞는 항목이 View 에 없음 → 보류하지 않고 표 '{table}' 의 {items[:5]} 로 계산")
+        warning = (f"요청한 지표({', '.join(wanted)})와 같은 항목이 표 '{table}'에 없어 '{shown}' 값으로 계산했습니다. "
+                   "질문과 다른 값일 수 있습니다.")
+        if warning not in self.warnings:
+            self.warnings.append(warning)
+        rec_items = self.substituted.setdefault(tag, {"items": [], "table": table, "wanted": list(wanted)})["items"]
+        rec_items += [i for i in items if i not in rec_items]
+        return True
+
+    def substituted_title(self, tag: str, pick: "Pick") -> str:
+        """[NEW 12-01 권장 1] 대체된 차트의 제목: 고른 행의 기간 + 실제로 쓴 항목 이름 (3개를 넘으면 '첫 항목 외 N개')"""
+        rec = self.records.get(pick.record_id)
+        times: list[str] = []
+        if rec is not None and TIME_COL in rec.table.columns:
+            sel = select_rows(rec, pick.select, None)
+            if sel.rows and TIME_COL in sel.columns:
+                times = sorted({str(r[sel.col(TIME_COL)]) for r in sel.rows})
+        period = f"{times[0]}~{times[-1]}" if len(times) > 1 else (times[0] if times else "")
+        return " ".join(x for x in (period, _items_text(self.substituted[tag]["items"])) if x)
 
     def same_view_total(self, tag: str, picks: list[Pick], d: "_Args", expected: list[str], fixed: dict | None = None) -> "_Args | None":
         """[NEW 11-20] 비중의 분모 View 가 세트 밖이면, 분자와 **같은 View 의 전체 행**(계 · 합계 · 총계 · 전체)을 분모로 쓸 수 있는지 (KOS-26 A-4).
@@ -849,6 +899,34 @@ class _Planner:
                 self.note(tag, f"열 '{col}' 의 요약 값 {drop} 은 분포 · 구성의 조각이 아니라서 뺌 (사례수 · 평균처럼 단위가 다른 행)")
         return out
 
+    def drop_part_totals(self, tag: str, chart_type: str | None, op: str, select: Select, fixed: dict,
+                         record_id: str | None) -> Select:
+        """[NEW 12-01 권장 2] 구성 · 격자 차트(히트맵 · 누적 막대 · 원 · 도넛 · 트리맵)가 고른 행의 한 열에 총계(계 · 합계 · 총계 · 전체 · 소계,
+        지역 열이면 전국)가 다른 값과 섞여 있으면 그 총계를 뺀다. 이혼사유별 히트맵에 '계' 행이 함께 들어가 색 범위가 '계' 에 맞춰졌다
+        (나머지 칸이 모두 흐려짐). 차트 계획에서만 부른다 (질문용 계산은 그대로).
+        하지 않는 경우: 비중(share — 총계를 분모로 쓴다. 차트 구성의 _whole_remainder · _drop_share_total 이 다룬다) ·
+        질문에 그 총계 말이 있음('전국과 서울') · 빼면 남는 값이 2개 미만"""
+        if chart_type not in PART_TOTAL_CHARTS or op == "share":
+            return select
+        rec = self.records.get(record_id) if record_id else None
+        if rec is None:
+            return select
+        sel = select_rows(rec, select, None)
+        if not sel.rows:
+            return select
+        question = re.sub(r"\s+", "", " ".join(fixed.get(ORIGINAL) or []))
+        out = dict(select)
+        for col in sel.columns:
+            if col in (TIME_COL, VALUE_COL):
+                continue
+            vals = list(dict.fromkeys(str(r[sel.col(col)]) for r in sel.rows))
+            total = {t for t in totals_in(col, vals) if t not in question}
+            rest = [v for v in vals if v not in total]
+            if total and len(rest) >= 2:
+                out[col] = rest
+                self.note(tag, f"열 '{col}' 의 총계 {sorted(total)} 는 {chart_type} 의 조각 · 칸이 아니라서 뺌")
+        return out
+
     def drop_named_totals(self, tag: str, op: str, select: Select, fixed: dict) -> Select:
         """[NEW 11-17] 범주 비교 질문(비교축이 있거나 의도가 순위)의 순위 · 극값은 조건에 적힌 총계(전국 · 계)를 뺀다.
         HCX 가 '시도별 순위' 에 지역 17개를 전국까지 모두 나열하면, 조건에 이름이 있다는 이유로 전국이 1위가 됐다 (외부 피드백 남은 한계).
@@ -951,6 +1029,40 @@ class _Planner:
             self.alias_ok.add((rec.id, item))
         return via
 
+    def axis_items(self, rec: Record, fixed: dict, op: str | None = None) -> str | None:
+        """[NEW 12-01 권장 2] 표의 '항목' 열이 지표가 아니라 질문의 비교축(나눔)인 표인가 → 그렇다는 근거 문장, 아니면 None.
+        '시도/이혼사유별 이혼' 표의 항목은 경제문제 · 성격차이 … (이혼사유)이고, 질문의 이혼건수는 표 전체의 값(단위 건)이다.
+        지표 확인은 항목 이름을 지표와 견줘 '이혼건수가 없다' 며 보류했다 (골든 ONE '1990~2017년 이혼사유별 히트맵'). 모두 만족할 때만 참:
+          ① 질문에 비교축이 있다  ② 그 축 이름이 항목 · 값 · 시점 말고 다른 열의 이름에 없다 (있으면 항목은 나눔이 아니다)
+          ③ 표 이름에 '<축>별' 이 있다  ④ '<축>별' 뒤의 말이 요청 지표와 대응하고(이혼 ↔ 이혼건수) 표 단위가 지표와 맞는다(건 ↔ 건수)
+        ④ 의 단위는 맞는 것이 확인될 때만 인정한다 — 비율 지표(출산율 …)는 단위로 확인할 수 없어 지금처럼 검사한다.
+        골든셋 84개 차트에 대 보면 이혼사유 1개만 해당하고, 엉뚱한 표가 온 경우(이동 인구 · 자녀수별 가구 …)는 해당하지 않았다"""
+        if ITEM_COL not in rec.table.columns:
+            return None
+        wanted, _ = self._indicator_terms(fixed, op)
+        if not wanted:
+            return None
+        title = _table_name(rec)
+        name = re.sub(r"\s+", "", title)
+        others = [re.sub(r"\s+", "", c) for c in rec.table.columns if c not in (ITEM_COL, VALUE_COL, TIME_COL)]
+        unit = rec.metadata.get("unit")
+        for raw in fixed.get(AXIS) or []:
+            axis = re.sub(r"\s+", "", str(raw)).removesuffix("별")
+            if len(axis) < 2 or f"{axis}별" not in name or any(axis in c for c in others):
+                continue
+            tail = name.split(f"{axis}별", 1)[1].lstrip("/·,-_")
+            if tail and any(matches(tail, w) and measure_compatible(w, unit) is True for w in wanted):
+                return f"표 '{title}' 의 항목은 {axis}(나눔)이고 요청 지표 {wanted} 는 표 전체의 값 ({tail} · 단위 {unit})"
+        return None
+
+    def axis_pass(self, tag: str, rec: Record, fixed: dict, op: str | None = None) -> bool:
+        """[NEW 12-01 권장 2] 나눔 표면 True (지표 확인을 건너뛴다). 메모는 (tag, View) 마다 한 번"""
+        why = self.axis_items(rec, fixed, op)
+        if why and (tag, rec.id) not in self.axis_noted:
+            self.axis_noted.add((tag, rec.id))
+            self.note(tag, f"[나눔 표] {why} → 지표 확인 건너뜀")
+        return bool(why)
+
     def check_indicator(self, tag: str, picks: list[Pick], fixed: dict, op: str | None = None) -> list[Pick]:
         """[NEW 11-18] 계산에 쓸 항목이 질문의 지표와 대응하는지 (F7 · F16). '시도별 인구 순위' 에 출생성비 표가 와도 HCX 가 총출생성비를 골라
         순위를 냈다 (Q08). 대응하지 않으면 → 같은 View 에 대응하는 항목이 하나뿐이면 그 항목으로 바꾸고, 아니면 계산하지 않는다.
@@ -968,6 +1080,9 @@ class _Planner:
         out = []
         for p in picks:
             rec = self.records.get(p.record_id)
+            if rec is not None and self.axis_pass(tag, rec, fixed, op):    # [NEW 12-01 권장 2] 항목이 나눔 값인 표 → 지표 확인을 하지 않는다
+                out.append(p)
+                continue
             item = p.item or (str(v[0]) if len(v := p.select.get(ITEM_COL) or []) == 1 else None)
             if rec is not None and item is None and ITEM_COL in rec.table.columns:
                 sel = self.check_rows_indicator(tag, p.record_id, p.select, fixed, op) if wanted else p.select
@@ -1003,6 +1118,8 @@ class _Planner:
             if self._sex_conflict(item, sexes):
                 self.withhold(tag, f"항목 '{item}' 이 요청한 성별 {sex_txt} 과 다름 (View 의 대응 항목: {alts or '없음'})",
                               f"요청한 성별({sex_txt})의 값이 이 표에 없어 계산하지 못했습니다 (표의 항목: {item}).")
+            elif not alts and rec is not None and self.substitute(tag, rec, wanted, [item]):
+                pass        # [NEW 12-01 권장 1] View 에 맞는 항목이 하나도 없음 + 'View 신뢰' 켬 → 보류하지 않고 고른 항목 그대로
             else:
                 self.withhold(tag, f"항목 '{item}' 이 요청 지표 {wanted} 와 대응하지 않음 (View 의 대응 항목: {alts or '없음'})",
                               f"요청한 지표({', '.join(wanted)})가 이 표에 없어 계산하지 못했습니다 (표의 항목: {item}).")
@@ -1016,6 +1133,8 @@ class _Planner:
         wanted, _ = self._indicator_terms(fixed, op)         # [CHANGED 11-25] 지표 칸의 성별 단어를 뺀 지표 (share 면 분자 포함)
         rec = self.records.get(record_id)
         if not wanted or rec is None or ITEM_COL not in rec.table.columns:
+            return select
+        if self.axis_pass(tag, rec, fixed, op):          # [NEW 12-01 권장 2] 항목이 나눔 값인 표 → 지표 확인을 하지 않는다
             return select
         sel = select_rows(rec, select, None)
         if not sel.rows:
@@ -1034,6 +1153,8 @@ class _Planner:
             return {**select, ITEM_COL: [good[0]]}
         if not good and (narrowed := self._narrow_by_other_column(tag, rec, sel, select, fixed, strict, op)) is not None:
             return narrowed                    # 지표 이름이 항목 열이 아니라 분류 열(종류별 …)에 있는 표 (find_item_column 과 같은 가정)
+        if not good and self.substitute(tag, rec, wanted, bad):
+            return select                      # [NEW 12-01 권장 1] View 에 맞는 항목이 하나도 없음 + 'View 신뢰' 켬 → 보류하지 않고 고른 행 그대로
         self.withhold(tag, f"선택한 행의 항목 {items} 이 요청 지표 {wanted} 와 대응하지 않음 (대응 항목: {good or '없음'})",
                       f"요청한 지표({', '.join(wanted)})가 이 표에 없어 계산하지 못했습니다 (표의 항목: {', '.join(items[:3])}).")
         return None
@@ -1185,6 +1306,8 @@ class _Planner:
         for p in picks:
             p = p.model_copy(update={"select": self.check_columns(tag, p)})
             sel, d2 = self.fix_select(tag, op, p.select, d, fixed or {}, p.record_id, answer=chart_type is None)
+            if chart_type:                            # [NEW 12-01 권장 2] 구성 · 격자 차트의 총계 행 (차트 계획에서만)
+                sel = self.drop_part_totals(tag, chart_type, op, sel, fixed or {}, p.record_id)
             out.append(p.model_copy(update={"select": sel}))
         if tag in self.withheld:                      # 지역 불일치 등 → 이 계산의 피연산자를 비운다
             return [], d2
@@ -1474,11 +1597,14 @@ class _Planner:
         tag, op = chart.chart_id, chart.measure
         self.scope[tag] = (chart.sub_question_ids[0] if len(chart.sub_question_ids) == 1 else None, tag, op)
         self.withheld.discard(tag)
+        self.substituted.pop(tag, None)                      # [NEW 12-01 권장 1] 대체 기록도 계획마다 새로
         d = self.scaled_index(tag, op, d)                    # [NEW 11-27] 0~100 · 평균=100 지수는 기준 시점 없이
         fixed = self.fixed_for(tag, chart.sub_question_ids)
         chart_type, fallbacks = self.choose_chart(chart, d)  # [NEW 11-25 4단계] HCX 가 고른 차트 (갈래 역할도 이 차트 기준)
         picks, d2 = self.normalize(tag, op, d.operands, d, chart_type, fixed)
-        select, d3 = self.fix_select(tag, op, d.select, d, fixed, d.record_id or (picks[0].record_id if picks else None))
+        top_record = d.record_id or (picks[0].record_id if picks else None)
+        select, d3 = self.fix_select(tag, op, d.select, d, fixed, top_record)
+        select = self.drop_part_totals(tag, chart_type, op, select, fixed, top_record)   # [NEW 12-01 권장 2] 구성 · 격자 차트의 총계 행
         d = d2 if d.operands else d3
         if tag in self.withheld:
             return None
@@ -1545,6 +1671,11 @@ class _Planner:
                 title, why = kept
         if why:
             self.note(tag, f"HCX 제목 '{d.title}' 버림 ({why}) → 규칙 제목")
+        if tag in self.substituted:
+            # [NEW 12-01 권장 1] 'View 신뢰' 로 질문과 다른 항목을 그린다 → 제목을 실제 항목 이름으로.
+            #   HCX 제목은 질문의 말('인구 변화 추이')이라 다른 값(1년 전 거주지 이동 인구)을 질문의 값처럼 보이게 한다
+            title = self.substituted_title(tag, pick0)
+            self.note(tag, f"[View 신뢰] 제목을 실제 항목 이름으로 '{title}' (HCX 제목 '{d.title}' 대신)")
         # [CHANGED 11-25 4단계] chart_type = 처음 시도할 차트 (HCX 가 고른 차트, 없으면 모듈 2 1순위) · 대체 후보는 choose_chart 의 순서.
         #   이전: chart_type=chart.chart_type (모듈 2 차트), fallback_charts=chart.fallback_charts
         changed = chart_type != chart.chart_type             # HCX 가 바꾸지 않았으면 대체 순서는 이전과 완전히 같다

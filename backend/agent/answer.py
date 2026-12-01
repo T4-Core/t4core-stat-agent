@@ -7,6 +7,7 @@
 import math
 import re
 
+from backend.agent import switches
 from backend.agent.prompts import ANSWER_SCHEMA, ANSWER_SYS
 from backend.core.llm import chat
 
@@ -109,10 +110,11 @@ def answer_from_records(question, records, notes=None, titles=None, max_rows=40,
     context = "\n\n".join(record_context(r, max_rows, notes.get(r["id"]), titles.get(r["id"])) for r in ctx)
     if extra_context:
         context = f"{context}\n\n{extra_context}"
-    out = chat([{"role": "system", "content": ANSWER_SYS},
+    # [NEW 12-01] 대화 모델 · 프롬프트는 backend/agent/switches.py (USE_HCX · USE_HCX_PROMPT)
+    out = chat([{"role": "system", "content": switches.prompt("ANSWER_SYS", ANSWER_SYS)},
                 {"role": "user", "content": f"[질문]\n{question}\n\n[검색어]\n{' / '.join(queries or [question])}"
                                             f"\n\n[자료]\n{context}"}],
-               schema=ANSWER_SCHEMA, max_tokens=1200)
+               schema=ANSWER_SCHEMA, max_tokens=1200, model=switches.chat_model())
     ans = out.get("answer") or out.get("_raw", "")
     used = [u for u in (out.get("used_ids") or []) if u in by_id] or [ctx[0]["id"]]
     chart_id = out.get("chart_id") if out.get("chart_id") in by_id else used[0]
