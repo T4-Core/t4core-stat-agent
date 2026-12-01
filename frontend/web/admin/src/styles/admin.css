@@ -172,6 +172,9 @@ a.adm-logo:focus-visible { outline: 2px solid var(--primary-700); outline-offset
 .adm-queue-detail { padding: 12px; background: var(--surface-120); border-bottom: 1px solid var(--line-200); }
 .adm-queue-detail .adm-detail { scroll-margin-top: 0; background: var(--surface-100); }
 .adm-queue-question { overflow: hidden; color: var(--text-850); font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
+/* 기대값을 연결해 실행하면 상태 다음에 '채점' 칸이 하나 늘어납니다. */
+.adm-queue.has-grade .adm-queue-row { grid-template-columns: 30px minmax(180px, 1fr) 92px 64px 60px 64px 64px 70px; min-width: 756px; }
+.adm-queue.has-grade .adm-queue-list { min-width: 756px; }
 
 .adm-paused { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 14px; color: #8f1d1d; background: #fee9e7; border-radius: 12px; font-size: 13px; }
 .adm-paused p { flex: 1; min-width: 260px; line-height: 1.5; }
@@ -182,6 +185,7 @@ a.adm-logo:focus-visible { outline: 2px solid var(--primary-700); outline-offset
 .adm-report-head h1 { color: var(--text-900); font-size: 23px; font-weight: 700; }
 .adm-report-head p { margin-top: 2px; color: var(--text-600); font-size: 12.5px; }
 .adm-tiles { display: grid; grid-template-columns: repeat(6, minmax(112px, 1fr)); gap: 10px; }
+.adm-tiles.is-7 { grid-template-columns: repeat(7, minmax(104px, 1fr)); }
 .adm-tile { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 14px 16px; background: #fff; border: 1px solid var(--line-200); border-radius: 16px; }
 .adm-tile span { color: var(--text-600); font-size: 12px; font-weight: 500; }
 .adm-tile strong { color: var(--text-850); font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -259,6 +263,7 @@ a.adm-logo:focus-visible { outline: 2px solid var(--primary-700); outline-offset
 .adm-final-caveat ul { margin: 2px 0 0; padding-left: 14px; }
 @media (max-width: 1240px) {
   .adm-tiles { grid-template-columns: repeat(3, minmax(112px, 1fr)); }
+  .adm-tiles.is-7 { grid-template-columns: repeat(4, minmax(104px, 1fr)); }
   .adm-findings > div { grid-template-columns: repeat(4, minmax(110px, 1fr)); }
   .adm-detail-body { grid-template-columns: 220px minmax(0, 1fr); height: auto; }
   .adm-step-detail { min-height: 560px; }

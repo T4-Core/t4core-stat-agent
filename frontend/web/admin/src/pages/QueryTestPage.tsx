@@ -24,7 +24,7 @@ function headline(state: RunnerState) {
 
 export function QueryTestPage() {
   const { displayName } = useAuth();
-  const { frameRef, ready, state, start, retrySave, skipSave, endEarly, reset, rerun } = useQueryRunner();
+  const { frameRef, ready, state, start, retrySave, skipSave, endEarly, reset, rerun, setFeedback } = useQueryRunner();
   const [large, setLarge] = useState(false);
   const [usage, setUsage] = useState<StorageUsage | null>(null);
   const [draft, setDraft] = useState<QueryDraft | null>(null);
@@ -81,7 +81,7 @@ export function QueryTestPage() {
       )}
 
       {/* 실행이 실패해도 입력한 질문이 사라지지 않도록 숨기기만 합니다. */}
-      <QueryEditor hidden={!idle} draft={draft} ready={ready} usage={usage} error={state.error} onRun={(questions) => void start(questions)} />
+      <QueryEditor hidden={!idle} draft={draft} ready={ready} usage={usage} error={state.error} onRun={(questions, expected) => void start(questions, expected)} />
 
       {state.phase === 'paused' && item && (
         <div className="adm-paused" role="alert">
@@ -107,9 +107,9 @@ export function QueryTestPage() {
         {live && item && <PipelineSteps item={item} />}
       </div>
 
-      {live && <QueryTable items={state.items} current={state.current} scroll />}
+      {live && <QueryTable items={state.items} current={state.current} scroll graded={state.items.some((entry) => entry.expected)} />}
 
-      {done && <ResultReport key={state.startedAt} items={state.items} startedAt={state.startedAt} owner={displayName} primaryLabel="새 테스트" onPrimary={reset} onRerun={rerun} />}
+      {done && <ResultReport key={state.startedAt} items={state.items} startedAt={state.startedAt} owner={displayName} primaryLabel="새 테스트" onPrimary={reset} onRerun={rerun} onFeedback={setFeedback} />}
     </section>
   );
 }

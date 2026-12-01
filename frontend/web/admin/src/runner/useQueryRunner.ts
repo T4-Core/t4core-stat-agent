@@ -1,6 +1,8 @@
 // 쿼리 실행 순서: 서버 확인 → 묶음 생성 → 한 개씩 사용자 화면에서 실행 → 결과 저장 → 다음 쿼리
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { checkHealth } from '../../../src/api/client';
+import type { Feedback } from '../adapters/feedback';
+import { gradeRun, withGrading, type Expected, type Grade } from '../adapters/grade';
 import { toIssues, type AdminIssue } from '../adapters/issues';
 import { toResponseViews, type ResponseView } from '../adapters/steps';
 import { createBatch, deleteBatch, saveRun } from '../supabase/testRuns';
@@ -24,11 +26,19 @@ export type ItemResult = {
   labels?: string[];
   issues: AdminIssue[];
   views: ResponseView[];
+  /** 기대값과 비교한 채점 결과. 기대값이 없는 쿼리는 null */
+  grade?: Grade | null;
 };
 
 export type RunItem = {
   position: number;
   question: string;
+  /** 불러온 파일에서 연결한 기대값(정답). 없으면 null */
+  expected: Expected | null;
+  /** 팀 DB에 저장된 실행 id. 사람 피드백을 이 실행에 붙입니다 (저장 전 · 저장 실패면 없음) */
+  runId?: string;
+  /** 사람 피드백 (글 + 체크리스트) */
+  feedback?: Feedback | null;
   state: ItemState;
   live: LiveStatus;
   clarified: boolean;
@@ -47,17 +57,20 @@ export type RunnerState = {
 
 const INITIAL: RunnerState = { phase: 'idle', items: [], current: -1, error: '', startedAt: 0 };
 
-function toResult(outcome: RunOutcome): ItemResult {
+function toResult(outcome: RunOutcome, expected: Expected | null): ItemResult {
   // 응답 원본은 크므로 화면과 저장에 필요한 값만 남깁니다.
+  const summary = toRunSummary(outcome);
   return {
     status: outcome.status,
     message: outcome.message,
     activeMs: outcome.activeMs,
-    summary: toRunSummary(outcome),
+    summary,
     detail: toRunDetail(outcome),
     labels: outcome.labels,
     issues: toIssues(outcome.responses),
     views: toResponseViews(outcome),
+    // 응답 원본이 있을 때 한 번 채점해 결과와 함께 저장합니다.
+    grade: expected ? gradeRun(expected, outcome, summary.hasAnswer) : null,
   };
 }
 
@@ -123,8 +136,8 @@ export function useQueryRunner() {
     patchItem(index, { state: 'saving', saveError: '' });
     update({ phase: 'running' });
     try {
-      const { summary, detail, issues } = item.result;
-      await saveRun({
+      const { summary, detail, issues, grade } = item.result;
+      const runId = await saveRun({
         batchId,
         position: item.position,
         query: item.question,
@@ -133,10 +146,11 @@ export function useQueryRunner() {
         hasAnswer: summary.hasAnswer,
         chartCount: summary.chartCount,
         timings: summary.timings,
-        detail,
+        // 기대값과 채점 결과는 상세(detail) 안에 함께 넣어 History에서도 다시 봅니다.
+        detail: withGrading(detail, item.expected, grade),
         issues,
       });
-      patchItem(index, { state: 'saved' });
+      patchItem(index, { state: 'saved', runId });
       runIndex(index + 1);
     } catch (cause) {
       // 저장되지 않는데 유료 호출을 계속하지 않도록 다음 쿼리 전에 멈춥니다.
@@ -168,7 +182,7 @@ export function useQueryRunner() {
       }
       if (message.type === 'finished') {
         tokenRef.current = null;
-        const result = toResult(message.outcome);
+        const result = toResult(message.outcome, stateRef.current.items[index]?.expected ?? null);
         patchItem(index, { result, state: 'saving' });
         void toStoredDetail(result.detail, message.outcome.responses).then((stored) => {
           patchItem(index, { result: { ...result, ...stored } });
@@ -185,10 +199,12 @@ export function useQueryRunner() {
     return () => window.removeEventListener('message', onMessage);
   }, [patchItem, persist, runIndex]);
 
-  const start = useCallback(async (questions: string[]) => {
-    const list = questions.map((item) => item.trim()).filter(Boolean);
+  /** expected: 질문과 같은 순서의 기대값 (없으면 비워 둡니다) */
+  const start = useCallback(async (questions: string[], expected: (Expected | null)[] = []) => {
+    const entries = questions.map((question, index) => ({ question: question.trim(), expected: expected[index] ?? null })).filter((entry) => entry.question);
+    const list = entries.map((entry) => entry.question);
     if (list.length === 0 || !ready || stateRef.current.phase !== 'idle') return;
-    const items = list.map((question, position): RunItem => ({ position, question, state: 'queued', live: 'pending', clarified: false, startedAt: 0, result: null, saveError: '' }));
+    const items = entries.map(({ question, expected: answer }, position): RunItem => ({ position, question, expected: answer, state: 'queued', live: 'pending', clarified: false, startedAt: 0, result: null, saveError: '' }));
     update({ ...INITIAL, phase: 'starting', items, startedAt: Date.now() });
     setRunBusy(true);
     try {
@@ -232,10 +248,17 @@ export function useQueryRunner() {
     setState(INITIAL);
   }, [postToFrame]);
 
+  /** 결과 화면에서 저장한 사람 피드백을 목록에 반영합니다 (통계 · 내려받기에 쓰임). */
+  const setFeedback = useCallback((position: number, feedback: Feedback | null) => {
+    update({ items: stateRef.current.items.map((item) => (item.position === position ? { ...item, feedback } : item)) });
+  }, [update]);
+
   const rerun = useCallback((question: string) => {
+    // 다시 실행해도 같은 기대값으로 채점합니다. reset 전에 꺼내 둡니다.
+    const expected = stateRef.current.items.find((item) => item.question === question)?.expected ?? null;
     reset();
-    void start([question]);
+    void start([question], [expected]);
   }, [reset, start]);
 
-  return { frameRef, ready, state, start, retrySave, skipSave, endEarly, reset, rerun };
+  return { frameRef, ready, state, start, retrySave, skipSave, endEarly, reset, rerun, setFeedback };
 }

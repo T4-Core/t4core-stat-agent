@@ -65,6 +65,16 @@ create table if not exists public.adm_run_issues (
   primary key (run_id, group_id)
 );
 
+-- 쿼리 실행 하나에 대한 사람 피드백 (글 + 체크리스트 항목 코드). 실행마다 하나이며 팀원 누구나 고칠 수 있습니다.
+create table if not exists public.adm_run_feedback (
+  run_id uuid primary key references public.adm_test_runs (id) on delete cascade,
+  note text not null default '' check (char_length(note) <= 5000),
+  checks jsonb not null default '[]'::jsonb check (jsonb_typeof(checks) = 'array'),
+  updated_by uuid references public.adm_profiles (id) on delete set null,
+  updated_by_login text,
+  updated_at timestamptz not null default now()
+);
+
 create index if not exists adm_test_runs_created_idx on public.adm_test_runs (created_at desc);
 create index if not exists adm_run_issues_group_idx on public.adm_run_issues (group_id);
 create index if not exists adm_issue_groups_module_idx on public.adm_issue_groups (module);
@@ -238,6 +248,62 @@ begin
 end;
 $$;
 
+-- 사람 피드백 저장. 팀원 누구나 고칠 수 있고, 마지막으로 저장한 사람이 남습니다.
+-- 글과 체크가 모두 비어 있으면 피드백을 지우고 빈 결과를 돌려줍니다.
+create or replace function public.adm_save_run_feedback(p_run_id uuid, p_note text, p_checks jsonb)
+returns table (updated_by_login text, updated_at timestamptz)
+language plpgsql security definer set search_path = ''
+as $$
+#variable_conflict use_column
+declare
+  v_user uuid := auth.uid();
+  v_login text;
+  v_note text := pg_catalog.btrim(coalesce(p_note, ''));
+  v_checks jsonb;
+begin
+  if v_user is null then raise exception 'ADMIN_LOGIN_REQUIRED' using errcode = '28000'; end if;
+  select login_id into v_login from public.adm_profiles where id = v_user;
+  if v_login is null then raise exception 'ADMIN_PROFILE_MISSING' using errcode = 'P0001'; end if;
+  if not exists (select 1 from public.adm_test_runs r where r.id = p_run_id) then
+    raise exception 'ADMIN_RUN_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  if pg_catalog.char_length(v_note) > 5000 then raise exception 'ADMIN_FEEDBACK_TOO_LONG' using errcode = '22023'; end if;
+  if p_checks is not null and pg_catalog.jsonb_typeof(p_checks) <> 'array' then
+    raise exception 'ADMIN_INVALID_CHECKS' using errcode = '22023';
+  end if;
+
+  -- 글자 항목만 남기고 중복을 뺍니다 (항목 코드 60자 이하, 최대 100개)
+  v_checks := coalesce((
+    select pg_catalog.jsonb_agg(s.code order by s.code)
+    from (
+      select distinct e.value #>> '{}' as code
+      from pg_catalog.jsonb_array_elements(coalesce(p_checks, '[]'::jsonb)) as e
+      where pg_catalog.jsonb_typeof(e.value) = 'string' and pg_catalog.char_length(e.value #>> '{}') between 1 and 60
+    ) s
+  ), '[]'::jsonb);
+  if pg_catalog.jsonb_array_length(v_checks) > 100 then raise exception 'ADMIN_INVALID_CHECKS' using errcode = '22023'; end if;
+
+  if v_note = '' and pg_catalog.jsonb_array_length(v_checks) = 0 then
+    delete from public.adm_run_feedback f where f.run_id = p_run_id;
+    return;
+  end if;
+
+  return query
+  with saved as (
+    insert into public.adm_run_feedback as f (run_id, note, checks, updated_by, updated_by_login, updated_at)
+    values (p_run_id, v_note, v_checks, v_user, v_login, now())
+    on conflict (run_id) do update
+      set note = excluded.note,
+          checks = excluded.checks,
+          updated_by = excluded.updated_by,
+          updated_by_login = excluded.updated_by_login,
+          updated_at = excluded.updated_at
+    returning f.updated_by_login, f.updated_at
+  )
+  select saved.updated_by_login, saved.updated_at from saved;
+end;
+$$;
+
 -- 용량 정리: 오래된 쿼리의 상세 내용만 지우고 통계는 남깁니다.
 -- 팀원 화면에서는 호출할 수 없고 SQL Editor 에서만 실행합니다.
 create or replace function public.adm_purge_old_details(p_days integer default 30)
@@ -288,6 +354,7 @@ alter table public.adm_test_batches enable row level security;
 alter table public.adm_test_runs enable row level security;
 alter table public.adm_issue_groups enable row level security;
 alter table public.adm_run_issues enable row level security;
+alter table public.adm_run_feedback enable row level security;
 
 drop policy if exists adm_profiles_read on public.adm_profiles;
 create policy adm_profiles_read on public.adm_profiles for select to authenticated using (true);
@@ -301,15 +368,17 @@ drop policy if exists adm_groups_read on public.adm_issue_groups;
 create policy adm_groups_read on public.adm_issue_groups for select to authenticated using (true);
 drop policy if exists adm_run_issues_read on public.adm_run_issues;
 create policy adm_run_issues_read on public.adm_run_issues for select to authenticated using (true);
+drop policy if exists adm_run_feedback_read on public.adm_run_feedback;
+create policy adm_run_feedback_read on public.adm_run_feedback for select to authenticated using (true);
 
 revoke all on table
   public.adm_profiles, public.adm_test_batches, public.adm_test_runs, public.adm_issue_groups, public.adm_run_issues,
-  public.adm_issue_group_stats, public.adm_module_error_stats
+  public.adm_run_feedback, public.adm_issue_group_stats, public.adm_module_error_stats
 from public, anon, authenticated;
 
 grant select on table
   public.adm_profiles, public.adm_test_batches, public.adm_test_runs, public.adm_issue_groups, public.adm_run_issues,
-  public.adm_issue_group_stats, public.adm_module_error_stats
+  public.adm_run_feedback, public.adm_issue_group_stats, public.adm_module_error_stats
 to authenticated;
 grant delete on table public.adm_test_batches to authenticated;
 
@@ -318,6 +387,7 @@ revoke all on function public.adm_storage_usage() from public, anon, authenticat
 revoke all on function public.adm_create_batch(text, integer) from public, anon, authenticated;
 revoke all on function public.adm_save_test_run(uuid, integer, text, text, text, boolean, integer, jsonb, jsonb, jsonb) from public, anon, authenticated;
 revoke all on function public.adm_set_issue_resolved(uuid, boolean) from public, anon, authenticated;
+revoke all on function public.adm_save_run_feedback(uuid, text, jsonb) from public, anon, authenticated;
 revoke all on function public.adm_purge_old_details(integer) from public, anon, authenticated;
 revoke all on function public.adm_handle_new_user() from public, anon, authenticated;
 
@@ -325,5 +395,6 @@ grant execute on function public.adm_storage_usage() to authenticated;
 grant execute on function public.adm_create_batch(text, integer) to authenticated;
 grant execute on function public.adm_save_test_run(uuid, integer, text, text, text, boolean, integer, jsonb, jsonb, jsonb) to authenticated;
 grant execute on function public.adm_set_issue_resolved(uuid, boolean) to authenticated;
+grant execute on function public.adm_save_run_feedback(uuid, text, jsonb) to authenticated;
 
 commit;
