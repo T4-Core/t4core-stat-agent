@@ -16,6 +16,7 @@ import copy
 import re
 import threading
 import time
+from pathlib import Path
 
 import numpy as np
 
@@ -113,10 +114,14 @@ DEFAULTS = {
 
 
 def load_settings(overrides=None):
+    """DEFAULTS ← configs/search.yaml (환경변수 SEARCH_CONFIG=경로 로 바꿈 · none 이면 읽지 않음 — 테스트가 내 PC 설정을 따라가지 않게)
+    ← overrides"""
+    import os
     s = copy.deepcopy(DEFAULTS)
     from backend.core.config import CONFIGS_DIR
-    f = CONFIGS_DIR / "search.yaml"
-    if f.exists():
+    env = (os.getenv("SEARCH_CONFIG") or "").strip()
+    f = None if env.lower() == "none" else Path(env) if env else CONFIGS_DIR / "search.yaml"
+    if f is not None and f.exists():
         import yaml
         _merge(s, yaml.safe_load(f.read_text(encoding="utf-8")) or {})
     _merge(s, overrides or {})
