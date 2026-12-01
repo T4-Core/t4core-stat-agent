@@ -142,3 +142,19 @@ def test_view_conflict(tmp_path):
     print(r.stdout)
     assert r.returncode == 0, r.stdout[-4000:] + r.stderr[-4000:]
     assert '"VIEWS": "PASS"' in r.stdout
+
+
+def test_match_items_name_plus_unit():
+    """항목 이름 + 항목 단위 = 질문 단어 ('1인'(가구) ↔ '1인가구'). 가구원 수가 분류가 아니라 항목인 표(가구원수별 가구 - 읍면동)에서
+    '가구' 가 '일반가구_계' 에 걸려 전체 가구가 1인가구 값으로 뽑히던 문제. 구체적인 단어가 직접 맞으면 그대로"""
+    from backend.rag.view.build import match_items, term_stems
+    items = [{"itm_id": f"T{i}", "name": n, "unit": "가구", "is_total": False}
+             for i, n in enumerate(["일반가구_계", "1인", "2인", "3인"])]
+    pick = lambda f: [i["name"] for i in match_items({"items": items}, f, term_stems((f.get("지표") or []) + (f.get("대상") or [])),
+                                                     False, [])]
+    assert pick({"대상": ["1인가구"], "지표": ["가구수"]}) == ["1인"]
+    assert pick({"대상": ["2인가구"]}) == ["2인"]
+    assert pick({"지표": ["가구수"]}) == ["일반가구_계"]                       # 일반 단어만이면 예전 그대로
+    direct = [{"itm_id": "A", "name": "1인가구", "unit": "가구", "is_total": False},
+              {"itm_id": "B", "name": "1인", "unit": "명", "is_total": False}]
+    assert [i["name"] for i in match_items({"items": direct}, {"대상": ["1인가구"]}, term_stems(["1인가구"]), False, [])] == ["1인가구"]

@@ -463,11 +463,26 @@ def pick_sex(rows, sexes):
     return plain or rows
 
 
+def unit_ctx_match(item, stems):
+    """항목 이름 + 항목 단위 = 질문 단어: '1인'(단위 가구) ↔ '1인가구' · '1인가구수' (분류 값의 match_name_ctx 와 같은 생각).
+    가구원 수가 분류가 아니라 항목인 표(가구원수별 가구 - 읍면동)에서 쓴다. 이름이 한 글자거나 일반 단어면 쓰지 않음"""
+    n, u = squash(item.get("name")), squash(item.get("unit"))
+    if len(n) < 2 or not u:
+        return False
+    return any(s.startswith(n) and s[len(n):] in (u, u + "수") for s in stems if s not in GENERIC_STEMS)
+
+
 def match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False):
     """level_hit: 다른 분류에서 지표·대상을 이미 맞춤 (그러면 항목은 단위·종류만 나누는 것)"""
     items = prof["items"]
     names = [i["name"] for i in items]
-    sel = [i for i in items if match_name(i["name"], narrow_stems(names, stems))]
+    direct = narrow_stems(names, stems)
+    sel = [i for i in items if match_name(i["name"], direct)]
+    if not ({s for s in direct if any(s in squash(n) for n in names)} - GENERIC_STEMS):
+        # 구체적인 단어가 이름에 직접 맞지 않았음 ('가구' 만 '일반가구_계' 에 걸림) → 이름 + 단위로 맞는 항목이 있으면 그쪽
+        ctx = [i for i in items if unit_ctx_match(i, stems)]
+        if ctx:
+            sel = ctx
     if not sel:  # 보조 단어(조건·국적·원문표현)
         extra = extra_stems(f) - set(stems)
         sel = [i for i in items if extra and match_name(i["name"], specific_stems(names, extra))] \
