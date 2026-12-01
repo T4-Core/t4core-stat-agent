@@ -50,6 +50,12 @@ x-t4-table:
   - {id: T20, name: 인구, unit: 명}
   - {id: T21, name: 남자, unit: 명}
   - {id: T22, name: 여자, unit: 명}
+x-t4-summary:
+  text: 2000년 시도별 가구 수(가구)와 인구(명)를 성씨·본관별로 보여주며 인구는 남녀를 따로 제공한다. 가구 수는 가구주의 성씨와 본관을 기준으로 집계한다.
+  terms: [성씨별 인구]
+  by: draft:describe/1
+  at: '2026-12-01T15:13:52+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T15:13:49+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 행정구역(시도)/성씨·본관별 가구 및 인구
 
