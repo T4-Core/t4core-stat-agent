@@ -32,6 +32,12 @@ x-t4-table:
     - {code: '3', name: 차이(B-A)}
   items:
   - {id: T10, name: 기대수명, unit: ''}
+x-t4-summary:
+  text: 전국 기대수명을 성별(남자·여자·차이)과 추계 가정(중위·고위·저위)으로 나눈 표(1970~2072). 2022년까지는 실적치, 2023년부터는 추계값
+  terms: [미래 평균 수명, 기대수명 전망]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:46+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: 집계 대상과 분류 기준이 근거와 일치합니다.}
 ---
 # 장래 기대수명 / 전국
 

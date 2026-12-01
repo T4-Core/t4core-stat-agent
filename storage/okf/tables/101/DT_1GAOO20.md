@@ -51,6 +51,12 @@ x-t4-table:
   - {id: T14, name: 4인, unit: 가구}
   - {id: T15, name: 5인, unit: 가구}
   - {id: T16, name: 6인이상, unit: 가구}
+x-t4-summary:
+  text: 행정구역별 일반가구 수(가구)를 가구주 나이대로 나눈다. 혼자 사는 가구부터 6인 이상까지 함께 사는 사람 수별 가구를 고를 수 있다.
+  terms: [식구 수별 가구]
+  by: draft:describe/1
+  at: '2026-12-01T12:01:49+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 행정구역/가구주의 연령/가구원수별 총조사가구(일반가구)
 

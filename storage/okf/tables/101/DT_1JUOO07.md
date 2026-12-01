@@ -59,6 +59,12 @@ x-t4-table:
   - {id: T21, name: 199-249, unit: 호}
   - {id: T22, name: 249-299, unit: 호}
   - {id: T23, name: 299이상, unit: 호}
+x-t4-summary:
+  text: 2000년 시군구별 단독주택 수(호)를 단독주택 종류(일반·다가구), 연건평, 대지면적(10평미만~)으로 나눈 표
+  terms: [단독주택 대지 평수]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:47+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: 집계 대상과 분류 기준이 근거와 일치합니다.}
 ---
 # 행정구역/연건평/단독주택의 종류/대지면적별 단독주택(총조사)
 

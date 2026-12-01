@@ -62,6 +62,12 @@ x-t4-table:
   - {id: T32, name: 호텔·여관 등, unit: 가구}
   - {id: T33, name: 기숙사회시설, unit: 가구}
   - {id: T34, name: 기타, unit: 가구}
+x-t4-summary:
+  text: 행정구역별 일반가구 수(가구)를 부부 등 세대 구성에 따라 나눈다. 단독·아파트·연립·다세대 등 거처 유형으로 세분한다.
+  terms: []
+  by: draft:describe/1
+  at: '2026-12-01T12:01:51+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 자동 검사 통과(표본 밖)}
 ---
 # 행정구역/세대구성/거처의 종류별 총조사가구(일반가구)
 

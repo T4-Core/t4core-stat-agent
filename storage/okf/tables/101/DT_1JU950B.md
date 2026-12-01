@@ -53,6 +53,12 @@ x-t4-table:
   - {id: T53, name: 3개, unit: 호}
   - {id: T54, name: 4개, unit: 호}
   - {id: T55, name: 5개이상, unit: 호}
+x-t4-summary:
+  text: 1995년 시군구별 단독주택 수(호)를 연건평과 부엌·화장실 개수 구분으로 나눈다. 빈집은 제외하며 거주가구수 항목은 단위가 호로 표시된다.
+  terms: [화장실 개수별 단독주택 수, 부엌 개수별 단독주택 수]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:47+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: '수정 반영: 화장실·부엌 개수 자체와 그 시설을 갖춘 주택 수를 구분했습니다.'}
 ---
 # 행정구역/연건평/편익시설수별 단독주택
 

@@ -57,6 +57,12 @@ x-t4-table:
     examples: [0세, 1세, 2세, 3세, 4세, 5세, 6세, 7세]
   items:
   - {id: T10, name: 순이동률, unit: ''}
+x-t4-summary:
+  text: 시도별 장래 순이동률을 성과 연령, 중위·고위·저위 시나리오별로 제공한다. 국내 이동과 국제 이동의 추정치를 반영한다.
+  terms: [지역별 인구 순이동률 전망]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:46+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: '수정 반영: 국내·국제 이동을 함께 반영하는 순이동률로 명시했습니다.'}
 ---
 # 장래 성 및 연령별 순이동률/시도
 

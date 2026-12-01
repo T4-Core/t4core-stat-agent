@@ -40,6 +40,12 @@ x-t4-table:
   - {id: T6, name: 사글세, unit: 호}
   - {id: T7, name: 무상, unit: 호}
   - {id: T9, name: 미상, unit: 호}
+x-t4-summary:
+  text: 2000년 시군구별 주택 수(호)를 주택 종류(단독·아파트·연립·다세대 등)와 점유형태(자가·전세·보증부월세·무보증월세·사글세·무상)로 나눈 표. 주택 단위
+  terms: [자가 주택, 월세 주택]
+  by: draft:describe/1
+  at: '2026-12-01T12:20:47+09:00'
+  review: {verdict: ok, by: 'review:cross', at: null, note: 집계 대상과 분류 기준이 근거와 일치합니다.}
 ---
 # 행정구역/주택의 종류/점유형태별 총조사주택
 

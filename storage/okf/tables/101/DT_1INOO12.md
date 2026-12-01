@@ -63,6 +63,12 @@ x-t4-table:
   - {id: T3, name: 여자, unit: 명}
   siblings:
   - {path: /tables/101/DT_1IN0516.md, rel: 지역 수준판}
+x-t4-summary:
+  text: 2000년 자료로 국적과 직업 대분류에 해당하는 외국인 수(명)를 남녀별로 센다. 관리자와 전문가 등이 별도 직업군이다.
+  terms: [외국인 직종별 인원]
+  by: draft:describe/1
+  at: '2026-12-01T12:01:46+09:00'
+  review: {verdict: ok, by: 'review:cross', at: '2026-12-01T12:01:20+09:00', note: 직접 읽음}
 ---
 # 국적/성/직업(대분류)별 외국인
 
