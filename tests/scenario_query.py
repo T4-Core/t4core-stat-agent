@@ -108,12 +108,15 @@ assert "대구" not in vb["search_text"] and "2025" not in vb["search_text"], vb
 assert [t["step"] for t in a["trace"]][0] == "재작성" and all("seconds" in t for t in a["trace"])
 print("[접지]", {k: v[0]["value"] for k, v in sl.items()}, "| 검색 문장:", vb["search_text"])
 
-# 시점 규칙: '요즘' → 2026, '변화' → 2022~2026 (시점이 비었을 때만)
+# 시점 규칙: '요즘' → 시점 없이 표마다 최신(시점요청=최신), '지금' → 2025년만(시점요청=현재), '변화' → 2022~2026
 n0 = CALLS["chat"]
 r1 = analyze("요즘 대전 출생아 수")
-assert r1["status"] == "ok" and r1["slots"]["시점"][0]["value"] == 2026 and r1["applied_rules"][0].startswith("'요즘' → 2026년"), r1
+assert r1["status"] == "ok" and not r1["slots"].get("시점") and r1["applied_rules"][0].startswith("'요즘' → 시점 없이"), r1
 assert r1["view_bundle"]["filters"]["지표"] == ["출생아수"] and any("질문 속 CSV 표현" in n for n in r1["notes"])  # 대상 보충
-assert r1["slots"]["시점"][0]["note"]  # 2026년 자료 없음 메모 (되묻지 않음)
+assert r1["view_bundle"]["filters"]["시점요청"] == ["최신"] and not r1["view_bundle"]["filters"]["시점"], r1["view_bundle"]  # 되묻지 않음
+r1b = analyze("지금 대전 출생아 수")
+assert r1b["status"] == "ok" and r1b["applied_rules"][0].startswith("'지금' → 2025년만"), r1b
+assert r1b["view_bundle"]["filters"]["시점"] == [2025] and r1b["view_bundle"]["filters"]["시점요청"] == ["현재"]
 r2 = analyze("대전 출생아 수 변화")
 assert [x["value"] for x in r2["slots"]["시점"]] == [2022, 2023, 2024, 2025, 2026] and "변화" in r2["applied_rules"][0], r2
 r3 = analyze("대전 출생아 수 변화", overrides={"base_year": 2025, "trend_years": 3})  # 설정 바꾸기 (overrides)

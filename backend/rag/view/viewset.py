@@ -193,6 +193,16 @@ def build_options(conf, views_by_id, settings):
     return opts
 
 
+def keep_unavailable_only(u):
+    """1위 Record 가 '요청 시점 자료 없음'(현재=그 해 없음 · 요즘=오래전에 끝남, metadata.period_unavailable) 이면
+    그 단위는 그 Record 하나만 — 아래 순위의 다른 주제 표 값으로 답하지 않게 (검색이 주제가 같은 표를 먼저 올리므로
+    1위에 그 시점이 없으면 주제가 같은 표에도 없다고 봄)"""
+    views = u.get("views") or []
+    if len(views) > 1 and ((views[0].get("record") or {}).get("metadata") or {}).get("period_unavailable"):
+        u["views"] = views[:1]
+        u.setdefault("notes", []).append("1위 표에 요청 시점 자료가 없어 그 표만 넘김 (다른 표 값으로 대신하지 않음)")
+
+
 # ── 묶음 만들기 ─────────────────────────────────────────────────
 def _view_bundle(source, today=None, overrides=None, tracer=None):
     """질문 문자열 | QueryAnalysis(dict) | view_bundle(dict) → (view_bundle | None, analysis | None)"""
@@ -230,6 +240,7 @@ def build_viewset(source, *, today=None, top_k=None, n_views=None, overrides=Non
     units, records, pending = [], [], []
     for u in res["units"]:
         uid = u["unit_id"]
+        keep_unavailable_only(u)
         with maybe_step(tracer, f"Point 비교:{uid}", rel_tol=s.conflict_rel_tol, abs_tol=s.conflict_abs_tol,
                         allow_partial=s.conflict_allow_partial) as st:
             if s.view_stitch:

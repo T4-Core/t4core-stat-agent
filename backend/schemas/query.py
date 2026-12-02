@@ -47,6 +47,8 @@ class Filters(BaseModel):
     """슬롯 dict. 빈 슬롯은 None (View 생성 때 기본값 적용)"""
     model_config = ConfigDict(populate_by_name=True)
     시점: list[int] | None = Field(None, description="연도 목록. None 이면 값 조회=최신 연도, 추이=전체 기간")
+    시점요청: list[str] | None = Field(None, description="['최신'] = '요즘·최근' (시점 없이 표마다 최신, 2020년 전에 끝난 표는 없음) / "
+                                                    "['현재'] = '현재·지금' (시점의 그 해만, 없으면 없음)")
     지역: list[str] | None = Field(None, description="지역 표준명. None 이면 전국")
     대상: list[str] | None = Field(None, description="무엇에 대한 통계인가 (인구, 출생아, 가구 …)")
     성별: list[str] | None = Field(None, description="남자 / 여자")
