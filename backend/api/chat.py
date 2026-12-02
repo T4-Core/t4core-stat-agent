@@ -20,14 +20,14 @@ router = APIRouter(prefix="/api/v1", tags=[TAG])
 
 def _previous_from_session(body: ChatRequest):
     """이어가기(selections · view_selections)인데 previous 가 없으면 세션(Redis)의 직전 응답"""
-    if body.previous is not None or not (body.selections or body.view_selections) or not body.session_id:
+    if body.previous is not None or not (body.selections or body.view_selections) or not body.chat_id:
         return body.previous
     from backend.db import sessions
     st = sessions.store()
     if st is None:
         raise HTTPException(400, "previous 가 필요합니다 (서버에 세션 저장(REDIS_URL)이 꺼져 있음)")
     try:
-        prev = st.previous(body.session_id)
+        prev = st.previous(body.chat_id)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(503, f"세션 저장소(Redis)에 연결하지 못했습니다: {e.__class__.__name__}")
     if not prev:
@@ -47,30 +47,30 @@ def chat(body: ChatRequest):
     `answer_mode=modules` 이면 답변 대신 모듈 2→3→5→6 을 돌린다 (HCX: 모듈 2 0~1회 + 모듈 3 1회 + 모듈 6 1~2회).
     결과 전체는 `modules`, 답변 문장·출처·주의사항은 `result` 에도 같은 모양으로 들어간다.
 
-    `session_id` 를 주면 진행 상태와 응답을 Redis 에 둔다 (GET /api/v1/sessions/{id}, 이어갈 때 previous 생략 가능).
+    `chat_id` 를 주면 진행 상태와 응답을 Redis 에 둔다 (GET /api/v1/sessions/{id}, 이어갈 때 previous 생략 가능).
     CHAT_HISTORY=on 이면 PostgreSQL(app.chat_turn)에 이력을 남긴다."""
     import time
     from backend.db import history, sessions
     previous = _previous_from_session(body)
-    st = sessions.store() if body.session_id else None
+    st = sessions.store() if body.chat_id else None
     if st is not None:
-        sessions.safe(st.start, body.session_id, body.question)
+        sessions.safe(st.start, body.chat_id, body.question)
     t0 = time.time()
     try:
         out = _chat(body, previous)
     except Exception as e:
         detail = e.detail if isinstance(e, HTTPException) else f"{e.__class__.__name__}: {str(e)[:300]}"
         if st is not None:
-            sessions.safe(st.fail, body.session_id, detail)
-        history.record(body.session_id, body.model_dump(mode="json"), None, str(detail),
+            sessions.safe(st.fail, body.chat_id, detail)
+        history.record(body.chat_id, body.model_dump(mode="json"), None, str(detail),
                        int((time.time() - t0) * 1000))
         raise
     data = jsonable_encoder(out)
-    if body.session_id:
-        data["session_id"] = body.session_id
+    if body.chat_id:
+        data["chat_id"] = body.chat_id
         if st is not None:
-            sessions.safe(st.finish, body.session_id, data)
-    history.record(body.session_id, body.model_dump(mode="json"), data, None, int((time.time() - t0) * 1000))
+            sessions.safe(st.finish, body.chat_id, data)
+    history.record(body.chat_id, body.model_dump(mode="json"), data, None, int((time.time() - t0) * 1000))
     return JSONResponse(data)
 
 

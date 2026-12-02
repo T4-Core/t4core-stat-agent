@@ -2,10 +2,10 @@
 멀티턴 세션 — Redis (REDIS_URL)
 
 POST /api/v1/chat 은 되묻기(needs_clarification)·표 선택(needs_selection)에서 멈추면 다음 요청에 직전 응답 전체를
-previous 로 다시 받는다. session_id 를 함께 보내면 그 직전 응답을 서버(Redis)에 두므로
+previous 로 다시 받는다. chat_id 를 함께 보내면 그 직전 응답을 서버(Redis)에 두므로
 
   - 브라우저가 새로고침돼도 GET /api/v1/sessions/{id} 로 진행 중·끝난 응답을 다시 받을 수 있고
-  - 이어서 할 때 previous 없이 session_id + selections(또는 view_selections) 만 보내도 된다.
+  - 이어서 할 때 previous 없이 chat_id + selections(또는 view_selections) 만 보내도 된다.
 
 키 하나 = 세션 하나 (hash)   t4:session:<id>
   status      running | ok | needs_clarification | needs_selection | out_of_scope | error
@@ -39,7 +39,7 @@ def valid_id(sid):
     return bool(sid) and bool(ID_RE.match(str(sid)))
 
 
-class SessionStore:
+class ChatStore:
     def __init__(self, client):
         self.r = client
 
@@ -76,7 +76,7 @@ class SessionStore:
         d = {(a.decode() if isinstance(a, bytes) else a): (b.decode() if isinstance(b, bytes) else b)
              for a, b in raw.items()}
         resp = d.pop("response", "") or ""
-        out = {"session_id": sid, "status": d.get("status"), "question": d.get("question"),
+        out = {"chat_id": sid, "status": d.get("status"), "question": d.get("question"),
                "turns": int(d.get("turns") or 0), "started_at": int(d.get("started_at") or 0),
                "updated_at": int(d.get("updated_at") or 0), "error": d.get("error") or None,
                "ttl_seconds": self.r.ttl(self._key(sid))}
@@ -94,7 +94,7 @@ class SessionStore:
 def store():
     """REDIS_URL 이 없으면 None (세션 저장 안 함)"""
     c = conn.redis_client()
-    return SessionStore(c) if c is not None else None
+    return ChatStore(c) if c is not None else None
 
 
 def safe(fn, *a):
