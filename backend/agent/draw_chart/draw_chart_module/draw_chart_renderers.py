@@ -328,7 +328,6 @@ SIDO_GEOJSON = Path(__file__).resolve().parent / "geo" / "sido.geojson"
 MAP_LINE = "#ffffff"                # 시도 경계선
 MAP_TEXT = "#1e2928"                # 이름 · 값 글씨 (사용자 화면의 글씨 색과 같다)
 MAP_GUIDE = "#7f8c8a"               # 지시선 · 독도 점 테두리
-MAP_FRAME = "#c3cbc9"               # 울릉도 · 독도 작은 지도 테두리
 MAP_VIEW = {"lon": [124.45, 130.0], "lat": [33.05, 38.7]}        # 본 지도: 백령도 ~ 동해안, 제주
 INSET_VIEW = {"lon": [130.62, 132.08], "lat": [37.10, 37.70]}    # 작은 지도: 울릉도 · 독도 (가장자리에 걸리지 않게 여유)
 INSET_EAST_LON = 130.5              # 경북 조각 중 이보다 동쪽(울릉도 · 독도)만 작은 지도에 넣는다 (경계 전체를 두 번 싣지 않게)
@@ -343,6 +342,43 @@ SIDO_LABEL_AT = {
 SIDO_LEADER = {"인천": ((126.39, 37.39), (126.66, 37.45))}       # 좁은 시도: 바다 쪽 글씨에서 시도 안까지 선 (시작, 끝)
 ULLEUNG_LABEL = (130.93, 37.50)     # '울릉도' 글씨 자리 (섬 오른쪽)
 DOKDO = (131.8695, 37.2420)         # 독도: 작은 지도에서도 1px 이 안 되어 점으로 표시
+# 이름 · 값 글씨 색: 칸 색이 진하면 흰 글씨. 사용자 화면(frontend)은 모든 글씨 색을 진한 회색 하나로 덮어쓰므로
+#   글씨 안에 색을 적는다 (Plotly 글씨의 <span style>). 글자 테두리(stroke, 글자 뒤에 그림)는 작은 시도(서울 등)의 글씨가
+#   색이 다른 이웃 시도에 걸쳐도 읽히게 한다 (text-shadow 는 브라우저가 span 글씨에 그리지 않았다)
+_HALO = "stroke-width:3px;stroke-linejoin:round;paint-order:stroke"
+LABEL_ON_LIGHT = f"color:{MAP_TEXT};stroke:#ffffff;stroke-opacity:0.85;{_HALO}"
+LABEL_ON_DARK = f"color:#ffffff;stroke:{MAP_TEXT};stroke-opacity:0.6;{_HALO}"
+
+
+def _rgb(hex_color):
+    return tuple(int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _luminance(rgb):
+    """상대 밝기 (WCAG): 0 = 검정, 1 = 흰색"""
+    lin = [c / 255 / 12.92 if c / 255 <= 0.04045 else ((c / 255 + 0.055) / 1.055) ** 2.4 for c in rgb]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def scale_color(scale, t):
+    """색 범위 scale 에서 t(0~1) 자리의 색 (r, g, b). Plotly 처럼 이웃한 두 색 사이를 RGB 로 곧게 섞는다"""
+    t = min(max(t, 0.0), 1.0)
+    for (a, ca), (b, cb) in zip(scale, scale[1:]):
+        if t <= b:
+            f = (t - a) / (b - a) if b > a else 0.0
+            return tuple(x + (y - x) * f for x, y in zip(_rgb(ca), _rgb(cb)))
+    return _rgb(scale[-1][1])
+
+
+def map_label(lines, background=None):
+    """지도 글씨 (줄 목록 → 한 글씨). 바탕(r, g, b)에서 흰 글씨의 대비가 더 크면 흰 글씨, 아니면 진한 글씨. 바탕이 없으면(바다) 진한 글씨"""
+    white = False
+    if background is not None:
+        lb, lt = _luminance(background), _luminance(_rgb(MAP_TEXT))
+        white = 1.05 / (lb + 0.05) > (lb + 0.05) / (lt + 0.05)          # 흰 글씨 대비 > 진한 글씨 대비 (WCAG 대비)
+    css = LABEL_ON_DARK if white else LABEL_ON_LIGHT
+    return "<br>".join(f"<span style='{css}'>{s}</span>" for s in lines)
+
 
 # 칸 지도 (경계 파일을 읽지 못할 때): 시도 17곳을 격자 칸에 놓는다 (대략적인 위치)
 SIDO_TILES = {  # 이름: (열, 행)
@@ -439,12 +475,14 @@ def draw_map(df, content, displays):
                                     customdata=[f"{missing.get(k) or shapes[k]['properties'].get('name', k)}<br>자료 없음"
                                                 for k in empty]))
     lon, lat, text, guide_lon, guide_lat = [], [], [], [], []
-    for key, (_, v) in painted.items():
+    for key, (_, v), zv in zip(loc, painted.values(), z):
         if key not in SIDO_LABEL_AT:
             continue
         lon.append(SIDO_LABEL_AT[key][0])
         lat.append(SIDO_LABEL_AT[key][1])
-        text.append(f"{key}<br>{fmt(v, d, with_unit=False)}")
+        # 글씨가 시도 안에 있으면 그 칸 색을 바탕으로 글씨 색을 고른다. 바다 쪽 글씨(지시선 시도)는 진한 글씨
+        back = None if key in SIDO_LEADER else scale_color(MAP_COLOR_SCALE, (zv - lo) / (hi - lo))
+        text.append(map_label([key, fmt(v, d, with_unit=False)], back))
         if key in SIDO_LEADER:
             (x0, y0), (x1, y1) = SIDO_LEADER[key]
             guide_lon += [x0, x1, None]
@@ -474,7 +512,8 @@ def draw_map(df, content, displays):
                                     textfont={"size": 10, "color": MAP_TEXT},
                                     marker={"size": [0, 6], **dot, "line": {"width": 1, "color": MAP_GUIDE}},
                                     hoverinfo="skip", showlegend=False, geo="geo2"))
-        layout["geo2"] = {**bare, "showframe": True, "framecolor": MAP_FRAME, "framewidth": 1,
+        # [CHANGED 12-02] 작은 지도 테두리 없음 (이전: 회색 네모 테두리). Plotly 는 따로 끄지 않으면 테두리를 그린다
+        layout["geo2"] = {**bare, "showframe": False,
                           "domain": {"x": [0.70, 0.98], "y": [0.80, 1.0]},
                           "lonaxis": {"range": INSET_VIEW["lon"]}, "lataxis": {"range": INSET_VIEW["lat"]}}
     return traces, layout, warns
@@ -506,7 +545,15 @@ def _tile_map(df, content, displays):
         raise ValueError("타일 지도에 놓을 수 있는 시도가 없음 (시군구 지도는 아직 없음)")
     if skipped:
         warns.append(f"지도에 없는 지역 {len(skipped)}개 제외: {', '.join(skipped)}")
-    trace = go.Heatmap(z=z, text=text, texttemplate="%{text}", customdata=hover,
+    vals = [v for line in z for v in line if v is not None]
+    lo, hi = min(vals), max(vals)
+    for r, line in enumerate(z):                    # 칸 색이 진하면 흰 글씨 (실제 지도와 같은 규칙)
+        for c, v in enumerate(line):
+            if v is not None:
+                back = scale_color(MAP_COLOR_SCALE, (v - lo) / (hi - lo) if hi > lo else 0.5)
+                text[r][c] = map_label(text[r][c].split("<br>"), back)
+    # 글씨 크기는 정해 준다: 자동이면 Plotly 가 글씨 길이(색을 적은 <span> 까지)로 크기를 줄여 점처럼 작아진다
+    trace = go.Heatmap(z=z, text=text, texttemplate="%{text}", textfont={"size": 12}, customdata=hover,
                        hovertemplate="%{customdata}<extra></extra>", colorscale=MAP_COLOR_SCALE, xgap=4, ygap=4,
                        colorbar={"title": {"text": unit_text(d)}, "tickformat": tick_format(d)})
     hidden = {"visible": False, "showgrid": False, "zeroline": False}
