@@ -50,6 +50,8 @@ class Filters(BaseModel):
     시점요청: list[str] | None = Field(None, description="['최신'] = '요즘·최근' (시점 없이 표마다 최신, 2020년 전에 끝난 표는 없음) / "
                                                     "['현재'] = '현재·지금' (시점의 그 해만, 없으면 없음)")
     지역: list[str] | None = Field(None, description="지역 표준명. None 이면 전국")
+    연령요청: list[str] | None = Field(None, description="['말'] = 연령을 숫자 없이 말로만 물음 ('고령자' → 65세 이상). "
+                                                    "표 자체가 그 연령대 표(…별 고령자)면 View 가 연령 조건 없이 표의 합계")
     대상: list[str] | None = Field(None, description="무엇에 대한 통계인가 (인구, 출생아, 가구 …)")
     성별: list[str] | None = Field(None, description="남자 / 여자")
     연령: AgeRange | None = Field(None, description="나이 범위 {from, to}")

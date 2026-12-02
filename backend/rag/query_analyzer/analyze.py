@@ -31,6 +31,7 @@ from backend.rag.query_analyzer.clarify import apply_selections, apply_time_rule
 from backend.rag.query_analyzer.decompose import REGION_SLOTS, _numeric, concepts, decompose
 from backend.rag.query_analyzer.grounding import ground_slots
 from backend.rag.query_analyzer.search_text import llm_text, rule_text
+from backend.rag.search.resolve import AGE_RE
 
 STRING_SLOTS = ("지역", "전출지", "전입지", "대상", "지표", "성별", "국적", "조건", "이동", "비교축")
 
@@ -527,6 +528,11 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
             picked += [x] if isinstance(x, str) else [str(v) for v in x or []]
         if picked:
             vb["selected_terms"] = list(dict.fromkeys(picked))
+        # 연령을 숫자 없이 말로만 물음('고령자'·'노인' → 65세 이상) → View 가 표 자체가 그 연령대 표면 표의 합계로 (build.age_by_subject)
+        if not AGE_RE.search(question or ""):
+            for vf in [vb.get("filters"), *(vb.get("sub_filters") or [])]:
+                if vf and vf.get("연령"):
+                    vf["연령요청"] = ["말"]
         names = [c["name"] for c in concepts(grounded)]
         # 재작성 문장이 슬롯을 담지 못했으면(되묻기로 채운 값, 재작성 실패로 원문 그대로) 슬롯 값으로 검색 문장
         from backend.rag.query_analyzer.values import slot_text
