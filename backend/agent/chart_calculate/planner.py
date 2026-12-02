@@ -48,7 +48,7 @@ from backend.agent.chart_calculate.select import (age_span, AGE_HINTS, CATEGORY_
 from backend.agent.chart_calculate.specs import requirements_for
 from backend.agent.index_scale import SCALE_NAME, index_scale
 from backend.agent.period_cycle import cycle_info, year_labels
-from backend.core.korean import strip_unit
+from backend.core.korean import josa, strip_unit
 from backend.schemas.chart import (ChartPlan, ChartRequest, ChartType, Denominator, Display, Measure, Operand, Plan, PlanOutput,
                                    Role, Select, Step, Withheld)
 from backend.schemas.query import Filters, QueryBundle
@@ -141,6 +141,18 @@ def _items_text(items: list[str]) -> str:
     """[NEW 12-01] 항목 이름 목록 → 한 줄 (3개를 넘으면 '첫 항목 외 N개')"""
     names = [str(i) for i in dict.fromkeys(items)]
     return ", ".join(names) if len(names) <= 3 else f"{names[0]} 외 {len(names) - 1}개"
+
+
+def _measure_word(measure: str | None) -> str:
+    """[NEW 12-02] 연산의 표시 이름 (증감률 · 비중 …). content.measure_name 과 같다 (함수 안에서 불러 순환 import 를 피한다)"""
+    from backend.agent.chart_calculate.content import measure_name
+    return measure_name(measure or "") or "계산"
+
+
+def _next_answer_no(answers: list[Step]) -> int:
+    """[NEW 12-02] 다음 질문용 단계 번호 (a1 · a2-1 · a3v … 중 가장 큰 번호 + 1)"""
+    nums = [int(m.group(1)) for a in answers if (m := re.match(r"a(\d+)", a.step_id))]
+    return max(nums, default=0) + 1
 
 
 TITLE_MAX = 40
@@ -353,6 +365,11 @@ class _Planner:
         # [NEW 12-01 권장 1] 'View 신뢰' 로 보류하지 않고 표의 값으로 계산한 계획 (tag → {items, table, wanted}). 차트 제목을 실제 항목 이름으로
         self.substituted: dict[str, dict] = {}
         self.axis_noted: set[tuple[str, str]] = set()   # [NEW 12-01 권장 2] 나눔 표 메모를 남긴 (tag, record_id) — 같은 메모를 되풀이하지 않게
+        # [NEW 12-02] 'View 신뢰' 로 받은 View 를 값 그대로 그리는 대체 차트 계획: chart_id → (막는 규칙에 걸림, 참고 안내 문장 | None=정식)
+        self.view_plans: dict[str, tuple[bool, str | None]] = {}
+        # [NEW 12-02] 보류 종류: tag → [(kind, args)] (withhold). 다른 LLM 일 때 대신 보여 주는 문장 · 성별 · 지역 판단에 쓴다
+        self.held_info: dict[str, list[tuple[str | None, dict]]] = {}
+        self.copied_from: dict[str, str] = {}     # [NEW 12-02] 차트 단계를 옮겨 만든 질문용 단계 → 그 chart_id (fill_missing_answers)
 
     def scaled_index(self, tag: str, op: str, d: "_Args") -> "_Args":
         """[NEW 11-27] 환산 지수(0~100 · 평균=100)는 기준 시점을 쓰지 않는다 → HCX 가 적은 base · from · to 를 지운다.
@@ -366,13 +383,17 @@ class _Planner:
     def note(self, tag: str, text: str):
         self.notes.append(f"{tag}: {text}")
 
-    def withhold(self, tag: str, note: str, warning: str):
-        """계산을 보류한다. 개발자용 note 와 사용자용 warning 을 함께 남긴다"""
+    def withhold(self, tag: str, note: str, warning: str, kind: str | None = None, **args):
+        """계산을 보류한다. 개발자용 note 와 사용자용 warning 을 함께 남긴다
+        [NEW 12-02] kind: 보류 종류 (sex · region · cycle · indicator · condition · denominator · age) + args (그 종류의 값).
+        다른 LLM 을 부를 때(switches.other_llm) View 를 대신 보여 주면 '요청한 ○○ 자료를 찾지 못했어요 …' 의 ○○ 를 이것으로 만든다 (asked_phrase).
+        성별 · 지역은 대신 보여 주지 않는다 (view_fallback)"""
         self.withheld.add(tag)
         self.note(tag, f"{note} → 계산하지 않음")
         self.warnings.append(warning)
         sub, chart, op = self.scope.get(tag, (None, None, None))
         self.withheld_list.append(Withheld(sub_question_id=sub, chart_id=chart, op=op, text=warning))
+        self.held_info.setdefault(tag, []).append((kind, args))
 
     def substitute(self, tag: str, rec: Record, wanted: list[str], items: list[str]) -> bool:
         """[NEW 12-01 권장 1] 'View 신뢰' (backend/agent/switches.py 의 TRUST_VIEW_INDICATOR).
@@ -384,13 +405,166 @@ class _Planner:
         table = _table_name(rec) or rec.id
         shown = _items_text(items)
         self.note(tag, f"[View 신뢰] 요청 지표 {wanted} 와 맞는 항목이 View 에 없음 → 보류하지 않고 표 '{table}' 의 {items[:5]} 로 계산")
-        warning = (f"요청한 지표({', '.join(wanted)})와 같은 항목이 표 '{table}'에 없어 '{shown}' 값으로 계산했습니다. "
-                   "질문과 다른 값일 수 있습니다.")
+        if switches.other_llm():
+            # [NEW 12-02] 다른 LLM: '참고' 로 — 질문용 계산은 모듈 6 의 '참고 결과'(찾지 못했어요 → 대신, … 보여드릴게요 → 수치),
+            #   차트 제목 끝 '(참고)' (plan)
+            asked = ", ".join(dict.fromkeys(w for w in (strip_unit(str(x)) for x in wanted) if w))
+            warning = (f"요청한 {asked} 자료를 찾지 못했어요. "
+                       f"대신, 요청하신 질문과 관련된 '{shown}' 자료가 있어 보여드릴게요.")
+            sub, chart, _ = self.scope.get(tag, (None, None, None))
+            if chart is None and sub:
+                self.mark_reference(sub, warning)
+        else:
+            warning = (f"요청한 지표({', '.join(wanted)})와 같은 항목이 표 '{table}'에 없어 '{shown}' 값으로 계산했습니다. "
+                       "질문과 다른 값일 수 있습니다.")
         if warning not in self.warnings:
             self.warnings.append(warning)
-        rec_items = self.substituted.setdefault(tag, {"items": [], "table": table, "wanted": list(wanted)})["items"]
+        self.substituted.setdefault(tag, {"items": [], "table": table, "wanted": list(wanted)})["text"] = warning
+        rec_items = self.substituted[tag]["items"]
         rec_items += [i for i in items if i not in rec_items]
         return True
+
+    # ── [NEW 12-02] 다른 LLM 일 때의 안내 문장 · 성별 · 지역 (switches.other_llm) ─────────────────────
+    @staticmethod
+    def asked_words(fixed: dict) -> list[str]:
+        """질문의 지표 말 (지표 칸의 성별 단어 · 끝의 단위 괄호는 뺀다: '인구구성비(%)' → '인구구성비'). 없으면 대상"""
+        wanted, _ = _Planner._indicator_terms(fixed)
+        words = [strip_unit(str(w)) for w in wanted] or [strip_unit(str(x)) for x in fixed.get(TARGET) or []]
+        return list(dict.fromkeys(w for w in words if w))
+
+    @staticmethod
+    def indicator_words(fixed: dict) -> str:
+        return ", ".join(_Planner.asked_words(fixed))
+
+    def asked_phrase(self, tag: str, fixed: dict) -> str:
+        """'요청한 ○○ 자료' 의 ○○: 보류 종류(withhold 의 kind)의 말 + 질문의 지표 ('월별 혼인건수' · ''5인 이상' 조건의 가구수')"""
+        kind, args = (self.held_info.get(tag) or [(None, {})])[0]
+        if kind == "cycle":
+            head = str(args.get("want") or "")
+        elif kind == "sex":
+            head = str(args.get("sex") or "")
+        elif kind == "region":
+            head = ", ".join(args.get("regions") or [])
+        elif kind == "age":
+            head = f"{args.get('lo')}~{args.get('hi')}세" if args.get("hi") not in (None, "") else f"{args.get('lo')}세 이상"
+        elif kind == "condition" and args.get("cond"):
+            head = f"'{args['cond']}' 조건의"
+        else:
+            head = ""
+        return " ".join(x for x in (head, self.indicator_words(fixed)) if x) or "질문의"
+
+    def not_found_text(self, head: str, fixed: dict) -> str:
+        """다른 LLM: 대신 보여 주지 않는 경우(성별 · 지역)의 문장. 표에 있던 다른 성별 · 지역 · 전체는 적지 않는다"""
+        what = " ".join(x for x in (head, self.indicator_words(fixed)) if x)
+        return f"요청한 {what} 자료를 찾지 못했어요."
+
+    def instead_text(self, tag: str, fixed: dict, shown: str, calc: str | None = None) -> str:
+        """다른 LLM: View 를 대신 보여 줄 때의 문장 (이 두 문장만 해요체). calc: ③ 계산 질문의 연산 이름 → '증감률을 구하지 못했어요'"""
+        if calc:
+            head = f"요청한 {' '.join(x for x in (self.indicator_words(fixed), josa(calc, '을')) if x)} 구하지 못했어요."
+        else:
+            head = f"요청한 {self.asked_phrase(tag, fixed)} 자료를 찾지 못했어요."
+        return f"{head} 대신, 요청하신 질문과 관련된 {shown} 자료가 있어 보여드릴게요."
+
+    def data_name(self, record_id: str, select: Select, fixed: dict | None = None) -> str:
+        """대신 보여 주는 자료의 이름: 주기(연도별 · 월별 …) + 항목(단위 괄호 뺌, 3개 이하) 또는 표 이름 ('연도별 혼인건수').
+        항목 열에 질문의 지표가 없고 다른 분류 열에 있으면 그 열의 값 — 항목 열이 표 이름 같은 값('인구동태건수 및 동태율 추이')이고
+        지표가 '기본항목별' · '종류별' 열('혼인건수(건)')에 있는 View"""
+        rec = self.records[record_id]
+        sel = select_rows(rec, select, None)
+        times = list(dict.fromkeys(str(r[sel.col(TIME_COL)]) for r in sel.rows)) if TIME_COL in sel.columns else []
+        cyc = ""
+        if len(times) > 1:
+            info = cycle_info(times)
+            cyc = CYCLE_WORD.get(info["kind"], "") if info else ("연도별" if all(re.fullmatch(r"\d{4}", t) for t in times) else "")
+
+        def values(col: str) -> list[str]:
+            return [strip_unit(v) for v in dict.fromkeys(str(r[sel.col(col)]) for r in sel.rows)]
+
+        words = [re.sub(r"\s+", "", w) for w in self.asked_words(fixed or {})]
+
+        def asked(vals: list[str]) -> bool:
+            return any(w in re.sub(r"\s+", "", v) for v in vals for w in words)
+
+        items = values(ITEM_COL) if ITEM_COL in sel.columns else []
+        if words and not asked(items):
+            other = [col for col in sel.columns if col not in (TIME_COL, VALUE_COL, ITEM_COL)
+                     and not any(h in col for h in REGION_HINTS)]
+            items = next((vals for col in other if 0 < len(vals := values(col)) <= 3 and asked(vals)), items)
+        what = _items_text(items) if 0 < len(items) <= 3 else (_table_name(rec) or _items_text(items))
+        return " ".join(x for x in (cyc, what) if x) or _table_name(rec) or record_id
+
+    @staticmethod
+    def _canon_sex(value) -> str | None:
+        """'남자' · '남' · '남성' → '남자' ('계' · '전체' 같은 총계는 None)"""
+        return (SEX_MODIFIERS.get(re.sub(r"\s+", "", str(value))) or (None,))[0]
+
+    def sexes_in(self, rec: Record) -> set[str] | None:
+        """View 의 성별 정보: 성별 열 · 성별로 시작하는 항목에 있는 성별(남자 · 여자). 성별 정보가 아예 없으면 None (알 수 없음 — View 를 믿는다).
+        성별 열이 '계' 뿐이면 빈 집합 (성별 정보는 있는데 남자 · 여자 값이 없음)"""
+        cols = rec.table.columns
+        sex_cols = [c for c in cols if "성별" in c]
+        found = ({s for r in rec.table.rows if (s := self._item_sex(str(r[cols.index(ITEM_COL)])))}
+                 if ITEM_COL in cols else set())
+        if not sex_cols and not found:
+            return None
+        for c in sex_cols:
+            found |= {s for r in rec.table.rows if (s := self._canon_sex(r[cols.index(c)]))}
+        return found
+
+    def asked_missing(self, record_id: str | None, fixed: dict) -> str | None:
+        """다른 LLM: 질문이 물은 지역 · 성별이 View 에 하나도 없으면 그 말('서울특별시' · '남자'), 아니면 None.
+        지역 열 · 성별 정보가 아예 없는 View 는 알 수 없어 None (View 를 믿는다). 지역 판정은 fix_region 과 같다"""
+        rec = self.records.get(record_id or "")
+        if rec is None:
+            return None
+        cols = rec.table.columns
+        real = [r for r in fixed.get(REGION) or [] if _REAL_REGION.search(r)]
+        region_cols = [c for c in cols if any(h in c for h in REGION_HINTS)]
+        if real and region_cols:
+            has = {str(r[cols.index(c)]) for c in region_cols for r in rec.table.rows}
+            if not set(real) & has and not region_scope.within(rec, real):
+                return ", ".join(real)
+        sexes = self._requested_sexes(fixed)
+        have = self.sexes_in(rec) if sexes else None
+        if sexes and have is not None and not have & sexes:
+            return ", ".join(sorted(sexes))
+        return None
+
+    def fix_sex_column(self, tag: str, select: Select, fixed: dict, record_id: str | None) -> Select:
+        """[NEW 12-02] 다른 LLM: 질문이 한 성별을 물었는데 고른 행의 성별 열에 다른 값(다른 성별 · 계)이 있으면
+        열에 그 성별이 있으면 그 성별로 고치고, 열에 없으면 '요청한 남자 … 자료를 찾지 못했어요.' 로 보류한다 (다른 성별 · 전체를 대신 보여 주지 않는다).
+        지금 성별 검사(check_indicator)는 항목 이름('여자인구수')만 봐서, 성별 열에서 HCX 가 여자 행을 고르면 그대로 나갔다"""
+        sexes = self._requested_sexes(fixed)
+        rec = self.records.get(record_id or "")
+        if not sexes or rec is None:
+            return select
+        cols = rec.table.columns
+        for col in [c for c in cols if "성별" in c]:
+            values = list(dict.fromkeys(str(r[cols.index(col)]) for r in rec.table.rows))
+            want = [v for v in values if self._canon_sex(v) in sexes]
+            chosen = [str(v) for v in select.get(col) or values]        # 조건이 없으면 그 열의 값 전부를 고른 것이다
+            if want and set(chosen) <= set(want):
+                continue
+            if want:
+                self.note(tag, f"성별 열 '{col}' 의 {chosen} → 질문의 성별 {want}")
+                select = {**select, col: want}
+                continue
+            sex_txt = ", ".join(sorted(sexes))
+            self.withhold(tag, f"성별 열 '{col}' 에 질문의 성별 {sex_txt} 이 없음 (열의 값: {values})",
+                          self.not_found_text(sex_txt, fixed), kind="sex", sex=sex_txt)
+            return select
+        return select
+
+    def retext(self, text: str, chart_id: str | None = None, sid: str | None = None):
+        """[NEW 12-02] 다른 LLM: View 를 대신 보여 줄 때 그 보류 기록(과 같은 문장의 경고)을 '…찾지 못했어요. 대신, … 보여드릴게요.' 로 바꾼다"""
+        for i, w in enumerate(self.withheld_list):
+            if (chart_id and w.chart_id == chart_id) or (sid and w.sub_question_id == sid and not w.chart_id):
+                old = w.text
+                self.withheld_list[i] = w.model_copy(update={"text": text})
+                self.warnings = [text if x == old else x for x in self.warnings]
+        if text not in self.warnings:
+            self.warnings.append(text)
 
     def substituted_title(self, tag: str, pick: "Pick") -> str:
         """[NEW 12-01 권장 1] 대체된 차트의 제목: 고른 행의 기간 + 실제로 쓴 항목 이름 (3개를 넘으면 '첫 항목 외 N개')"""
@@ -532,7 +706,7 @@ class _Planner:
         if den.operand.record_id in expected:
             return False
         self.withhold(tag, f"분모 View {den.operand.record_id} 가 세트(view_ids) {expected} 밖",
-                      "비중의 분모로 쓸 자료가 이 질문에 정해진 자료가 아니라서 비중을 계산하지 못했습니다.")
+                      "비중의 분모로 쓸 자료가 이 질문에 정해진 자료가 아니라서 비중을 계산하지 못했습니다.", kind="denominator")
         return True
 
     def check(self, tag: str, record_id: str, select: Select, item: str | None):
@@ -632,6 +806,9 @@ class _Planner:
                 out.append(a)
                 continue
             key = (a.sub_question_id, a.op, picks[0].record_id, picks[0].item)
+            if self.share_parts(a):
+                # [NEW 12-02] 다른 LLM: 조각마다 결정을 따로 적은 비중(분모 = 고른 것들의 합)은 항목이 달라도 모은다 → answer 의 merge_share_parts 가 하나로
+                key = (a.sub_question_id, a.op, picks[0].record_id, "비중의 조각")
             if key in where:
                 prev = out[where[key]]
                 out[where[key]] = prev.model_copy(update={"operands": prev.operands + a.operands})
@@ -643,6 +820,43 @@ class _Planner:
             if n > 1:
                 self.note(sid or "answers", f"같은 {op} 계산 {n}개를 하나로 합침 (범주마다 따로 적은 것)")
         return out
+
+    @staticmethod
+    def share_parts(a: "AnswerDecision") -> bool:
+        """[NEW 12-02] 다른 LLM(switches.other_llm) 의 비중 결정 중 분모가 '고른 것들의 합'(scope selected · 없음)인 것.
+        조각(남자인구수 · 여자인구수)을 피연산자 여럿이나 결정 여럿으로 따로 적으면 항목마다 단계가 나뉘어 각각 100% 가 된다 → merge_share_parts"""
+        den = a.denominator
+        return switches.other_llm() and a.op == "share" and (den is None or den.scope in (None, "", "selected"))
+
+    def merge_share_parts(self, tag: str, d: "AnswerDecision", picks: list[Pick]) -> list[Pick]:
+        """[NEW 12-02] 다른 LLM: 비중의 조각을 피연산자 여럿으로 적은 것 → 조각 열에 조각을 모두 적은 피연산자 하나 (차트 계획과 같은 모양).
+        GPT 실제 실행 ('2024년 전국 남자 인구수와 여자 인구수의 비중'): 조각마다 피연산자를 적어 항목마다 단계가 나뉘었고, 단계마다 항목이
+        하나뿐이라 분모(고른 것들의 합) = 자기 자신 → 항상 100% → 계산하지 못했다 (차트는 항목 둘을 함께 골라 49.8% · 50.2%).
+        합치는 경우: 분모가 고른 것들의 합 · 같은 표 · 같은 조건 · 조각(항목)이 같은 열에 있고 · 각 조각이 시점마다 행 하나 (나누면 각각 100%).
+        그 밖(시도별처럼 조각 안에서 비중을 내는 경우 · 분모를 질문이 정한 경우)은 그대로 둔다"""
+        if not self.share_parts(d) or len(picks) < 2 or any(not p.item for p in picks):
+            return picks
+        first = picks[0]
+        rec = self.records.get(first.record_id)
+
+        def same(select: Select) -> dict:
+            return {c: sorted(map(str, v)) for c, v in select.items()}
+
+        if rec is None or any(p.record_id != first.record_id or same(p.select) != same(first.select) for p in picks):
+            return picks
+        cols = list(rec.table.columns)
+        found = [find_item_column(cols, rec.table.rows, p.item) for p in picks]
+        if any(f is None for f in found) or len({col for col, _ in found}) != 1:
+            return picks
+        for p in picks:                          # 각 조각이 시점마다 행 하나여야 한다 (여럿이면 그 조각 안에서 비중을 낸다)
+            sel = select_rows(rec, p.select, p.item)
+            keys = {tuple(str(r[i]) for i, c in enumerate(sel.columns) if c not in (TIME_COL, VALUE_COL)) for r in sel.rows}
+            if sel.errors or not sel.rows or len(keys) != 1:
+                return picks
+        col, values = found[0][0], list(dict.fromkeys(v for _, v in found))
+        self.note(tag, f"[다른 LLM] 비중의 조각 {[str(v) for v in values]} 을 피연산자 하나로 합침 "
+                       f"(분모 = 고른 조각들의 합. 항목마다 나누면 각각 100%)")
+        return [first.model_copy(update={"item": None, "select": {**first.select, col: values}})]
 
     def merge_same_item(self, tag: str, op: str, picks: list[Pick], keep_first: bool) -> list[Pick]:
         """피연산자 1개짜리 연산에 같은 View·항목을 여럿으로 쪼갠 것 → 조건을 합쳐 하나로 (예: a=2024, b=2021)
@@ -780,11 +994,13 @@ class _Planner:
         self.note(tag, f"시점 조건이 없어 고정 시점 {years} 을 넣음")
         return {**select, TIME_COL: years}
 
-    def fix_region(self, tag: str, select: Select, regions: list[str] | None, record_id: str | None) -> Select:
+    def fix_region(self, tag: str, select: Select, regions: list[str] | None, record_id: str | None,
+                   fixed: dict | None = None) -> Select:
         """지역 열(열 이름에 행정구역·지역·시도·시군구)의 값이 고정 지역 밖이면 고정 지역으로. 일부만 고른 것은 그대로
 
         고정 지역 중 그 열에 실제로 있는 값만 쓴다. 하나도 없으면 고정하지 않는다
         (재작성 모듈이 지역 칸에 지역이 아닌 말을 넣는 경우가 있다. 예: 2026-11-11 '지역 혼인건수')
+        [NEW 12-02] fixed: 다른 LLM 일 때 보류 문장 '요청한 서울특별시 인구수 자료를 찾지 못했어요.' 의 지표 말 (받은 자료의 지역은 적지 않는다)
         """
         rec = self.records.get(record_id or "")
         if not regions or rec is None:
@@ -796,8 +1012,10 @@ class _Planner:
         if real and region_cols:
             has = {str(r[cols.index(c)]) for c in region_cols for r in rec.table.rows}
             if not set(real) & has and not region_scope.within(rec, real):
-                self.withhold(tag, f"질문의 지역 {real} 이 {region_cols} 에 없음 (View 의 지역: {sorted(has)[:5]})",
-                              f"질문의 지역({', '.join(real)}) 자료가 없어 계산하지 못했습니다 (받은 자료의 지역: {', '.join(sorted(has)[:3])}).")
+                warning = (self.not_found_text(", ".join(real), fixed or {}) if switches.other_llm() else
+                           f"질문의 지역({', '.join(real)}) 자료가 없어 계산하지 못했습니다 (받은 자료의 지역: {', '.join(sorted(has)[:3])}).")
+                self.withhold(tag, f"질문의 지역 {real} 이 {region_cols} 에 없음 (View 의 지역: {sorted(has)[:5]})", warning,
+                              kind="region", regions=real)
                 return select
         for col in [c for c in select if c in cols and any(h in c for h in REGION_HINTS)]:
             have = {str(r[cols.index(col)]) for r in rec.table.rows}
@@ -865,10 +1083,12 @@ class _Planner:
         select, d = self.fix_time(tag, op, select, d, years, answer, yearly=bool(fixed.get(YEARLY)))
         select = self.add_fixed_time(tag, select, years, record_id)
         select = self.cover_time_range(tag, op, select, years, record_id, fixed)
-        select = self.fix_region(tag, select, fixed.get(REGION), record_id)
+        select = self.fix_region(tag, select, fixed.get(REGION), record_id, fixed)
         select = self.fix_age(tag, select, fixed.get(AGE), record_id)
         select = self.drop_named_totals(tag, op, select, fixed)
         select = self.drop_summary_rows(tag, select, fixed, record_id)     # [NEW 11-25 1-8] 사례수 · 평균 같은 요약 값 행
+        if switches.other_llm():                       # [NEW 12-02] 다른 LLM: 성별 열에서 다른 성별을 고르지 않게
+            select = self.fix_sex_column(tag, select, fixed, record_id)
         return self.fill_period(tag, op, select, d), d
 
     def drop_summary_rows(self, tag: str, select: Select, fixed: dict, record_id: str | None) -> Select:
@@ -1116,13 +1336,16 @@ class _Planner:
                 out.append(p.model_copy(update={"item": new if p.item else None, "select": sel, "note": note}))
                 continue
             if self._sex_conflict(item, sexes):
-                self.withhold(tag, f"항목 '{item}' 이 요청한 성별 {sex_txt} 과 다름 (View 의 대응 항목: {alts or '없음'})",
-                              f"요청한 성별({sex_txt})의 값이 이 표에 없어 계산하지 못했습니다 (표의 항목: {item}).")
+                # [CHANGED 12-02] 다른 LLM: '요청한 남자 인구수 자료를 찾지 못했어요.' (표에 있던 다른 성별 항목은 적지 않는다)
+                warning = (self.not_found_text(sex_txt, fixed) if switches.other_llm() else
+                           f"요청한 성별({sex_txt})의 값이 이 표에 없어 계산하지 못했습니다 (표의 항목: {item}).")
+                self.withhold(tag, f"항목 '{item}' 이 요청한 성별 {sex_txt} 과 다름 (View 의 대응 항목: {alts or '없음'})", warning,
+                              kind="sex", sex=sex_txt)
             elif not alts and rec is not None and self.substitute(tag, rec, wanted, [item]):
                 pass        # [NEW 12-01 권장 1] View 에 맞는 항목이 하나도 없음 + 'View 신뢰' 켬 → 보류하지 않고 고른 항목 그대로
             else:
                 self.withhold(tag, f"항목 '{item}' 이 요청 지표 {wanted} 와 대응하지 않음 (View 의 대응 항목: {alts or '없음'})",
-                              f"요청한 지표({', '.join(wanted)})가 이 표에 없어 계산하지 못했습니다 (표의 항목: {item}).")
+                              f"요청한 지표({', '.join(wanted)})가 이 표에 없어 계산하지 못했습니다 (표의 항목: {item}).", kind="indicator")
             out.append(p)
         return out
 
@@ -1156,7 +1379,8 @@ class _Planner:
         if not good and self.substitute(tag, rec, wanted, bad):
             return select                      # [NEW 12-01 권장 1] View 에 맞는 항목이 하나도 없음 + 'View 신뢰' 켬 → 보류하지 않고 고른 행 그대로
         self.withhold(tag, f"선택한 행의 항목 {items} 이 요청 지표 {wanted} 와 대응하지 않음 (대응 항목: {good or '없음'})",
-                      f"요청한 지표({', '.join(wanted)})가 이 표에 없어 계산하지 못했습니다 (표의 항목: {', '.join(items[:3])}).")
+                      f"요청한 지표({', '.join(wanted)})가 이 표에 없어 계산하지 못했습니다 (표의 항목: {', '.join(items[:3])}).",
+                      kind="indicator")
         return None
 
     def _narrow_by_other_column(self, tag: str, rec: Record, sel, select: Select, fixed: dict, strict: bool,
@@ -1188,7 +1412,7 @@ class _Planner:
         for c in conds:
             if c["op"] != "=":
                 self.withhold(tag, f"조건 '{c['text']}' 의 비교 연산({c['op']})은 지원하지 않음",
-                              f"'{c['text']}' 같은 조건부 집계는 아직 지원하지 않아 계산하지 못했습니다.")
+                              f"'{c['text']}' 같은 조건부 집계는 아직 지원하지 않아 계산하지 못했습니다.", kind="condition", cond=c["text"])
                 return picks
         out = []
         for p in picks:
@@ -1205,7 +1429,8 @@ class _Planner:
         ax = find_axis(rec, c, {i for rid, i in self.alias_ok if rid == rec.id})
 
         def fail(why: str):
-            self.withhold(tag, f"조건 {c['text']} 을 적용하지 못함: {why}", f"'{c['text']}' 조건을 적용할 자료가 없어 계산하지 못했습니다.")
+            self.withhold(tag, f"조건 {c['text']} 을 적용하지 못함: {why}", f"'{c['text']}' 조건을 적용할 자료가 없어 계산하지 못했습니다.",
+                          kind="condition", cond=c["text"])
 
         if ax.column is None:
             fail(ax.why)
@@ -1263,7 +1488,8 @@ class _Planner:
                 self.note(tag, f"조건 {c}={vals} 은 표에 열이 없지만 고른 항목 이름에 이미 반영되어 있어 버림")
             else:
                 self.withhold(tag, f"조건 {c}={vals} 을 적용할 열이 표에 없음 (표의 열: {sorted(cols)})",
-                              f"조건 '{c}: {', '.join(vals)}' 을 적용할 열이 표에 없어 계산하지 못했습니다.")
+                              f"조건 '{c}: {', '.join(vals)}' 을 적용할 열이 표에 없어 계산하지 못했습니다.",
+                              kind="condition", cond=f"{c}: {', '.join(vals)}")
                 return p.select
         return keep
 
@@ -1315,7 +1541,8 @@ class _Planner:
         out = self.check_conditions(tag, out, fixed or {})
         for p in out if tag not in self.withheld else []:
             if bad := self.violated_condition(p.record_id, p.select, p.item, fixed or {}):
-                self.withhold(tag, f"최종 선택이 조건 '{bad}' 을 만족하지 않음", f"'{bad}' 조건을 적용할 자료가 없어 계산하지 못했습니다.")
+                self.withhold(tag, f"최종 선택이 조건 '{bad}' 을 만족하지 않음", f"'{bad}' 조건을 적용할 자료가 없어 계산하지 못했습니다.",
+                              kind="condition", cond=bad)
         if tag in self.withheld:
             return [], d2
         return out, d2
@@ -1400,22 +1627,24 @@ class _Planner:
     def cycle_mismatch(self, tag: str, record_ids: list[str | None]) -> bool:
         """[NEW 11-27] 질문이 요청한 주기(월별 · 분기별 · 반기별)가 받은 표의 시점과 다르면 보류한다 → True.
         시점 열이 없는 표는 보지 않는다. 요청한 주기가 없으면(연도 · 값 하나) 아무것도 하지 않는다"""
-        if not self.cycle:
-            return False
         for rid in dict.fromkeys(r for r in record_ids if r):
-            rec = self.records.get(rid)
-            if rec is None or TIME_COL not in rec.table.columns:
-                continue
-            ti = rec.table.columns.index(TIME_COL)
-            info = cycle_info(str(r[ti]) for r in rec.table.rows)
-            have = info["kind"] if info else None
-            if have == self.cycle:
-                continue
-            want, got = CYCLE_WORD[self.cycle], CYCLE_WORD.get(have, "연도별")
-            self.withhold(tag, f"{want} 자료를 물었지만 받은 표({rid})는 {got} 자료",
-                          f"요청한 {want} 자료가 없어 답변할 수 없습니다 (지금 자료는 {got} 자료입니다).")
-            return True
+            if gap := self.cycle_gap(rid):
+                want, got = gap
+                self.withhold(tag, f"{want} 자료를 물었지만 받은 표({rid})는 {got} 자료",
+                              f"요청한 {want} 자료가 없어 답변할 수 없습니다 (지금 자료는 {got} 자료입니다).", kind="cycle", want=want, got=got)
+                return True
         return False
+
+    def cycle_gap(self, record_id: str | None) -> tuple[str, str] | None:
+        """질문이 요청한 주기와 표의 시점 주기가 다르면 (요청한 주기 말, 표의 주기 말) — ('월별', '연도별').
+        요청한 주기가 없거나 · 표가 없거나 · 시점 열이 없거나 · 주기가 같으면 None ([CHANGED 12-02] cycle_mismatch 에서 뗌)"""
+        rec = self.records.get(record_id or "")
+        if not self.cycle or rec is None or TIME_COL not in rec.table.columns:
+            return None
+        ti = rec.table.columns.index(TIME_COL)
+        info = cycle_info(str(r[ti]) for r in rec.table.rows)
+        have = info["kind"] if info else None
+        return None if have == self.cycle else (CYCLE_WORD[self.cycle], CYCLE_WORD.get(have, "연도별"))
 
     def row_count(self, picks: list[Pick]) -> int:
         """[NEW 11-28] 피연산자들이 고르는 행 수. View 가 없거나 행을 고르지 못하면(항목 없음 등) 0 — 실패할 계산을 덧붙이지 않게"""
@@ -1487,7 +1716,8 @@ class _Planner:
         if gaps or overlaps or not ends_ok:
             why = "겹치는 구간이 있음" if overlaps else (f"빠진 나이 {gaps}" if gaps else "범위의 처음이나 끝 구간이 없음")
             self.withhold(tag, f"연령 {lo}~{'' if hi is None else hi}세 합계: {why} (자료의 나이: {in_range})",
-                          f"연령 {lo}~{'' if hi is None else hi}세 전체를 덮는 자료가 없어 합계를 내지 못했습니다.")
+                          f"연령 {lo}~{'' if hi is None else hi}세 전체를 덮는 자료가 없어 합계를 내지 못했습니다.",
+                          kind="age", lo=lo, hi="" if hi is None else hi)
             return "withheld"
         self.note(tag, f"나이가 항목 열 값이라 연령 {lo}~{'' if hi is None else hi}세의 항목 {in_range} 를 모두 골라 합계로 계산")
         return [p.model_copy(update={"item": None, "select": {**p.select, ITEM_COL: in_range}})]
@@ -1621,7 +1851,8 @@ class _Planner:
                 checked = self.check_conditions(tag, [Pick(record_id=record_id, select=narrowed)], fixed)
                 select = checked[0].select
                 if tag not in self.withheld and (bad := self.violated_condition(record_id, select, None, fixed)):
-                    self.withhold(tag, f"최종 선택이 조건 '{bad}' 을 만족하지 않음", f"'{bad}' 조건을 적용할 자료가 없어 계산하지 못했습니다.")
+                    self.withhold(tag, f"최종 선택이 조건 '{bad}' 을 만족하지 않음", f"'{bad}' 조건을 적용할 자료가 없어 계산하지 못했습니다.",
+                              kind="condition", cond=bad)
             if tag in self.withheld:
                 return None
         d = self.sum_denominator(tag, d)                     # [NEW 11-25 D-2] 분모 'A + B' → 항목들의 합
@@ -1674,7 +1905,7 @@ class _Planner:
         if tag in self.substituted:
             # [NEW 12-01 권장 1] 'View 신뢰' 로 질문과 다른 항목을 그린다 → 제목을 실제 항목 이름으로.
             #   HCX 제목은 질문의 말('인구 변화 추이')이라 다른 값(1년 전 거주지 이동 인구)을 질문의 값처럼 보이게 한다
-            title = self.substituted_title(tag, pick0)
+            title = self.substituted_title(tag, pick0) + (" (참고)" if switches.other_llm() else "")   # [NEW 12-02] 다른 LLM: 참고
             self.note(tag, f"[View 신뢰] 제목을 실제 항목 이름으로 '{title}' (HCX 제목 '{d.title}' 대신)")
         # [CHANGED 11-25 4단계] chart_type = 처음 시도할 차트 (HCX 가 고른 차트, 없으면 모듈 2 1순위) · 대체 후보는 choose_chart 의 순서.
         #   이전: chart_type=chart.chart_type (모듈 2 차트), fallback_charts=chart.fallback_charts
@@ -1722,6 +1953,8 @@ class _Planner:
             if c.chart_type and d.sub_question_id in c.sub_question_ids and c.measure != d.op:
                 self.note(tag, f"질문용 연산 {d.op} ≠ 모듈 2 measure {c.measure} ({c.chart_id})")
         fixed = self.fixed_for(tag, [d.sub_question_id])
+        if switches.other_llm():
+            picks = self.merge_share_parts(tag, d, picks)     # [NEW 12-02] 다른 LLM: 비중의 조각을 피연산자 여럿으로 적은 것 → 하나로
         groups = [picks] if d.op in MULTI_OPERAND else [[p] for p in picks]     # 단계 하나에 쓸 피연산자들
         built, seen = [], set()
         for group in groups:
@@ -1787,7 +2020,8 @@ class _Planner:
             out.append(s)
         return out
 
-    def fill_missing_answers(self, plans: list[Plan], answers: list[Step], asked: set[str | None], start: int) -> list[Step]:
+    def fill_missing_answers(self, plans: list[Plan], answers: list[Step], asked: set[str | None], start: int,
+                             reason: str | None = None) -> list[Step]:
         """[NEW 11-25] HCX 가 질문용 계산(answers)을 비운 하위 질문 → 그 차트의 단계를 질문용 단계로 복사한다 (체크리스트 1-9).
         저장된 실행 137건에서 수치를 묻는 질문은 100건 모두 answers 를 냈지만, '~를 그래프로 보여줘' 처럼 차트만 요청한 질문은
         37건 중 14건에서 HCX 가 answers 를 비웠다 → 질문용 계산이 0개라 모듈 6 이 '계산된 결과가 없어 수치 답변을 만들 수 없습니다' 를 냈다.
@@ -1820,12 +2054,238 @@ class _Planner:
                     update |= {"op": "extreme", "kind": kind, "order": None, "top_n": None}
                 made.append(st.model_copy(update=update))
                 self.answer_sub[step_id] = sid
-            self.note(sid, f"HCX 가 질문용 계산을 비워 차트 계산 {', '.join(f'{pl.chart_id}.{st.step_id}' for st in pl.steps)} 을 "
+                self.copied_from[step_id] = pl.chart_id        # [NEW 12-02] 권장 1 로 바꾼 차트에서 옮긴 답은 다른 LLM 일 때 참고 (view_fallback)
+            # [CHANGED 12-02] reason: 'View 신뢰' 대체(view_fallback)가 부를 때의 사유. 없으면 이전 문구 그대로
+            self.note(sid, f"{reason or 'HCX 가 질문용 계산을 비워'} 차트 계산 {', '.join(f'{pl.chart_id}.{st.step_id}' for st in pl.steps)} 을 "
                            f"질문용({', '.join(s.step_id for s in made)})으로 씀")
             have.add(sid)
             out += made
             n += 1
         return out
+
+    # ── [NEW 12-02] View 신뢰: 비어 있는 차트 · 질문용 계산 → 받은 View 값 그대로(raw) ─────────────
+    def set_view(self, view_ids: list[str]) -> str | None:
+        """세트의 View 중 받은 것 하나. 모듈 2 가 짝지은 View 가 맨 앞이고, 뒤는 역할 단위(분모 · 조건)의 View 다"""
+        return next((v for v in view_ids if v in self.records), None)
+
+    def view_rows(self, tag: str, record_id: str, fixed: dict, chart_type: str | None = None) -> Select:
+        """대체 계획이 쓰는 행: View 의 행 전체. 지금도 있는 '고쳐 주는 규칙' 두 가지만 적용한다
+        (요약 값 행(사례수 · 평균) 빼기 · 구성 · 격자 차트의 총계 빼기). 막는 규칙은 다시 거치지 않는다 (같은 규칙에 또 걸린다)"""
+        select = self.drop_summary_rows(tag, {}, fixed, record_id)
+        return self.drop_part_totals(tag, chart_type, "raw", select, fixed, record_id) if chart_type else select
+
+    def view_title(self, record_id: str, select: Select, reference: bool) -> str:
+        """대체 차트의 제목: 기간 + 항목(3개 이하) 또는 표 이름. 참고면 끝에 '(참고)'"""
+        rec = self.records[record_id]
+        sel = select_rows(rec, select, None)
+        times = sorted({str(r[sel.col(TIME_COL)]) for r in sel.rows}) if TIME_COL in sel.columns else []
+        period = f"{times[0]}~{times[-1]}" if len(times) > 1 else (times[0] if times else "")
+        items = list(dict.fromkeys(str(r[sel.col(ITEM_COL)]) for r in sel.rows)) if ITEM_COL in sel.columns else []
+        what = _items_text(items) if 0 < len(items) <= 3 else (_table_name(rec) or _items_text(items))
+        title = " ".join(x for x in (period, what) if x) or _table_name(rec) or record_id
+        return f"{title} (참고)" if reference else title
+
+    def basic_chart(self, record_id: str, select: Select) -> str:
+        """대체 차트의 마지막 후보: 시점이 3개 이상이면 꺾은선, 아니면 막대 (content.source_chart 와 같은 규칙)"""
+        sel = select_rows(self.records[record_id], select, None)
+        n_time = len({str(r[sel.col(TIME_COL)]) for r in sel.rows}) if TIME_COL in sel.columns else 0
+        return "line" if n_time >= 3 else "bar"
+
+    @staticmethod
+    def reference_text(held: bool, measure: str | None, table: str) -> str:
+        """참고로 보여 준다는 안내 (ChartPlan.warnings · 모듈 6 주의사항). held: 막는 규칙에 걸림 (사유는 보류 문장이 이미 밝힌다)"""
+        if held:
+            return f"받은 표 '{table}'의 값을 그대로 참고로 보여 드립니다."
+        from backend.agent.chart_calculate.content import measure_name      # 함수 안에서 (content 를 planner 가 쓰는 곳은 여기뿐)
+        name = measure_name(measure or "") or "계산"
+        return f"요청한 {josa(name, '을')} 계산하지 못해 받은 표 '{table}'의 값을 그대로 참고로 보여 드립니다."
+
+    def raw_plan(self, chart: ChartRequest, held: bool) -> Plan | None:
+        """[NEW 12-02] 비어 있는 차트 → 세트의 View 를 값 그대로(raw) 그리는 계획. View 가 없으면 None.
+        held: 막는 규칙에 걸려 보류됨(②) — 참고. 아니면(③ 계획 없음 · 표 없음) 모듈 2 measure 가 raw 일 때만 정식, 그 밖은 참고.
+        차트 유형은 모듈 2 1순위 → 모듈 2 대체 후보 → 꺾은선(시점 3개 이상) 또는 막대. 모두 검증에 떨어지면 표만"""
+        tag = chart.chart_id
+        why = ("막는 규칙에 걸려 차트 계획을 보류함" if held
+               else "차트 계산 계획이 없음 (HCX 가 계획을 주지 않았거나 쓸 표를 정하지 않음)")
+        rid = self.set_view(chart.view_ids)
+        if rid is None:
+            self.note(tag, f"[View 신뢰 · 대체] {why} — 세트에 받은 View 가 없어 대체하지 않음")
+            return None
+        reference = held or chart.measure != "raw"
+        select = self.view_rows(tag, rid, self.fixed_for(tag, chart.sub_question_ids), chart.chart_type)
+        unit = self.unit(rid, None, select)
+        step = Step(step_id="s1", op="raw",
+                    display_ref=self.ref("raw", [unit], self.source_digits("raw", [(rid, None, select)], unit)))
+        base = [*(chart.fallback_charts or []), *([chart.fallback_chart] if chart.fallback_chart else []), self.basic_chart(rid, select)]
+        fallbacks = [c for c in dict.fromkeys(base) if c and c != chart.chart_type]
+        title = self.view_title(rid, select, reference)
+        table = _table_name(self.records[rid]) or rid
+        if switches.other_llm():         # [NEW 12-02] 다른 LLM: '요청한 ○○ 자료를 찾지 못했어요. 대신, 요청하신 질문과 관련된 △△ 자료가 있어 보여드릴게요.'
+            fixed = self.fixed_for(tag, chart.sub_question_ids)
+            shown = self.data_name(rid, select, fixed)
+            text = (self.instead_text(tag, fixed, shown) if held else
+                    self.instead_text(tag, fixed, shown, calc=_measure_word(chart.measure)) if chart.measure != "raw" else None)
+        else:
+            text = self.reference_text(held, chart.measure, table) if reference else None
+        self.view_plans[tag] = (held, text)
+        self.note(tag, f"[View 신뢰 · 대체] {why} → 받은 View '{table}' 를 값 그대로(raw) 차트로 ('{title}')")
+        return Plan(chart_id=tag, sub_question_ids=chart.sub_question_ids, record_id=rid, chart_type=chart.chart_type,
+                    fallback_chart=fallbacks[0] if fallbacks else None, measure="raw", select=select, steps=[step],
+                    title=title, fallback_charts=fallbacks)
+
+    def raw_answer(self, sid: str, n: int, charts: list[ChartRequest]) -> list[Step]:
+        """[NEW 12-02] 질문용 계산이 비었고 옮겨 올 차트 계획도 없는 하위 질문 → 세트의 View 를 값 그대로(raw) 계산. View 가 없으면 []"""
+        rid = self.set_view([v for c in charts if sid in c.sub_question_ids for v in c.view_ids])
+        if rid is None:
+            self.note(sid, "[View 신뢰 · 대체] 질문용 계산이 없지만 세트에 받은 View 가 없어 대체하지 않음")
+            return []
+        select = self.view_rows(sid, rid, self.fixed_for(sid, [sid]))
+        step_id = f"a{n}"
+        st = self.step(sid, step_id, "raw", [Pick(record_id=rid, select=select)], _Args()).model_copy(update={"sub_question_id": sid})
+        self.answer_sub[step_id] = sid
+        self.note(sid, f"[View 신뢰 · 대체] 질문용 계산이 없음 → 받은 View '{_table_name(self.records[rid]) or rid}' 를 "
+                       f"값 그대로(raw) 계산 ({step_id})")
+        return [st]
+
+    def mark_reference(self, sid: str, text: str):
+        """[NEW 12-02] 이 하위 질문의 질문용 계산이 '참고 결과' 임을 모듈 6 에 알린다 = 하위 질문의 보류 기록.
+        모듈 6 (answer_compose/facts.role_of) 이 '대체' 로 보고, 계산하지 못한 사유를 먼저 밝힌 뒤 '참고로 …' 로 쓴다.
+        이미 그 하위 질문의 보류 기록이 있으면(질문용 계산이 막는 규칙에 걸림) 그것으로 충분하다"""
+        if any(w.sub_question_id == sid and not w.chart_id for w in self.withheld_list):
+            return
+        self.withheld_list.append(Withheld(sub_question_id=sid, chart_id=None, op="raw", text=text))
+
+    def view_fallback(self, charts: list[ChartRequest], plans: list[Plan], answers: list[Step],
+                      sids: list[str]) -> tuple[list[Plan], list[Step]]:
+        """[NEW 12-02] 'View 신뢰'(backend/agent/switches.py 의 TRUST_VIEW_INDICATOR) 가 켜져 있을 때만 make_plan 이 부른다.
+        모듈 3 이 차트나 질문용 계산을 비우면 받은 View 를 값 그대로(raw) 계획 · 계산으로 넘긴다 → 모듈 5 가 그리고 모듈 6 이 답한다
+        (값 조회와 같은 경로). 비는 경우:
+          ② 막는 규칙(성별 · 지역 · 조건식 · 주기 · 분모 · 연령 합계 · 다른 항목을 고름)에 걸려 보류됨      → 참고
+          ③ HCX 가 계획을 주지 않음 · 쓸 표(record_id)를 정하지 않음 · 질문용 계산이 하나도 없음
+             → 모듈 2 measure 가 raw(값 조회 · 추이)면 정식 답, 그 밖(증감률 …)은 요청한 계산이 아니라서 참고
+        참고 = 차트 제목 끝 '(참고)' + 안내 문장, 질문용 계산은 하위 질문의 보류 기록(mark_reference)으로 모듈 6 이 '참고 결과' 로 쓴다.
+        질문용 계산은 그 하위 질문의 차트 계획(대체 포함)이 있으면 그 단계를 옮기고(fill_missing_answers — 차트와 같은 계산이라
+        다시 계산하지 않는다), 없으면 View 를 값 그대로 계산한다. 세트에 View 가 없으면 지금처럼 비운다"""
+        # [NEW 12-02] 다른 LLM(switches.other_llm) 이면: 성별 · 지역을 찾지 못한 것은 대신 보여 주지 않고 '요청한 ○○ 자료를 찾지 못했어요.' 만,
+        #   대신 보여 줄 때는 보류 문장을 '요청한 ○○ 자료를 찾지 못했어요. 대신, 요청하신 질문과 관련된 △△ 자료가 있어 보여드릴게요.' 로 바꾼다.
+        #   HCX 면 아래 처리 그대로 (12-02 첫 구현)
+        other = switches.other_llm()
+        if other:
+            # 권장 1 로 지표를 바꾼 차트에서 옮긴 질문용 계산(HCX 가 질문용 계산을 비운 경우)도 '참고' — 그 차트와 같은 값이다
+            for step_id, chart_id in self.copied_from.items():
+                info = self.substituted.get(chart_id) or {}
+                if info.get("text") and (sid := self.answer_sub.get(step_id)):
+                    self.mark_reference(sid, info["text"])
+        held_charts = {w.chart_id for w in self.withheld_list if w.chart_id}
+        answered = {a.sub_question_id or self.answer_sub.get(a.step_id) for a in answers}
+        blocked: set[str] = set()                      # 다른 LLM: 성별 · 지역을 찾지 못해 대신 보여 주지 않는 하위 질문
+        have = {pl.chart_id for pl in plans}
+        plans = list(plans)
+        for chart in charts:
+            if chart.chart_type is None or chart.chart_id in have:
+                continue                               # 모듈 2 가 차트 없음(표만)으로 정한 세트 · 계획이 있는 차트
+            held = chart.chart_id in held_charts
+            if other and self.not_shown(chart.chart_id, chart.view_ids, chart.sub_question_ids, held, answered, blocked):
+                continue
+            if other and not held and self.cycle_gap(self.set_view(chart.view_ids)):
+                # ③ (HCX 계획 없음) 이어도 월별을 물었는데 연도 View 면 ② 처럼 주기 보류 → '요청한 월별 ○○ 자료를 찾지 못했어요. 대신, …'
+                self.scope.setdefault(chart.chart_id, (chart.sub_question_ids[0] if len(chart.sub_question_ids) == 1 else None,
+                                                       chart.chart_id, chart.measure))
+                held = self.cycle_mismatch(chart.chart_id, [self.set_view(chart.view_ids)])
+            if pl := self.raw_plan(chart, held=held):
+                plans.append(pl)
+                if other and held and (text := self.view_plans[chart.chart_id][1]):
+                    self.retext(text, chart_id=chart.chart_id)      # 차트의 보류 문장 → '…찾지 못했어요. 대신, … 보여드릴게요.'
+        if not other:
+            for held, text in self.view_plans.values():
+                if held and text and text not in self.warnings:
+                    self.warnings.append(text)         # 막는 규칙의 사유 문장(보류 기록) 뒤에 '참고로 보여 준다' 는 안내
+
+        missing = [s for s in sids if s and s not in answered and s not in blocked]
+        if other:                                      # 질문용 계산이 성별 · 지역에 걸렸거나(②) View 에 질문의 성별 · 지역이 없는(③) 하위 질문
+            missing = [s for s in missing if not self.not_shown(
+                s, [v for c in charts if s in c.sub_question_ids for v in c.view_ids], [s],
+                any(w.sub_question_id == s and not w.chart_id for w in self.withheld_list), answered, blocked)]
+        if not missing:
+            return plans, answers
+        usable = [pl for pl in plans if not set(pl.sub_question_ids) & blocked]
+        filled = self.fill_missing_answers(usable, answers, set(), _next_answer_no(answers),
+                                           reason="[View 신뢰 · 대체] 질문용 계산이 없어")
+        answers = [*answers, *filled]
+        got = {st.sub_question_id for st in filled}
+        for sid in missing:
+            sets = [c for c in charts if sid in c.sub_question_ids]
+            answer_held = any(w.sub_question_id == sid and not w.chart_id for w in self.withheld_list)   # 질문용 계산이 막는 규칙에 걸림
+            held_chart = next((c.chart_id for c in sets if c.chart_id in held_charts), None)
+            held = answer_held or held_chart is not None
+            measure = next((c.measure for c in sets if c.chart_type), None) or next((c.measure for c in sets), "raw")
+            src = None
+            if sid in got:                             # 차트 계획의 단계를 옮겼다
+                src = next((pl for pl in usable if pl.sub_question_ids == [sid]), None)
+                rid, select = (src.record_id, src.select) if src is not None else (None, {})
+            else:
+                made = self.raw_answer(sid, _next_answer_no(answers), charts)
+                if not made:
+                    continue
+                answers = [*answers, *made]
+                rid, select = made[0].operands[0].record_id, made[0].operands[0].select
+            if other:
+                fixed = self.fixed_for(sid, [sid])
+                shown = self.data_name(rid, select, fixed) if rid in self.records else ""
+                if answer_held:                        # 질문용 계산의 보류 문장 → '…찾지 못했어요. 대신, … 보여드릴게요.'
+                    if shown:
+                        self.retext(self.instead_text(sid, fixed, shown), sid=sid)
+                    continue
+                if src is not None and src.chart_id in self.view_plans:
+                    text = self.view_plans[src.chart_id][1]           # 대체 차트의 문장 (② 보류 · ③ 계산 질문)
+                elif src is not None:
+                    text = None                        # HCX 계획(대체 아님)에서 옮긴 것은 그 차트가 계산한 값이다
+                elif held_chart is not None:
+                    text = self.instead_text(held_chart, fixed, shown)
+                elif gap := self.cycle_gap(rid):     # ③ 인데 월별을 물었는데 연도 View → 주기를 먼저 밝힌다 (계산 질문이어도)
+                    self.held_info.setdefault(sid, []).append(("cycle", {"want": gap[0], "got": gap[1]}))
+                    text = self.instead_text(sid, fixed, shown)
+                else:
+                    text = self.instead_text(sid, fixed, shown, calc=_measure_word(measure)) if measure != "raw" else None
+            elif sid in got:
+                text = None
+                if src is not None and src.chart_id in self.view_plans:      # View 값 그대로 그리는 대체 차트에서 옮김
+                    text = self.view_plans[src.chart_id][1]
+                    if text is None and answer_held:
+                        text = self.reference_text(True, measure, _table_name(self.records[src.record_id]) or src.record_id)
+                # HCX 계획(대체 아님)에서 옮긴 것은 그 차트가 계산한 값이다 — 질문용 계산이 보류됐으면 그 보류 기록으로 모듈 6 이 참고로 쓴다
+            else:
+                table = _table_name(self.records[rid]) or rid
+                text = self.reference_text(held, measure, table) if held or measure != "raw" else None
+            if text:
+                self.mark_reference(sid, text)
+                if text not in self.warnings:
+                    self.warnings.append(text)
+        return plans, answers
+
+    def not_shown(self, tag: str, view_ids: list[str], sub_ids: list[str], held: bool, answered: set,
+                  blocked: set[str]) -> bool:
+        """[NEW 12-02] 다른 LLM: 성별 · 지역을 찾지 못한 것은 대신 보여 주지 않는다 → True (그 하위 질문들을 blocked 에 넣는다).
+        막는 규칙에 걸렸으면(held) 보류 종류로 보고, 보류가 아니면(③) View 에 질문의 성별 · 지역이 있는지(asked_missing)로 본다.
+        ③ 에서 못 찾았으면 답이 없는 하위 질문에 '요청한 ○○ 자료를 찾지 못했어요.' 보류 기록을 남긴다 (모듈 6 이 그 문장만 답한다)"""
+        fixed = self.fixed_for(tag, sub_ids)
+        if held:
+            if not {k for k, _ in self.held_info.get(tag) or []} & {"sex", "region"}:
+                return False
+            self.note(tag, "[View 신뢰 · 대체] 성별 · 지역을 찾지 못해 대신 보여 주지 않음 (다른 LLM)")
+        else:
+            miss = self.asked_missing(self.set_view(view_ids), fixed)
+            if miss is None:
+                return False
+            text = self.not_found_text(miss, fixed)
+            for s in sub_ids:
+                if s and s not in answered and not any(w.sub_question_id == s and not w.chart_id for w in self.withheld_list):
+                    self.withheld_list.append(Withheld(sub_question_id=s, chart_id=None, op=None, text=text))
+            if text not in self.warnings:
+                self.warnings.append(text)
+            self.note(tag, f"[View 신뢰 · 대체] 질문의 {miss} 이(가) 받은 View 에 없어 대신 보여 주지 않음 (다른 LLM)")
+        blocked.update(s for s in sub_ids if s)
+        return True
 
     def narrow_to_answered_item(self, plan: Plan, answers: list[Step]) -> Plan:
         """[NEW 11-18] 값 조회(raw) 차트가 View 의 항목을 전부 그리지 않고 질문이 묻는 항목만 그리게 한다 (F11, Q01).
@@ -1870,7 +2330,8 @@ class _Planner:
             if any(not st.operands for st in pl.steps) or not pl.steps:
                 refs.append((pl.record_id, pl.select, None))
             if bad := next((b for r, sel, it in refs if (b := self.violated_condition(r, sel, it, fixed))), None):
-                self.withhold(pl.chart_id, f"확정한 선택이 조건 '{bad}' 을 만족하지 않음", f"'{bad}' 조건을 적용할 자료가 없어 계산하지 못했습니다.")
+                self.withhold(pl.chart_id, f"확정한 선택이 조건 '{bad}' 을 만족하지 않음", f"'{bad}' 조건을 적용할 자료가 없어 계산하지 못했습니다.",
+                              kind="condition", cond=bad)
                 continue
             keep_plans.append(pl)
         for st in answers:
@@ -1878,7 +2339,8 @@ class _Planner:
             fixed = self.fixed_for(sid or st.step_id, [sid])
             if bad := next((b for o in st.operands or [] if (b := self.violated_condition(o.record_id, o.select, o.item, fixed))), None):
                 self.scope.setdefault(sid or st.step_id, (sid, None, st.op))
-                self.withhold(sid or st.step_id, f"확정한 선택이 조건 '{bad}' 을 만족하지 않음", f"'{bad}' 조건을 적용할 자료가 없어 계산하지 못했습니다.")
+                self.withhold(sid or st.step_id, f"확정한 선택이 조건 '{bad}' 을 만족하지 않음", f"'{bad}' 조건을 적용할 자료가 없어 계산하지 못했습니다.",
+                              kind="condition", cond=bad)
                 continue
             keep_answers.append(st)
         return keep_plans, keep_answers
@@ -1939,6 +2401,12 @@ def make_plan(charts: list[ChartRequest], records: list[Record], decision: Decis
     plans = [p.narrow_to_answered_item(pl, answers) for pl in plans]
     plans, answers = p.final_conditions(plans, answers)
     answers = p.drop_same_answers(answers)                # [NEW 11-27] 같은 계산은 하나만 (결정 여러 개가 같은 계산이 된 경우)
+    if switches.TRUST_VIEW_INDICATOR:
+        # [NEW 12-02] 'View 신뢰': 그래도 비어 있는 차트 · 질문용 계산은 받은 View 를 값 그대로(raw) 넘긴다 (②·③. view_fallback)
+        #   스위치가 꺼져 있으면 지금처럼 비운다 (차트도 답변 숫자도 없음). 조건식 재검사(final_conditions) 뒤라 대체 계획은 다시 막히지 않는다
+        sids = [sid for sid, _ in sub_question_ids(bundle)] if bundle is not None else []
+        sids = list(dict.fromkeys([*sids, *(s for c in charts for s in c.sub_question_ids)]))
+        plans, answers = p.view_fallback(charts, plans, answers, sids)
     reuse = p.reuse(plans, answers)
     withheld = list({(w.sub_question_id, w.chart_id, w.text): w for w in p.withheld_list}.values())
     return ChartPlan(plans=plans, answer_steps=answers, answer_reuse=reuse, notes=list(dict.fromkeys(p.notes)),

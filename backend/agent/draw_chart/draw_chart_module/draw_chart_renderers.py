@@ -5,11 +5,15 @@
   draw_chart_tool.precheck가 먼저 확인하므로, 렌더러는 약속이 지켜진 입력만 받는다.
   새 유형을 추가할 때는 렌더러 함수를 만들어 아래 RENDERERS에 등록한다.
 """
+import functools
+import json
 import math
+from pathlib import Path
 
 import plotly.graph_objects as go
 
-from .draw_chart_format import (COLOR_SCALE, LABEL_MAX_POINTS, SERIES_COLORS, aligned, aligned_ticks, axis_title, categories,
+from .draw_chart_format import (COLOR_SCALE, LABEL_MAX_POINTS, MAP_COLOR_SCALE, MAP_MISSING_COLOR, SERIES_COLORS, aligned,
+                                aligned_ticks, axis_title, categories,
                                 digits_of, display_for, fallback_digits, few_bars, fmt, is_missing, missing_warning, nice_step,
                                 scaled, series_groups, tick_format, tick_format_for, unit_text, value_range, x_ticks, y_floor)
 from .draw_chart_highlight import HIGHLIGHT_COLOR
@@ -316,8 +320,31 @@ def draw_radar(df, content, displays):
     return traces, layout, warns
 
 
-# ── map: region, value (시도 타일 지도) ──────────
-# 저장소에 지역 경계(GeoJSON)가 없어 시도 17곳을 격자 칸에 놓는다 (대략적인 위치). 시군구 지도는 경계 파일이 생기면 추가
+# ── map: region, value (시도 지도) ───────────────
+# [CHANGED 12-02] 시도 17곳 경계(geo/sido.geojson) 위에 값만큼 색칠한다. 경계는 국토교통부 센서스 시군구경계(2025-06-30 기준)를
+#   시도로 합치고 줄인 것 (만드는 법 · 출처 · 점검 결과는 geo/README.md). 이전: 시도 17곳을 격자 칸에 놓은 칸 지도 (아래 SIDO_TILES).
+#   칸 지도는 이제 경계 파일을 읽지 못할 때만 쓴다. 시군구 지도는 아직 없음
+SIDO_GEOJSON = Path(__file__).resolve().parent / "geo" / "sido.geojson"
+MAP_LINE = "#ffffff"                # 시도 경계선
+MAP_TEXT = "#1e2928"                # 이름 · 값 글씨 (사용자 화면의 글씨 색과 같다)
+MAP_GUIDE = "#7f8c8a"               # 지시선 · 독도 점 테두리
+MAP_FRAME = "#c3cbc9"               # 울릉도 · 독도 작은 지도 테두리
+MAP_VIEW = {"lon": [124.45, 130.0], "lat": [33.05, 38.7]}        # 본 지도: 백령도 ~ 동해안, 제주
+INSET_VIEW = {"lon": [130.62, 132.08], "lat": [37.10, 37.70]}    # 작은 지도: 울릉도 · 독도 (가장자리에 걸리지 않게 여유)
+INSET_EAST_LON = 130.5              # 경북 조각 중 이보다 동쪽(울릉도 · 독도)만 작은 지도에 넣는다 (경계 전체를 두 번 싣지 않게)
+# 이름 · 값 글씨 자리 (경도, 위도): 시도 가운데쯤이되 이웃 글씨와 겹치지 않게 옮긴 곳
+SIDO_LABEL_AT = {
+    "서울": (126.99, 37.555), "인천": (126.22, 37.36), "경기": (127.30, 37.08), "강원": (128.35, 37.68),
+    "충북": (127.98, 36.90), "충남": (126.76, 36.43), "세종": (127.24, 36.70), "대전": (127.43, 36.30),
+    "전북": (127.13, 35.72), "광주": (126.85, 35.16), "전남": (127.02, 34.76), "경북": (128.85, 36.42),
+    "대구": (128.60, 35.93), "경남": (128.20, 35.28), "울산": (129.25, 35.56), "부산": (129.08, 35.19),
+    "제주": (126.55, 33.37),
+}
+SIDO_LEADER = {"인천": ((126.39, 37.39), (126.66, 37.45))}       # 좁은 시도: 바다 쪽 글씨에서 시도 안까지 선 (시작, 끝)
+ULLEUNG_LABEL = (130.93, 37.50)     # '울릉도' 글씨 자리 (섬 오른쪽)
+DOKDO = (131.8695, 37.2420)         # 독도: 작은 지도에서도 1px 이 안 되어 점으로 표시
+
+# 칸 지도 (경계 파일을 읽지 못할 때): 시도 17곳을 격자 칸에 놓는다 (대략적인 위치)
 SIDO_TILES = {  # 이름: (열, 행)
     "인천": (0, 0), "서울": (1, 0), "경기": (2, 0), "강원": (3, 0),
     "충남": (0, 1), "세종": (1, 1), "충북": (2, 1), "경북": (3, 1),
@@ -337,9 +364,124 @@ def sido_short(name):
     return n[:2]
 
 
+@functools.cache
+def sido_geo():
+    """(시도 경계, 울릉도 · 독도 조각만 남긴 경북 경계) — 둘 다 GeoJSON FeatureCollection. 처음 한 번만 읽는다"""
+    feats = json.loads(SIDO_GEOJSON.read_text(encoding="utf-8"))["features"]
+    if not feats:
+        raise ValueError("시도 경계가 비어 있음")
+    east = [{**f, "geometry": {"type": "MultiPolygon", "coordinates": [
+                p for p in f["geometry"]["coordinates"] if min(x for x, _ in p[0]) > INSET_EAST_LON]}}
+            for f in feats if f["id"] == "경북"]
+    return {"type": "FeatureCollection", "features": feats}, {"type": "FeatureCollection", "features": east}
+
+
 def draw_map(df, content, displays):
-    """맵: 칸 색이 값. 타일에 없는 지역(전국, 시군구 등)은 빼고 경고
+    """맵: 시도 경계 위에 값만큼 색칠 + 시도마다 이름 · 값. 울릉도 · 독도는 오른쪽 위 작은 지도 (독도는 점)
+    지도에 없는 지역(전국 · 시군구 등)은 빼고 경고. 값이 없는 시도 · 표에 없는 시도는 회색 (마우스를 올리면 '자료 없음')
+    data[0] = 색칠한 시도 (locations = 시도 약칭, z = 값). 경계 파일을 읽지 못하면 칸 지도로 그린다 (+ 경고)
     약속: 필수 region·value / long 행 / 숫자 value / options.geo_level(시도)"""
+    try:
+        geo, east = sido_geo()
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        traces, layout, warns = _tile_map(df, content, displays)
+        return traces, layout, [f"지도 경계 파일을 읽지 못해 칸 지도로 그림 ({SIDO_GEOJSON.name}: {type(e).__name__})", *warns]
+    enc, warns = content.encoding, []
+    r_col, v_col = enc["region"], enc["value"]
+    d = display_for(content, displays)
+    if (lvl := content.options.get("geo_level")) not in (None, "시도"):
+        warns.append(f"geo_level={lvl}: 시도 지도로 그림")
+    shapes = {f["id"]: f for f in geo["features"]}
+    painted, missing, skipped, twice = {}, {}, [], []          # 약칭 → (표의 이름, 값) / 약칭 → 표의 이름
+    for _, row in df.iterrows():
+        key, name = sido_short(row[r_col]), str(row[r_col])
+        if key not in shapes:
+            skipped.append(name)
+            continue
+        if key in painted or key in missing:                    # 같은 시도가 두 번 (예: 시군구 행) → 마지막 행
+            twice.append(name)
+            painted.pop(key, None)
+            missing.pop(key, None)
+        if is_missing(row[v_col]):
+            missing[key] = name
+        else:
+            painted[key] = (name, row[v_col])
+    if not painted:
+        raise ValueError("지도에 칠할 수 있는 시도가 없음 (시군구 지도는 아직 없음)")
+    if skipped:
+        warns.append(f"지도에 없는 지역 {len(skipped)}개 제외: {', '.join(skipped)}")
+    if missing:
+        warns.append(f"값이 없는 시도 {len(missing)}곳은 회색(자료 없음)으로 그림: {', '.join(missing.values())}")
+    if twice:
+        warns.append(f"같은 시도의 행이 여럿 → 마지막 행으로 그림: {', '.join(twice)}")
+
+    loc = list(painted)
+    z = [scaled(v, d) for _, v in painted.values()]
+    hover = [f"{name}<br>{fmt(v, d)}" for name, v in painted.values()]
+    lo, hi = min(z), max(z)
+    one_value = lo == hi
+    if one_value:                                               # 값이 하나뿐(또는 모두 같음)이면 가운데 색 + 색 막대 없음
+        pad = abs(lo) * 0.1 or 1
+        lo, hi = lo - pad, hi + pad
+    paint = {"colorscale": MAP_COLOR_SCALE, "zmin": lo, "zmax": hi}
+    grey = {"colorscale": [[0, MAP_MISSING_COLOR], [1, MAP_MISSING_COLOR]], "zmin": 0, "zmax": 1, "showscale": False}
+    common = {"hovertemplate": "%{customdata}<extra></extra>", "marker": {"line": {"color": MAP_LINE, "width": 1}},
+              "showlegend": False}
+
+    def only(keys):                                             # 그 시도 경계만 (figure 에 경계를 두 번 싣지 않게)
+        return {"type": "FeatureCollection", "features": [shapes[k] for k in keys]}
+
+    traces = [go.Choropleth(geojson=only(loc), locations=loc, z=z, customdata=hover, **paint, **common, geo="geo",
+                            showscale=not one_value, colorbar={"title": {"text": unit_text(d)}, "tickformat": tick_format(d),
+                                      "len": 0.6, "thickness": 12, "x": 1.0, "y": 0.35})]
+    if empty := [k for k in shapes if k not in painted]:
+        traces.append(go.Choropleth(geojson=only(empty), locations=empty, z=[0] * len(empty), **grey, **common, geo="geo",
+                                    customdata=[f"{missing.get(k) or shapes[k]['properties'].get('name', k)}<br>자료 없음"
+                                                for k in empty]))
+    lon, lat, text, guide_lon, guide_lat = [], [], [], [], []
+    for key, (_, v) in painted.items():
+        if key not in SIDO_LABEL_AT:
+            continue
+        lon.append(SIDO_LABEL_AT[key][0])
+        lat.append(SIDO_LABEL_AT[key][1])
+        text.append(f"{key}<br>{fmt(v, d, with_unit=False)}")
+        if key in SIDO_LEADER:
+            (x0, y0), (x1, y1) = SIDO_LEADER[key]
+            guide_lon += [x0, x1, None]
+            guide_lat += [y0, y1, None]
+    if guide_lon:
+        traces.append(go.Scattergeo(lon=guide_lon, lat=guide_lat, mode="lines", line={"width": 1, "color": MAP_GUIDE},
+                                    hoverinfo="skip", showlegend=False, geo="geo"))
+    traces.append(go.Scattergeo(lon=lon, lat=lat, text=text, mode="text", textfont={"size": 11, "color": MAP_TEXT},
+                                hoverinfo="skip", showlegend=False, geo="geo"))
+
+    bare = {"showland": False, "showocean": False, "showlakes": False, "showrivers": False, "showcountries": False,
+            "showcoastlines": False, "bgcolor": "rgba(0,0,0,0)", "projection": {"type": "mercator"}}
+    layout = {"margin": {"t": 70, "b": 40, "l": 20, "r": 20},               # 축이 없어 여백을 줄인다
+              "geo": {**bare, "showframe": False, "domain": {"x": [0, 0.9], "y": [0, 1]},
+                      "lonaxis": {"range": MAP_VIEW["lon"]}, "lataxis": {"range": MAP_VIEW["lat"]}}}
+    if east["features"] and east["features"][0]["geometry"]["coordinates"]:    # 울릉도 · 독도 작은 지도 (경북 색)
+        if "경북" in painted:
+            at = loc.index("경북")
+            fill, tip = {"z": [z[at]], **paint, "showscale": False}, hover[at]
+            dot = {"color": [z[at], z[at]], "colorscale": MAP_COLOR_SCALE, "cmin": lo, "cmax": hi}
+        else:
+            fill, tip = {"z": [0], **grey}, f"{missing.get('경북') or shapes['경북']['properties'].get('name', '경북')}<br>자료 없음"
+            dot = {"color": MAP_MISSING_COLOR}
+        traces.append(go.Choropleth(geojson=east, locations=["경북"], customdata=[tip], **fill, **common, geo="geo2"))
+        traces.append(go.Scattergeo(lon=[ULLEUNG_LABEL[0], DOKDO[0]], lat=[ULLEUNG_LABEL[1], DOKDO[1]], text=["울릉도", "독도"],
+                                    mode="markers+text", textposition=["middle right", "middle left"],
+                                    textfont={"size": 10, "color": MAP_TEXT},
+                                    marker={"size": [0, 6], **dot, "line": {"width": 1, "color": MAP_GUIDE}},
+                                    hoverinfo="skip", showlegend=False, geo="geo2"))
+        layout["geo2"] = {**bare, "showframe": True, "framecolor": MAP_FRAME, "framewidth": 1,
+                          "domain": {"x": [0.70, 0.98], "y": [0.80, 1.0]},
+                          "lonaxis": {"range": INSET_VIEW["lon"]}, "lataxis": {"range": INSET_VIEW["lat"]}}
+    return traces, layout, warns
+
+
+def _tile_map(df, content, displays):
+    """칸 지도 (경계 파일을 읽지 못할 때만): 시도 17곳을 격자 칸에 놓고 칸 색이 값. 칸에 없는 지역(전국, 시군구 등)은 빼고 경고"""
     enc, warns = content.encoding, []
     r_col, v_col = enc["region"], enc["value"]
     d = display_for(content, displays)
@@ -365,7 +507,7 @@ def draw_map(df, content, displays):
     if skipped:
         warns.append(f"지도에 없는 지역 {len(skipped)}개 제외: {', '.join(skipped)}")
     trace = go.Heatmap(z=z, text=text, texttemplate="%{text}", customdata=hover,
-                       hovertemplate="%{customdata}<extra></extra>", colorscale=COLOR_SCALE, xgap=4, ygap=4,
+                       hovertemplate="%{customdata}<extra></extra>", colorscale=MAP_COLOR_SCALE, xgap=4, ygap=4,
                        colorbar={"title": {"text": unit_text(d)}, "tickformat": tick_format(d)})
     hidden = {"visible": False, "showgrid": False, "zeroline": False}
     layout = {"xaxis": {**hidden, "constrain": "domain"},

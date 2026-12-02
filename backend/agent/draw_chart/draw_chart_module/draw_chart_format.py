@@ -15,7 +15,10 @@ FONT_FAMILY = "Malgun Gothic"
 # 계열 색 (Plotly 기본 색 순서). 질문 하나 안에서 같은 이름(지표 · 계열)은 어느 차트에서든 같은 색 → color_map
 SERIES_COLORS = ["#636EFA", "#EF553B", "#00CC96", "#AB63FA", "#FFA15A", "#19D3F3", "#FF6692", "#B6E880", "#FF97FF", "#FECB52"]
 LABEL_MAX_POINTS = 12          # 계열당 점(막대)이 이 개수 이하면 값 라벨을 붙인다
-COLOR_SCALE = "Blues"          # 색이 값인 차트(heatmap, map)
+COLOR_SCALE = "Blues"          # 색이 값인 차트 중 heatmap. [CHANGED 12-02] map 은 아래 초록 (이전: heatmap · map 함께)
+# [NEW 12-02] 지도(map) 색: 옅은 초록 → 사용자 화면 차트 색(#7ba39d). 가장 진한 칸에서도 진한 글씨(#1e2928)가 읽힌다 (대비 약 5.4:1)
+MAP_COLOR_SCALE = [[0, "#dce9e6"], [0.5, "#a9c5bf"], [1, "#7ba39d"]]
+MAP_MISSING_COLOR = "#eef1f0"  # [NEW 12-02] 지도에서 값이 없거나 표에 없는 시도 (자료 없음)
 
 
 # ── 공통 헬퍼 ─────────────────────────────────────
