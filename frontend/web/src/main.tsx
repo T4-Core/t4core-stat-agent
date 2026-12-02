@@ -12,6 +12,7 @@ import './styles/result.css';
 import './styles/history.css';
 import './styles/live.css';
 import './styles/clarify.css';
+import './styles/hover.css';
 
 void recoverInterrupted();
 

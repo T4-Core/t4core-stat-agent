@@ -17,9 +17,10 @@
 .history-list section { margin-bottom: 17.4px; }
 .history-list h2 { height: 21.7px; padding-left: 17.5px; color: var(--text-500); font-size: 12px; font-weight: 600; }
 .history-row { position: relative; display: flex; align-items: center; gap: 14px; width: 841px; height: 72px; margin-bottom: 6px; padding: 0 16px 0 18.5px; border: 1px solid transparent; border-radius: 14px; cursor: pointer; }
-.history-row.selected { padding-left: 16px; border-color: var(--line-300); background: #fff; }
+/* 고른 줄: 결과 화면의 고른 표 카드와 같은 초록 */
+.history-row.selected { padding-left: 16px; border-color: var(--primary-500); background: var(--surface-120); box-shadow: 0 0 0 2px var(--surface-200); }
 .history-thumb { display: flex; flex: none; align-items: center; justify-content: center; width: 58px; height: 44px; }
-.history-row.selected .history-thumb { width: 40px; height: 40px; overflow: hidden; border-radius: 12px; background: var(--surface-200); }
+.history-row.selected .history-thumb { width: 40px; height: 40px; overflow: hidden; border-radius: 12px; background: #fff; }
 .history-text { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
 .history-text > button { overflow: hidden; max-width: 100%; color: var(--text-900); font-size: 14.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .history-tags { display: flex; gap: 6px; }
@@ -49,3 +50,5 @@
 .empty-title { position: absolute; left: 0; top: 540px; width: 1440px; color: var(--text-900); font-size: 22px; font-weight: 600; text-align: center; }
 .empty-sub { position: absolute; left: 0; top: 583px; width: 1440px; color: var(--text-700); font-size: 15px; font-weight: 500; text-align: center; }
 .empty-button { position: absolute; left: 638.5px; top: 630px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 163px; height: 46px; border-radius: 12px; background: var(--primary-500); color: #fff; font-size: 15px; font-weight: 600; }
+.history-preview.empty { display: flex; align-items: center; justify-content: center; }
+.history-preview.empty p { color: var(--text-500); font-size: 13.5px; font-weight: 500; }
