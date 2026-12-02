@@ -23,13 +23,13 @@ def _store():
     return st
 
 
-@router.get("/sessions/{session_id}", summary="세션의 마지막 응답 (진행 중이면 status=running)")
-def get_session(session_id: str):
+@router.get("/sessions/{chat_id}", summary="세션의 마지막 응답 (진행 중이면 status=running)")
+def get_session(chat_id: str):
     from backend.db import sessions
-    if not sessions.valid_id(session_id):
-        raise HTTPException(400, "session_id 형식이 아닙니다")
+    if not sessions.valid_id(chat_id):
+        raise HTTPException(400, "chat_id 형식이 아닙니다")
     try:
-        s = _store().get(session_id)
+        s = _store().get(chat_id)
     except HTTPException:
         raise
     except Exception as e:  # noqa: BLE001
@@ -39,9 +39,9 @@ def get_session(session_id: str):
     return s
 
 
-@router.delete("/sessions/{session_id}", summary="세션 지우기")
-def delete_session(session_id: str):
-    return {"deleted": _store().delete(session_id)}
+@router.delete("/sessions/{chat_id}", summary="세션 지우기")
+def delete_session(chat_id: str):
+    return {"deleted": _store().delete(chat_id)}
 
 
 def _admin(token):
@@ -54,11 +54,11 @@ def _admin(token):
 
 
 @router.get("/history", summary="최근 대화 이력")
-def list_history(session_id: str | None = None, limit: int = Query(50, ge=1, le=500),
+def list_history(chat_id: str | None = None, limit: int = Query(50, ge=1, le=500),
                  x_admin_token: str | None = Header(None)):
     from backend.db import history
     _admin(x_admin_token)
-    return jsonable_encoder(history.turns(session_id, limit))
+    return jsonable_encoder(history.turns(chat_id, limit))
 
 
 @router.get("/history/{turn_id}", summary="대화 이력 하나 (응답 전체)")
