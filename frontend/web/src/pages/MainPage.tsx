@@ -162,8 +162,8 @@ export function MainPage() {
               <span>이 조건으로 볼 수 있는 통계 3개</span>
               <span className="medium">하나를 고르거나, 위에 질문을 더 적어도 돼요</span>
             </div>
-            {recommends.map((item, index) => (
-              <button type="button" key={item.title} className={index === 0 ? 'recommend-row first' : 'recommend-row'} onClick={() => start(composeQuestion(filters, item.title), item.chartCount)}>
+            {recommends.map((item) => (
+              <button type="button" key={item.title} className="recommend-row" onClick={() => start(composeQuestion(filters, item.title), item.chartCount)}>
                 <span className="icon-box"><img src={bars} alt="" width={18} height={18} /></span>
                 <span className="recommend-text"><b>{item.title}</b><small>{item.desc}</small></span>
                 <TagChip label={regionText} size="M" />
