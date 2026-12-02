@@ -15,6 +15,7 @@ import userActive from '../assets/figma/user-active.svg';
 import user from '../assets/figma/user.svg';
 import { Character } from '../character';
 import { RegionPanel, TargetPanel, TimePanel } from '../components/FilterPanels';
+import { FloatingCharts } from '../components/FloatingCharts';
 import { TagChip, Frame } from '../components/Layout';
 import { composeQuestion, EMPTY_FILTERS, formatRegion, formatTime, mergeConditions, tagsFromFilters } from '../data/examples';
 import type { Filters } from '../data/types';
@@ -126,6 +127,7 @@ export function MainPage() {
 
   return (
     <Frame variant="main">
+      <FloatingCharts />
       <Character className="main-sloth" size="M" motion="wave" />
       <div className="main-bubble">
         <img className="bubble-shape" src={bubble} alt="" />
