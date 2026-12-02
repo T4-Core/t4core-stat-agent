@@ -10,10 +10,11 @@
 .clarify-heading h1 { color: var(--text-900); font-size: 23px; font-weight: 600; line-height: 34.5px; letter-spacing: -0.4px; white-space: nowrap; }
 .clarify-heading p { margin-top: 5px; color: var(--text-700); font-size: 14px; font-weight: 500; line-height: 21px; }
 
-.clarify-card { position: absolute; left: 310px; top: 308px; display: flex; flex-direction: column; width: 819px; padding: 21px 22px 19px; border: 1px solid var(--line-200); border-radius: 22px; background: #fff; z-index: 2; }
+/* 내용만큼 늘어나되 아랫변은 직접 입력 칸 16px 위(741.5px)까지. 넘치면 고르는 칸만 스크롤합니다. */
+.clarify-card { position: absolute; left: 310px; top: 308px; display: flex; flex-direction: column; width: 819px; max-height: 433.5px; padding: 21px 22px 19px; border: 1px solid var(--line-200); border-radius: 22px; background: #fff; z-index: 2; }
 
 /* 위쪽 조건 칸 3개 (빠진 칸 = 점선 · ?, 아는 칸 = ✓) */
-.clarify-slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 11px; }
+.clarify-slots { display: grid; flex: none; grid-template-columns: repeat(3, 1fr); gap: 11px; }
 .clarify-slot { display: flex; align-items: center; gap: 12px; height: 55px; padding: 0 14px 0 15px; border: 1px solid var(--line-200); border-radius: 14px; background: #fff; color: var(--text-500); }
 .clarify-slot.ask { border: 1px dashed var(--primary-500); background: var(--surface-120); color: var(--primary-700); }
 .clarify-slot-icon { flex: none; }
@@ -25,7 +26,7 @@
 .clarify-slot.ask .clarify-badge { background: var(--primary-500); color: #fff; }
 
 /* 고르는 칸: 하나 = 넓게, 둘·셋 = 세로줄로 나눈 칸 */
-.clarify-columns { display: flex; margin-top: 19px; }
+.clarify-columns { display: flex; min-height: 0; margin-top: 19px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line-300) transparent; }
 .clarify-body { display: flex; flex: 1; flex-direction: column; }
 .clarify-col { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .layout-two .clarify-col + .clarify-col { margin-left: 20.5px; padding-left: 21px; border-left: 1px solid var(--line-100); }
@@ -72,7 +73,7 @@
 .clarify-chip:hover { border-color: var(--primary-500); }
 .clarify-chip.on { border-color: var(--primary-500); background: var(--primary-500); color: #fff; font-weight: 600; }
 
-.clarify-footer { display: flex; align-items: center; gap: 8px; margin-top: 17px; padding-top: 14px; border-top: 1px solid var(--line-100); }
+.clarify-footer { display: flex; flex: none; align-items: center; gap: 8px; margin-top: 17px; padding-top: 14px; border-top: 1px solid var(--line-100); }
 .clarify-hint { flex: 1; min-width: 0; overflow: hidden; color: var(--text-500); font-size: 12.5px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .clarify-hint em { color: var(--primary-700); font-style: normal; font-weight: 600; }
 .clarify-button { height: 33px; padding: 0 14px; border: 1px solid var(--line-200); border-radius: 10px; background: #fff; color: var(--primary-900); font-size: 12.5px; font-weight: 600; white-space: nowrap; }

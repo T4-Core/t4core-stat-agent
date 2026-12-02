@@ -38,7 +38,6 @@
 .recommend-head { display: flex; justify-content: space-between; color: var(--text-500); font-size: 12px; font-weight: 600; line-height: 18px; letter-spacing: 0.2px; }
 .recommend-head .medium { font-weight: 500; }
 .recommend-row { display: flex; align-items: center; gap: 14px; width: 820px; padding: 14px 17px; border: 1px solid var(--line-300); border-radius: 14px; background: #fff; text-align: left; }
-.recommend-row.first, .recommend-row:hover { border-color: var(--primary-600); }
 .icon-box { display: flex; flex: none; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 12px; background: var(--surface-200); }
 .recommend-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .recommend-text b { color: var(--text-850); font-size: 15px; font-weight: 700; }
@@ -98,3 +97,12 @@
 .target-empty { padding: 16px 0; color: var(--text-500); font-size: 12px; text-align: center; }
 .target-panel .panel-footer { margin-top: 6.84px; padding-top: 11.97px; font-size: 11.115px; }
 .target-panel .panel-button { height: 29.07px; padding: 0 11.9px; border-radius: 8.55px; font-size: 10.688px; }
+
+/* 캐릭터 주변에 떠다니는 차트 카드: 바깥 상자는 자리·기울기, 안쪽 카드만 위아래로 */
+.float-charts { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+.float-slot { position: absolute; }
+.float-card { display: flex; align-items: center; justify-content: center; border: 1px solid var(--line-200); border-radius: 12px; background: #fff; box-shadow: 0 6px 16px rgba(63, 102, 97, 0.1); animation: float-bob 5s ease-in-out infinite; }
+.float-dot { position: absolute; border-radius: 50%; opacity: 0.8; animation: float-twinkle 3.6s ease-in-out infinite; }
+@keyframes float-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+@keyframes float-twinkle { 0%, 100% { opacity: 0.8; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.7); } }
+@media (prefers-reduced-motion: reduce) { .float-card, .float-dot { animation: none; } }

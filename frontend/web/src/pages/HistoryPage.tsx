@@ -44,7 +44,8 @@ export function HistoryPage() {
     if (favoriteOnly && !run.favorite) return false;
     return (Object.keys(filters) as FilterKey[]).every((key) => !filters[key] || run.tags[TAG_INDEX[key]] === filters[key]);
   });
-  const selected = visible.find((run) => run.id === selectedId) ?? visible[0];
+  // 처음에는 아무것도 고르지 않습니다. 고른 줄을 다시 누르면 선택이 풀립니다.
+  const selected = visible.find((run) => run.id === selectedId);
   const noFilter = !favoriteOnly && Object.keys(filters).length === 0;
   const { view: preview } = useRunView(selected);
 
@@ -80,7 +81,7 @@ export function HistoryPage() {
   const renderRow = (run: RunRecord) => {
     const isSelected = run.id === selected?.id;
     return (
-      <div key={run.id} className={isSelected ? 'history-row selected' : 'history-row'} onClick={() => setSelectedId(run.id)}>
+      <div key={run.id} className={isSelected ? 'history-row selected' : 'history-row'} onClick={() => setSelectedId(isSelected ? null : run.id)}>
         <span className="history-thumb">{isSelected && run.thumb === 'bars' ? <img src={barsActive} alt="" width={26} height={22} /> : <img src={run.thumb === 'bars' ? thumbBars : thumbLine} alt="" width={58} height={44} />}</span>
         <span className="history-text">
           <button type="button" onClick={(event) => { event.stopPropagation(); navigate(`/result/${run.id}`); }}>{run.question}</button>
@@ -154,6 +155,9 @@ export function HistoryPage() {
             <button type="button" aria-label="CSV 내려받기" onClick={() => downloadText('kosis-history.csv', toCsv(preview))}><img src={downloadButton} alt="" width={46} height={46} /></button>
           </div>
         </aside>
+      )}
+      {!selected && visible.length > 0 && (
+        <aside className="history-preview empty"><p>왼쪽에서 질문을 고르면 미리보기가 나와요.</p></aside>
       )}
     </Frame>
   );
