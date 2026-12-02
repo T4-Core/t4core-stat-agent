@@ -20,6 +20,7 @@ import { NoticePage } from '../../../src/pages/NoticePage';
 import { ResultPage } from '../../../src/pages/ResultPage';
 import { SelectPage } from '../../../src/pages/SelectPage';
 import { ViewDetailPage } from '../../../src/pages/ViewDetailPage';
+import { setClarifyMode } from '../../../src/api/chat';
 import { loadPayload } from '../../../src/store/payloads';
 import { createRun, removeRun, useRuns } from '../../../src/store/history';
 import type { ParentMessage, PreviewMessage, RunRound } from '../runner/protocol';
@@ -27,6 +28,9 @@ import type { ParentMessage, PreviewMessage, RunRound } from '../runner/protocol
 type Active = { token: string; id: string; last: string; pendingAt: number; activeMs: number; rounds: RunRound[] };
 
 let activeRunId: string | null = null;
+
+// 일괄 채점은 사람 입력 없이 끝까지 돌아야 하므로 되묻기 대신 가정(시점=최신·지역=전국)으로 진행
+setClarifyMode('soft');
 
 function post(message: PreviewMessage) {
   window.parent.postMessage(message, window.location.origin);
