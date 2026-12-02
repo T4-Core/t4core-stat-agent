@@ -1,6 +1,6 @@
 // [NEW] KOS-56
 // crypto.randomUUID 는 보안 컨텍스트(HTTPS, localhost)에서만 제공되므로 HTTP 배포에서는 직접 생성한다.
-// 이 값은 backend session_id 로도 쓰이므로 폴백도 암호학적 난수(getRandomValues)를 사용한다.
+// 이 값은 backend chat_id 로도 쓰이므로 폴백도 암호학적 난수(getRandomValues)를 사용한다.
 export function randomUUID(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
 

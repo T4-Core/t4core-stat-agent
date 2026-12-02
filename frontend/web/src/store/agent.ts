@@ -1,7 +1,7 @@
 // 질문 전송과 응답 처리를 맡습니다. 유료 호출이 중복으로 나가지 않도록 여기서만 백엔드를 부릅니다.
 import { useEffect, useMemo, useState } from 'react';
 import { toResultView, toTags, thumbOf } from '../api/adapters';
-import { getSession, sendChat, type ChatInput } from '../api/chat';
+import { getChat, sendChat, type ChatInput } from '../api/chat';
 import { ApiError, USE_MOCK } from '../api/client';
 import type { ChatResponse, SelectionItem } from '../api/types';
 import { getResultView } from '../data/examples';
@@ -74,7 +74,7 @@ export function startRun(id: string) {
     }, MOCK_MS);
     return;
   }
-  void send(id, async (signal) => ({ responses: [await sendChat({ question: requestText(run), sessionId: id }, signal)] }));
+  void send(id, async (signal) => ({ responses: [await sendChat({ question: requestText(run), chatId: id }, signal)] }));
 }
 
 /** 화면 대기만 멈춥니다. 이미 시작된 백엔드 작업과 HCX 비용은 취소되지 않습니다. */
@@ -88,7 +88,7 @@ export function continueRun(id: string, previous: ChatResponse, input: Pick<Chat
   const run = getRun(id);
   if (!run || inflight.has(id)) return;
   void send(id, async (signal) => ({
-    responses: [await sendChat({ question: requestText(run), sessionId: id, previous, ...input }, signal)],
+    responses: [await sendChat({ question: requestText(run), chatId: id, previous, ...input }, signal)],
   }));
 }
 
@@ -101,7 +101,7 @@ export function compareTables(id: string, previous: ChatResponse, picks: { selec
     const labels: string[] = [];
     for (const pick of picks) {
       try {
-        const response = await sendChat({ question: requestText(run), sessionId: id, previous, view_selections: [pick.selection] }, signal);
+        const response = await sendChat({ question: requestText(run), chatId: id, previous, view_selections: [pick.selection] }, signal);
         if (response.status === 'ok') {
           responses.push(response);
           labels.push(pick.label);
@@ -132,7 +132,7 @@ export async function recoverInterrupted() {
     for (let i = 0; i < RECOVER_MAX_POLLS; i += 1) {
       let state;
       try {
-        state = await getSession(run.id);
+        state = await getChat(run.id);
       } catch {
         return; // 세션 없음(404)·저장 꺼짐 → 그대로 둡니다.
       }

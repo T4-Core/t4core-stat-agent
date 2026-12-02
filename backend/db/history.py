@@ -1,8 +1,8 @@
 """
 대화 이력 — backend-server PostgreSQL 의 app 스키마 (CHAT_HISTORY=on, DATABASE_URL)
 
-  record(session_id, request, response, error, elapsed_ms)   /chat 한 번 = app.chat_turn 한 행
-  turns(session_id=None, limit=50)                            최근 기록 (응답 본문 없이)
+  record(chat_id, request, response, error, elapsed_ms)      /chat 한 번 = app.chat_turn 한 행
+  turns(chat_id=None, limit=50)                               최근 기록 (응답 본문 없이)
   turn(turn_id)                                               기록 하나 (응답 포함)
 
 CHAT_HISTORY_RESPONSE=summary 면 응답 전체(response)는 저장하지 않는다 (답변 문장·표 목록·상태만).
@@ -40,10 +40,10 @@ def _tables(resp):
     return out
 
 
-def record(session_id, request, response=None, error=None, elapsed_ms=None):
+def record(chat_id, request, response=None, error=None, elapsed_ms=None):
     if not enabled():
         return None
-    sid = session_id or f"anon-{uuid.uuid4().hex}"
+    sid = chat_id or f"anon-{uuid.uuid4().hex}"
     req = {k: v for k, v in (request or {}).items() if k != "previous"}
     req["has_previous"] = bool((request or {}).get("previous"))
     resp = response or {}
@@ -52,13 +52,13 @@ def record(session_id, request, response=None, error=None, elapsed_ms=None):
         with conn.main_pool().connection() as c:
             with c.transaction():
                 n = c.execute("""
-                    INSERT INTO app.chat_session (session_id, first_question, n_turns, last_status)
+                    INSERT INTO app.chat_session (chat_id, first_question, n_turns, last_status)
                     VALUES (%s, %s, 1, %s)
-                    ON CONFLICT (session_id) DO UPDATE SET n_turns = app.chat_session.n_turns + 1,
+                    ON CONFLICT (chat_id) DO UPDATE SET n_turns = app.chat_session.n_turns + 1,
                         updated_at = now(), last_status = EXCLUDED.last_status
                     RETURNING n_turns""", (sid, req.get("question"), resp.get("status") or "error")).fetchone()[0]
                 tid = c.execute("""
-                    INSERT INTO app.chat_turn (session_id, turn_no, kind, question, status, answer, tables, request,
+                    INSERT INTO app.chat_turn (chat_id, turn_no, kind, question, status, answer, tables, request,
                                                response, timings, error, elapsed_ms)
                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s) RETURNING turn_id""",
                                 (sid, n, _kind(req), req.get("question") or "", resp.get("status") or "error",
@@ -72,13 +72,13 @@ def record(session_id, request, response=None, error=None, elapsed_ms=None):
         return None
 
 
-def turns(session_id=None, limit=50):
-    q = ("SELECT turn_id, session_id, turn_no, kind, question, status, answer, tables, elapsed_ms, error, created_at "
+def turns(chat_id=None, limit=50):
+    q = ("SELECT turn_id, chat_id, turn_no, kind, question, status, answer, tables, elapsed_ms, error, created_at "
          "FROM app.chat_turn")
     args = []
-    if session_id:
-        q += " WHERE session_id = %s"
-        args.append(session_id)
+    if chat_id:
+        q += " WHERE chat_id = %s"
+        args.append(chat_id)
     q += " ORDER BY turn_id DESC LIMIT %s"
     args.append(int(limit))
     with conn.main_pool().connection() as c:
