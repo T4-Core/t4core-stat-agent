@@ -133,22 +133,43 @@ def test_trust_off_withholds_as_before():
 
 
 def answer_plan(rows, item, filters):
+    """질문용 계산 하나. 세트는 모듈 2 가 '표만' 으로 정한 세트 (차트 없음 · View 있음 — 실제 실행처럼 세트가 View 를 알려 준다)"""
     rec = view(rows, ["시점", "행정구역별", "항목", "값"], unit="명")
     b = QueryBundle(query_id="q", original="질문", sub_questions=["하위 질문"], sub_filters=[filters])
     dec = Decision.model_validate({"answers": [{"sub_question_id": "q-1", "op": "raw",
                                                 "operands": [{"record_id": VID, "item": item, "select": {}}]}]})
-    return make_plan([], [rec], dec, b)[0]
+    sets = [ChartRequest(chart_id="x1", sub_question_ids=["q-1"], chart_type=None, view_ids=[VID])]
+    return make_plan(sets, [rec], dec, b)[0]
+
+
+SEX_ROWS = [["2024", "전국", "여자인구수", 25718897.0]]
+SEX_ASKED = {"지표": ["남자", "인구수"], "시점": [2024]}
+WRONG_PICK_ROWS = [["2023", "서울특별시", "총출생성비", 105.0], ["2023", "서울특별시", "인구(명)", 9.0e6],
+                   ["2023", "서울특별시", "인구(천명)", 9000.0]]
 
 
 @pytest.mark.usefixtures("trust_view_on")
-def test_trust_on_still_withholds_the_other_sex():
-    cp = answer_plan([["2024", "전국", "여자인구수", 25718897.0]], "여자인구수", {"지표": ["남자", "인구수"], "시점": [2024]})
-    assert cp.answer_steps == [] and cp.withheld and "성별" in cp.withheld[0].text
+def test_trust_on_still_withholds_the_other_sex_and_shows_the_view_as_reference():
+    """[CHANGED 12-02] 성별 불일치는 켬이어도 막는다 (보류 기록). 대신 받은 View 를 값 그대로 '참고' 로 계산한다 (② 대체 — view_fallback)"""
+    cp = answer_plan(SEX_ROWS, "여자인구수", SEX_ASKED)
+    assert cp.withheld and "성별" in cp.withheld[0].text
+    assert [(s.op, s.sub_question_id, s.operands[0].item) for s in cp.answer_steps] == [("raw", "q-1", None)]
+    assert any("참고로 보여 드립니다" in w for w in cp.warnings)
 
 
 @pytest.mark.usefixtures("trust_view_on")
-def test_trust_on_still_withholds_a_wrong_pick_when_the_view_has_matching_items():
-    rows = [["2023", "서울특별시", "총출생성비", 105.0], ["2023", "서울특별시", "인구(명)", 9.0e6],
-            ["2023", "서울특별시", "인구(천명)", 9000.0]]
-    cp = answer_plan(rows, "총출생성비", {"지표": ["인구수"], "시점": [2023]})
+def test_trust_on_still_withholds_a_wrong_pick_and_shows_the_view_as_reference():
+    """[CHANGED 12-02] 맞는 항목이 따로 있는데 다른 항목을 고르면 켬이어도 막는다. 대신 받은 View 를 값 그대로 '참고' 로 계산한다"""
+    cp = answer_plan(WRONG_PICK_ROWS, "총출생성비", {"지표": ["인구수"], "시점": [2023]})
+    assert cp.withheld
+    assert [(s.op, s.sub_question_id) for s in cp.answer_steps] == [("raw", "q-1")]
+
+
+@pytest.mark.usefixtures("trust_view_off")
+@pytest.mark.parametrize("rows, item, filters", [
+    (SEX_ROWS, "여자인구수", SEX_ASKED),
+    (WRONG_PICK_ROWS, "총출생성비", {"지표": ["인구수"], "시점": [2023]}),
+], ids=["other-sex", "wrong-pick"])
+def test_trust_off_leaves_the_withheld_answer_empty(rows, item, filters):
+    cp = answer_plan(rows, item, filters)
     assert cp.answer_steps == [] and cp.withheld
