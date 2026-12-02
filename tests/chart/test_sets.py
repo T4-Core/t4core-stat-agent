@@ -61,6 +61,7 @@ def _chart_dec(rid):
     return ChartDecision(chart_id="c1", record_id=rid, select={"행정구역별": ["전국"]})
 
 
+@pytest.mark.usefixtures("trust_view_off")      # [NEW 12-01] 'View 신뢰' 끔일 때의 동작 (켬이면 보류 대신 대체 표시로 계산)
 def test_pick_outside_set_is_noted_and_withheld_when_it_holds_another_indicator(req):
     """c1 은 혼인건수 질문인데 HCX 가 출생아수 View(V2, 다른 세트)를 골랐다 → 세트 밖이라는 기록 + 요청 지표가 View 에 없어 차트 보류
     [CHANGED 11-20] 이전: 계획을 그대로 두었다 (차트 경로는 지표 대응을 보지 않았다. KOS-26 A-3)"""

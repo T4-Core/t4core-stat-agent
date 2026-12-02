@@ -355,7 +355,7 @@ flowchart LR
 | pyramid | 첫 group 왼쪽, 둘째 오른쪽 |
 | pie · donut · treemap | 이름 + 비율 |
 | radar | 계열별 닫힌 다각형 |
-| map | 시도 타일 지도 (17칸, 색이 값). 시군구는 아직 없음 |
+| map | 시도 지도 (시도 경계 위 초록 색이 값 + 이름 · 값, 울릉도 · 독도는 작은 지도). 경계는 `draw_chart_module/geo/sido.geojson`. 시군구는 아직 없음 |
 | heatmap | x × y 칸 색이 값 |
 | scatter · bubble | 점 (bubble은 크기 = size) |
 | dumbbell | 범주마다 시작 · 끝 두 점을 선으로 |

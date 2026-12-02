@@ -12,10 +12,12 @@
   TODO: 프롬프트·스키마는 실제 HCX 응답으로 검증하지 못했다 (tests/ 는 가짜 chat 으로만 돈다).
         HCX 가 실패했을 때 규칙만으로 최소 계획을 세우는 대안은 아직 없다.
 """
+from functools import partial
 from typing import Any, Callable, get_args
 
 from pydantic import ValidationError
 
+from backend.agent import switches
 from backend.agent.chart_calculate.planner import (STAGE1_ID, AnswerDecision, ChartDecision, Decision,  # noqa: F401
                                                    sub_question_ids)
 from backend.agent.chart_calculate.select import VALUE_COL
@@ -246,8 +248,11 @@ def decide_trace(bundle: QueryBundle, records: list[Record], charts: list[ChartR
     if not records:
         return {"messages": [], "raw": None, "decision": Decision(), "notes": ["View 가 없어 계획을 세우지 않음"]}
     if chat is None:
-        from backend.core.llm import chat      # HCX 를 실제로 부를 때만 import (테스트는 HCX 설정 없이 돈다)
-    messages = [{"role": "system", "content": CHART_PLAN_SYS},
+        from backend.core.llm import chat as core_chat      # HCX 를 실제로 부를 때만 import (테스트는 HCX 설정 없이 돈다)
+        # [NEW 12-01] 대화 모델은 backend/agent/switches.py (USE_HCX). 테스트처럼 chat 을 넣어 부르면 그대로 쓴다
+        chat = partial(core_chat, model=switches.chat_model())
+    # [NEW 12-01] 프롬프트도 switches.py (USE_HCX_PROMPT: HCX용 / 다른 모델용 prompts_other.py)
+    messages = [{"role": "system", "content": switches.prompt("CHART_PLAN_SYS", CHART_PLAN_SYS)},
                 {"role": "user", "content": build_prompt(bundle, records, charts)}]
     try:
         raw = chat(messages, schema=CHART_PLAN_SCHEMA, max_tokens=MAX_TOKENS)

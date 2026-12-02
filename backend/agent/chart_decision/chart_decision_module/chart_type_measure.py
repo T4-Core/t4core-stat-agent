@@ -6,6 +6,7 @@
 import re
 import time
 
+from backend.agent import switches
 from backend.agent.index_scale import SCALE_NAME, index_scale
 
 from .chart_type_llm import hcx_chat
@@ -159,8 +160,14 @@ def decide_measure_llm(sub_question, query_bundle, hints):
             f"재작성된 하위질문: {sub_question}\n"
             f"의도: {query_bundle.get('intent')}\n"
             f"규칙이 찾은 힌트: {hints or '없음'}")
-    out = hcx_chat([{"role": "system", "content": MEASURE_SYSTEM_PROMPT},
-                    {"role": "user", "content": user}], schema=MEASURE_SCHEMA, max_tokens=300)
+    # [NEW 12-01] 프롬프트 · 대화 모델은 backend/agent/switches.py (USE_HCX_PROMPT · USE_HCX)
+    messages = [{"role": "system", "content": switches.prompt("MEASURE_SYSTEM_PROMPT", MEASURE_SYSTEM_PROMPT)},
+                {"role": "user", "content": user}]
+    if switches.USE_HCX:                         # HCX: 이전과 같은 모듈 2 자체 HCX 호출
+        out = hcx_chat(messages, schema=MEASURE_SCHEMA, max_tokens=300)
+    else:                                        # 다른 모델: configs/llm.yaml 의 chat_model (backend/core/llm.py 가 gpt → OpenAI)
+        from backend.core.llm import chat
+        out = chat(messages, schema=MEASURE_SCHEMA, max_tokens=300, model=switches.chat_model())
     out = out if isinstance(out, dict) else {"_raw": out}
     measure = out.get("measure")
     reason = out.get("reason") or out.get("_raw") or ""

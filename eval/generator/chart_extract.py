@@ -6,7 +6,7 @@ figure 값은 v / unit_scale 이고 반올림하지 않으므로 비교는 (b)�
   line · area · bar · stacked_bar · combo : Scatter/Bar x · y (가로 막대는 x=값, y=범주)
   pyramid : 가로 Bar, x = sign × v (첫 group 은 음수) → 부호 제거
   pie · donut : labels · values        treemap : ids · parents · values (잎만)
-  radar : r · theta (닫힘 점 1개 중복) map : 시도 타일 격자 Heatmap z (SIDO_TILES 배치)
+  radar : r · theta (닫힘 점 1개 중복) map : 시도 지도 Choropleth locations · z (경계 파일을 못 읽으면 타일 격자 Heatmap z)
   heatmap : x · y · z 2차원            scatter · bubble : 점 레이블 customdata[0], x · y, bubble size = abs(v) (배율 없음)
   dumbbell : 연결선 trace(첫 번째, 비교 제외) + start · end 점 trace (x=값, y=범주)
 강조(highlight)는 annotation 만 더하고 trace 를 추가하지 않는다. 겹쳐 그린 차트(merged_from)는 unsupported.
@@ -179,12 +179,16 @@ def observed(figure: dict, chart_type: str, single_series: bool) -> dict:
                 out[(name(tr), str(a))] = _num(v)
     elif t == "map":
         tr = data[0] if data else {}
-        z = tr.get("z") or []
-        pos = {v: k for k, v in SIDO_TILES.items()}
-        for ri, line in enumerate(z):
-            for ci, v in enumerate(line or []):
-                if _num(v) is not None and (ci, ri) in pos:
-                    out[(None, pos[(ci, ri)])] = _num(v)
+        if tr.get("type") == "choropleth":            # [CHANGED 12-02] 시도 지도: locations = 시도 약칭, z = 값 (1차원)
+            for key, v in zip(tr.get("locations") or [], tr.get("z") or []):
+                out[(None, str(key))] = _num(v)
+        else:                                         # 칸 지도 (경계 파일을 못 읽을 때만): 타일 격자 Heatmap z (2차원)
+            z = tr.get("z") or []
+            pos = {v: k for k, v in SIDO_TILES.items()}
+            for ri, line in enumerate(z):
+                for ci, v in enumerate(line or []):
+                    if _num(v) is not None and (ci, ri) in pos:
+                        out[(None, pos[(ci, ri)])] = _num(v)
     elif t == "heatmap":
         tr = data[0] if data else {}
         for yi, y in enumerate(tr.get("y") or []):

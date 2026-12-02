@@ -23,6 +23,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
+from backend.agent import switches
 from backend.agent.answer_compose import placeholder, template
 from backend.agent.answer_compose.caveats import build_caveats
 from backend.agent.answer_compose.facts import Facts
@@ -32,6 +33,8 @@ from backend.schemas.answer import AnswerTable, Caveat, Method, Module6Output, M
 
 MAX_ATTEMPTS = 2            # HCX 는 처음 한 번 + 재시도 한 번
 NO_CALC_ANSWER = "계산된 결과가 없어 수치 답변을 만들 수 없습니다."
+# [NEW 12-02] 다른 LLM(switches.other_llm) 호출이 실패해 규칙 문장으로 답할 때 맨 앞에 붙이는 안내
+LLM_FAILED = "답변 문장을 만드는 AI 호출에 실패해 기본 문장으로 안내해 드립니다."
 
 
 def no_calc_answer(request: Module6Request) -> str:
@@ -42,6 +45,9 @@ def no_calc_answer(request: Module6Request) -> str:
     held = [w.text for w in request.withheld]       # 범위를 모르는 예전 입력(plan_warnings 만)은 기존 문구를 유지한다
     if not held:
         return NO_CALC_ANSWER
+    if switches.other_llm():
+        # [NEW 12-02] 다른 LLM: 보류 문장 그대로 (성별 · 지역을 찾지 못하면 '요청한 ○○ 자료를 찾지 못했어요.'). 같은 문장은 한 번만
+        return " ".join(dict.fromkeys(held))
     indicators = [str(x) for x in (request.query_bundle.filters.지표 if request.query_bundle.filters and request.query_bundle.filters.지표 else [])]
     if indicators and held[0].startswith("요청한 지표("):
         return f"받은 자료에서 {josa(', '.join(indicators), '을')} 확인하지 못했습니다."
@@ -133,8 +139,11 @@ def check_node(state: Module6State) -> dict:
 
 def template_node(state: Module6State) -> dict:
     facts = state["facts"]
-    return {"answer": template.compose(facts, state["caveats"]), "method": "template",
-            "used": [r.step_id for r in facts.ok_results]}
+    answer = template.compose(facts, state["caveats"])
+    if state.get("hcx_error") and switches.other_llm():
+        # [NEW 12-02] 다른 LLM 호출 자체가 실패해 규칙 문장으로 답한다 → 그 사실을 먼저 알린다 (검사에서 두 번 떨어진 경우는 호출 실패가 아니다)
+        answer = f"{LLM_FAILED}\n{answer}"
+    return {"answer": answer, "method": "template", "used": [r.step_id for r in facts.ok_results]}
 
 
 def assemble_node(state: Module6State) -> dict:
@@ -143,7 +152,8 @@ def assemble_node(state: Module6State) -> dict:
         answer, method, used = state["answer"], state["method"], state.get("used", [])
     else:                                         # 계산 결과가 없어 답변할 것이 없다
         head = no_calc_answer(request)
-        answer = "\n".join([head, *(f"※ {c.text}" for c in caveats if c.text != head)])
+        # [NEW 12-02] 다른 LLM: '찾지 못했어요' 문장만 (※ 주의사항 줄 없이. caveats 는 출력에 그대로 남는다)
+        answer = head if switches.other_llm() else "\n".join([head, *(f"※ {c.text}" for c in caveats if c.text != head)])
         method, used = "none", []
     attempts = state.get("attempts", [])
     notes = [f"{n}차 시도 실패: {'; '.join(a.problems)}" for n, a in enumerate(attempts, 1) if a.problems]

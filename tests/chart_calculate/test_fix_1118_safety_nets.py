@@ -4,6 +4,8 @@
   F13  표에 없는 열 조건: 이미 반영된 것이 확인될 때만 버리고, 아니면 계산하지 않는다      (Q02)
   F7·F16  계산에 쓴 항목이 질문의 지표와 대응하지 않으면 바로잡거나 계산하지 않는다       (Q08)
 """
+import pytest
+
 from backend.agent.chart_calculate.decide import _values, _year_runs
 from backend.agent.chart_calculate.indicator import matches
 from backend.agent.chart_calculate.planner import Decision, make_plan
@@ -86,6 +88,7 @@ def sex_ratio_view(extra=None, notes=None):
     return view(rows, ["시점", "시도별", "항목", "값"], notes=notes)
 
 
+@pytest.mark.usefixtures("trust_view_off")      # [NEW 12-01] 'View 신뢰' 끔일 때의 동작 (켬이면 보류 대신 대체 표시로 계산)
 def test_item_that_is_not_the_requested_indicator_is_withheld():
     cp = plan(sex_ratio_view(), "rank", {"record_id": VID, "item": "총출생성비", "select": {}}, bundle(["인구수"], years=[2023]))
     assert cp.answer_steps == [] and cp.warnings and "인구수" in cp.warnings[0]
@@ -98,6 +101,7 @@ def test_wrong_item_is_replaced_by_the_matching_one_in_the_same_view():
     assert op.item == "인구(명)" and op.note and "인구수" in op.note
 
 
+@pytest.mark.usefixtures("trust_view_off")      # [NEW 12-01] 'View 신뢰' 끔일 때의 동작 (켬이면 보류 대신 대체 표시로 계산)
 def test_growth_rate_item_is_not_accepted_for_a_count_indicator():
     rec = view([["2023", "서울특별시", "인구성장률(%)", 0.2], ["2023", "부산광역시", "인구성장률(%)", -0.4]], ["시점", "시도별", "항목", "값"])
     cp = plan(rec, "rank", {"record_id": VID, "item": "인구성장률(%)", "select": {}}, bundle(["인구수"], years=[2023]))
@@ -123,6 +127,7 @@ def test_item_may_match_the_target_instead_of_the_indicator_and_category_items_a
     assert cp2.warnings == []
 
 
+@pytest.mark.usefixtures("trust_view_off")      # [NEW 12-01] 'View 신뢰' 끔일 때의 동작 (켬이면 보류 대신 대체 표시로 계산)
 def test_item_of_a_movers_table_is_not_accepted_for_a_population_question():
     rec = view([["2024", "수원시", "총전입", 151826.0], ["2024", "용인시", "총전입", 144893.0]], ["시점", "행정구역(시군구)별", "항목", "값"])
     cp = plan(rec, "rank", {"record_id": VID, "item": "총전입", "select": {}}, bundle(["인구수"], years=[2024]))
