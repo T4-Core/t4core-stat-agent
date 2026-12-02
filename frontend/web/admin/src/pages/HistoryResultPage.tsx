@@ -24,8 +24,10 @@ export function HistoryResultPage() {
     return () => { cancelled = true; };
   }, [batchId]);
 
+  // 저장된 기대값이 있으면 함께 넘겨 다시 실행해도 채점되게 합니다.
   const retest = (questions: string[]) => {
-    if (requestDraft(questions)) navigate('/query-test');
+    const expected = questions.map((question) => data?.items.find((item) => item.question === question)?.expected ?? null);
+    if (requestDraft(questions, expected)) navigate('/query-test');
     else window.alert('쿼리 실행이 끝난 뒤 다시 테스트할 수 있습니다.');
   };
 
@@ -55,6 +57,7 @@ export function HistoryResultPage() {
         onSecondary={() => retest(data.items.map((item) => item.question))}
         rerunMode="draft"
         onRerun={(question) => retest([question])}
+        onFeedback={(position, feedback) => setData((current) => (current ? { ...current, items: current.items.map((item) => (item.position === position ? { ...item, feedback } : item)) } : current))}
       />
     </section>
   );

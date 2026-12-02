@@ -50,6 +50,8 @@ class M3Spec(BaseModel):
 
 
 class ValueSpec(BaseModel):
+    # [CHANGED KOS-61] INTERMEDIATE = 차트 · 근거 값. 질문용 계산(m3 execution) · 답변 문장(m6 value_checks) 검사에서 빼고
+    #   차트 대조(checks/chart_gold.py)로만 본다. 이전에는 정의만 있고 쓰는 세트가 없었다
     role: Literal["FINAL", "INTERMEDIATE"] = "FINAL"
     value: float
     unit: str = Field(..., description="평가 정규형 단위 (ratio · pp · times · 원단위)")

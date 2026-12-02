@@ -1,12 +1,17 @@
-// 실행 결과를 질문과 최종 결과(차트 · 답변 · 출처)만 담은 HTML 한 장으로 내려받습니다.
+// 실행 결과를 HTML 한 장으로 내려받습니다.
+//   맨 위: 통계 (전체 쿼리 · 답변 · 그린 차트 · 채점 결과 · 사람 피드백 체크리스트 모듈별 · 항목별)
+//   질문마다: 최종 결과(차트 · 답변 · 출처) 아래에 기대값 · 채점과 사람 피드백
 // 차트는 화면과 같은 모양의 SVG 그림으로 넣어 인터넷 없이도 열립니다.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type { PlotlyFigure } from '../../../src/api/types';
 import { PlotlyChart } from '../../../src/components/PlotlyChart';
+import { formatSavedAt, groupChecks, hasFeedback, type CheckGroup, type CheckStats } from '../adapters/feedback';
+import { expectLabel, MARK_KO, VERDICT_KO, type CheckLine, type Verdict } from '../adapters/grade';
+import { MODULE_COLORS } from '../adapters/moduleColors';
 import { tablesOf, usedTables } from '../components/PipelineDashboard';
-import { numberOf } from '../components/runView';
+import { numberOf, percentOf, resultCounts } from '../components/runView';
 import { decodeResponses } from './responseCodec';
 import type { RunItem } from './useQueryRunner';
 
@@ -105,10 +110,105 @@ async function finalHtml(r: D, label?: string) {
   return `<div class="final${visual ? '' : ' is-single'}">${label ? `<h3>${escape(label)}</h3>` : ''}${visual ? `<div class="visual">${visual}</div>` : ''}${answerHtml(body, extra)}</div>`;
 }
 
-async function itemHtml(item: RunItem) {
+// ── 기대값 · 채점 (관리자 화면 오른쪽 칸과 같은 내용) ──
+
+const MARK_ICON = { pass: '✓', fail: '✗', check: '?', na: '–' } as const;
+type TableInfo = ReturnType<typeof tablesOf>;
+
+function tableLink(tbl: string, tables: TableInfo) {
+  const info = tables[tbl];
+  return info?.url ? `<a href="${escape(info.url)}" target="_blank" rel="noreferrer">${escape(tbl)}</a>${info.name ? ` <small>${escape(info.name)}</small>` : ''}` : escape(tbl);
+}
+
+function lineHtml(stage: '최종' | '중간', title: string, line: CheckLine, expected?: string) {
+  return `<li class="line is-${line.mark}"><span class="mark" title="${MARK_KO[line.mark]}">${MARK_ICON[line.mark]}</span><div>`
+    + `<p class="line-head"><span class="stage">${stage}</span><b>${escape(title)}</b></p>`
+    + `${expected !== undefined ? `<p class="kv"><span>기대</span><span>${expected}</span></p>` : ''}`
+    + `<p class="kv"><span>실제</span><span>${escape(line.actual)}</span></p></div></li>`;
+}
+
+function gradeHtml(item: RunItem, tables: TableInfo) {
+  const expected = item.expected;
+  if (!expected) return '<div class="box grade"><h3>기대값 · 채점</h3><p class="empty">기대값이 연결되지 않은 쿼리입니다.</p></div>';
+  const grade = item.result?.grade;
+  const multi = expected.parts.length > 1;
+  const meta = [expected.id && `문항 ${escape(expected.id)}`, expected.type && `유형 ${escape(expected.type)}`].filter(Boolean).join(' · ');
+  const behavior = grade ? lineHtml('최종', '기대 동작', grade.behavior, escape(expectLabel(expected.expect))) : '';
+  const parts = expected.parts.map((part, index) => {
+    const result = grade?.parts[index];
+    const tablesText = part.tables.length ? part.tables.map((tbl) => tableLink(tbl, tables)).join(', ') + (part.tables.length > 1 ? ' 중 하나' : '') : '없음';
+    const binding = part.binding ? [part.binding.region && `지역 ${part.binding.region}`, part.binding.period && `시점 ${part.binding.period}`, part.binding.item && `항목 ‘${part.binding.item}’`].filter(Boolean).join(' · ') : '';
+    const value = part.value ?? (expected.expect === 'answer' ? '숫자 없음' : '숫자 없음 · 선택지를 내야 함');
+    const lines = result ? [
+      part.value !== null ? lineHtml('최종', '답변 속 숫자', result.answer) : '',
+      lineHtml('최종', '답변 · 계산에 쓴 통계표', result.table, tablesText),
+      part.value !== null ? lineHtml('중간', '모듈 3 계산 값', result.calc) : '',
+      lineHtml('중간', '검색 후보에 정답 표가 있나', result.search),
+      part.binding && result.binding ? lineHtml('중간', '지역 · 시점 · 항목', result.binding, escape(binding)) : '',
+    ].join('') : `<li class="small">정답 통계표: ${tablesText}${binding ? ` · ${escape(binding)}` : ''}</li>`;
+    const reference = part.reference ? `<div class="ref"><b>모범 답변 · 참고</b><p>${escape(part.reference)}</p></div>` : '';
+    return `<div class="part"><h4>${multi ? `물음 ${index + 1}` : '기대값'} <b class="value">${escape(value)}</b></h4><ul class="lines">${lines}</ul>${reference}</div>`;
+  }).join('');
+  const verdict = grade ? `<span class="verdict is-${grade.verdict}">${VERDICT_KO[grade.verdict]}</span>` : '<span class="verdict">채점 결과 없음</span>';
+  return `<div class="box grade"><header><h3>기대값 · 채점</h3>${verdict}</header>${meta ? `<p class="small">${meta}</p>` : ''}`
+    + `${behavior ? `<ul class="lines">${behavior}</ul>` : ''}${parts}${grade?.note ? `<p class="small">${escape(grade.note)}</p>` : ''}</div>`;
+}
+
+// ── 사람 피드백 ──
+
+const groupColor = (key: CheckGroup['key']) => (key === 'etc' ? '#8a9794' : MODULE_COLORS[key]);
+const dot = (key: CheckGroup['key']) => `<i class="dot" style="background:${groupColor(key)}"></i>`;
+
+function feedbackHtml(item: RunItem) {
+  const feedback = item.feedback;
+  if (!feedback || !hasFeedback(feedback)) return '<div class="box feedback"><h3>사람 피드백</h3><p class="empty">피드백 없음</p></div>';
+  const { known, unknown } = groupChecks(feedback.checks);
+  const checks = [
+    ...known.map(({ group, items }) => `<li>${dot(group.key)}<b>${escape(group.label)}</b><span>${items.map((entry) => escape(entry.label)).join(' · ')}</span></li>`),
+    ...unknown.map((code) => `<li>${dot('etc')}<b>알 수 없는 항목</b><span>${escape(code)}</span></li>`),
+  ].join('');
+  const meta = feedback.updatedAt ? `<span class="small">${escape(feedback.updatedBy)} · ${escape(formatSavedAt(feedback.updatedAt))}</span>` : '';
+  return `<div class="box feedback"><header><h3>사람 피드백</h3>${meta}</header>`
+    + `${checks ? `<ul class="checks">${checks}</ul>` : '<p class="empty">체크한 항목 없음</p>'}`
+    + `${feedback.note.trim() ? `<div class="note">${escape(feedback.note.trim())}</div>` : ''}</div>`;
+}
+
+// ── 맨 위 통계 ──
+
+function tileHtml(label: string, value: number, note: string) {
+  return `<div class="tile"><span>${escape(label)}</span><strong>${value.toLocaleString()}</strong><small>${escape(note)}</small></div>`;
+}
+
+function checkStatsHtml(stats: CheckStats) {
+  if (stats.reviewed === 0) return '<div class="box"><h2>사람 피드백 체크리스트</h2><p class="empty">아직 사람 피드백이 없습니다.</p></div>';
+  const groups = stats.groups.map((group) => `<tr><td>${dot(group.key)}${escape(group.label)}</td><td class="num">${group.checks}</td><td class="num">${group.runs}</td></tr>`).join('');
+  const items = stats.items.map((entry) => `<tr><td>${dot(entry.groupKey)}${escape(entry.group)}</td><td>${escape(entry.label)}</td><td class="num">${entry.count}</td></tr>`).join('');
+  return `<div class="box"><h2>사람 피드백 체크리스트</h2><p class="small">피드백 남긴 실행 ${stats.reviewed}개 · 체크한 실행 ${stats.checked}개 (같은 질문을 여러 번 실행했으면 실행마다 셉니다)</p>`
+    + `<div class="stat-tables"><div><h4>모듈별</h4><table><thead><tr><th>모듈</th><th class="num">체크 수</th><th class="num">쿼리 수</th></tr></thead><tbody>${groups}</tbody></table></div>`
+    + `<div><h4>항목별</h4>${items ? `<table><thead><tr><th>모듈</th><th>항목</th><th class="num">쿼리 수</th></tr></thead><tbody>${items}</tbody></table>` : '<p class="empty">체크한 항목 없음</p>'}</div></div></div>`;
+}
+
+function statsHtml(items: RunItem[], extraSkipped: number) {
+  const s = resultCounts(items, extraSkipped);
+  const tiles = [
+    tileHtml('전체 쿼리', s.unique, s.skipped > 0 ? `${s.finished}개 완료 · ${s.skipped}개 건너뜀` : '실행 완료'),
+    tileHtml('답변 생성', s.answered, `${s.finished}개 중 ${percentOf(s.answered, s.finished)}%`),
+    tileHtml('그린 차트', s.charts, `${s.chartedQueries}개 쿼리`),
+  ];
+  if (s.hasExpected) tiles.push(tileHtml('정답', s.verdicts.pass, `채점 ${s.graded}개 중 ${percentOf(s.verdicts.pass, s.graded)}%`));
+  const order: Verdict[] = ['pass', 'partial', 'fail', 'check'];
+  const verdicts = s.hasExpected
+    ? `<div class="box"><h2>채점 결과</h2><div class="verdicts">${order.map((key) => `<span class="verdict is-${key}">${VERDICT_KO[key]} ${s.verdicts[key]}</span>`).join('')}</div>`
+      + `<p class="small">채점 ${s.graded}개 · 같은 질문을 여러 번 실행했으면 최신 실행 기준 · 종합 판정은 기대 동작과 최종 답변 속 숫자로 정함</p></div>`
+    : '';
+  return `<section class="stats"><div class="tiles">${tiles.join('')}</div>${verdicts}${checkStatsHtml(s.feedback)}</section>`;
+}
+
+async function itemHtml(item: RunItem, withGrade: boolean) {
   const head = `<header><span class="no">${numberOf(item.position)}</span><h2>${escape(item.question)}</h2></header>`;
   const result = item.result;
   let content: string;
+  let tables: TableInfo = {};
   if (!result) {
     content = `<div class="final is-single">${answerHtml('', `<p class="small">${item.state === 'skipped' ? '실행하지 않은 쿼리입니다.' : '결과가 없습니다.'}</p>`)}</div>`;
   } else if (result.gz) {
@@ -123,6 +223,8 @@ async function itemHtml(item: RunItem) {
       const parts: string[] = [];
       for (const [index, response] of responses.entries()) parts.push(await finalHtml(response, responses.length > 1 ? result.labels?.[index] ?? `응답 ${index + 1}` : undefined));
       content = parts.join('');
+      // 기대값의 정답 표에 KOSIS 주소를 붙이려고 응답에 나온 표 정보를 모읍니다.
+      tables = Object.assign({}, ...responses.map((response) => tablesOf(response)));
     }
   } else if (result.views.length > 0) {
     // 예전 형식 기록은 차트가 저장되어 있지 않아 답변만 보여줍니다.
@@ -132,7 +234,8 @@ async function itemHtml(item: RunItem) {
   } else {
     content = `<div class="final is-single">${answerHtml('', result.message ? `<p class="small">${escape(result.message)}</p>` : '')}</div>`;
   }
-  return `<section class="query">${head}${content}</section>`;
+  const review = `<div class="review${withGrade ? '' : ' is-single'}">${withGrade ? gradeHtml(item, tables) : ''}${feedbackHtml(item)}</div>`;
+  return `<section class="query">${head}${content}${review}</section>`;
 }
 
 const STYLE = `
@@ -169,15 +272,63 @@ th{background:#f3f7f6}
 tr.is-hl td{background:#e7f0ed;font-weight:600}
 .small{margin:2px 0;color:#6b7672;font-size:12px}
 .empty{margin:4px 0;color:#8a9794;font-style:italic}
-@media (max-width:900px){.final{grid-template-columns:minmax(0,1fr)}}
+.stats{display:flex;flex-direction:column;gap:12px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile{display:flex;flex-direction:column;gap:2px;padding:12px 16px;background:#fff;border:1px solid #e2eae8;border-radius:12px}
+.tile span{color:#55625f;font-size:12px}
+.tile strong{color:#1e2928;font-size:24px}
+.tile small{color:#8a9794;font-size:11px}
+.box{display:flex;flex-direction:column;gap:8px;min-width:0;padding:12px 16px;background:#fff;border:1px solid #e2eae8;border-radius:12px}
+.box>header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}
+.box h2{margin:0;color:#1e2928;font-size:15px}
+.box h3{margin:0;color:#1e2928;font-size:14px}
+.box h4{margin:4px 0 2px;color:#55625f;font-size:12.5px}
+.verdicts{display:flex;flex-wrap:wrap;gap:6px}
+.verdict{padding:2px 12px;color:#55625f;background:#eef2f1;border-radius:999px;font-size:12.5px;font-weight:700}
+.verdict.is-pass{color:#33584f;background:#dfece8}
+.verdict.is-partial{color:#33584f;background:#fff;box-shadow:inset 0 0 0 1px #6b998d}
+.verdict.is-fail{color:#c81e1e;background:#fee9e7}
+.verdict.is-check{color:#55625f;background:#eef2f1;box-shadow:inset 0 0 0 1px #a9b5b2}
+.stat-tables{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:16px}
+.stat-tables th,.stat-tables td{white-space:normal}
+.num{text-align:right}
+.dot{display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;vertical-align:1px}
+.review{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.review.is-single{grid-template-columns:minmax(0,1fr)}
+.grade{border-top:3px solid #55625f}
+.feedback{border-top:3px solid #6b998d}
+.part{display:flex;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid #e2eae8}
+.part h4{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;margin:0}
+.value{color:#1e2928;font-size:17px}
+.lines{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.line{display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;padding:6px 8px;background:#fafcfb;border-radius:8px}
+.line p{margin:0;overflow-wrap:anywhere}
+.mark{display:grid;width:20px;height:20px;place-items:center;color:#55625f;background:#fff;border:1px solid #c9d3d1;border-radius:10px;font-size:11.5px;font-weight:700}
+.line.is-pass .mark{color:#fff;background:#6b998d;border-color:#6b998d}
+.line.is-fail .mark{color:#fff;background:#e02424;border-color:#e02424}
+.line.is-check .mark{border-style:dashed;border-color:#8a9794}
+.line.is-na{color:#8a9794}
+.line-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12.5px}
+.stage{padding:0 6px;color:#55625f;background:#eef2f1;border-radius:4px;font-size:10.5px;font-weight:700}
+.kv{display:grid;grid-template-columns:30px minmax(0,1fr);gap:6px;color:#55625f;font-size:12px}
+.kv>span:first-child{color:#8a9794;font-weight:600}
+.kv small{color:#8a9794}
+.ref{padding:8px 10px;background:#f3f7f6;border-radius:8px;font-size:12px}
+.ref p{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.checks{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none}
+.checks li{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;font-size:12.5px}
+.checks li b{color:#1e2928}
+.note{padding:8px 10px;background:#fafcfb;border:1px solid #e2eae8;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}
+@media (max-width:900px){.final,.review,.stat-tables{grid-template-columns:minmax(0,1fr)}}
 @media print{body{background:#fff;padding:0}}
 `;
 
-/** 실행한 모든 쿼리의 최종 결과를 HTML 파일로 내려받습니다. */
-export async function downloadHtmlReport(fileName: string, items: RunItem[], meta: string) {
+/** 보고서 HTML 글을 만듭니다. 맨 위 통계와 질문마다 최종 결과 · 기대값 · 사람 피드백을 담습니다. */
+export async function buildHtmlReport(items: RunItem[], meta: string, extraSkipped = 0) {
+  const withGrade = items.some((item) => item.expected);
   const sections: string[] = [];
-  for (const item of items) sections.push(await itemHtml(item));
-  const html = `<!doctype html>
+  for (const item of items) sections.push(await itemHtml(item, withGrade));
+  return `<!doctype html>
 <html lang="ko">
 <head>
 <meta charset="utf-8">
@@ -188,11 +339,17 @@ export async function downloadHtmlReport(fileName: string, items: RunItem[], met
 <body>
 <main>
 <header class="top"><h1>쿼리 테스트 답변 결과</h1><p>${escape(meta)}</p></header>
+${statsHtml(items, extraSkipped)}
 ${sections.join('\n')}
 </main>
 </body>
 </html>
 `;
+}
+
+/** 실행한 모든 쿼리를 HTML 파일로 내려받습니다. */
+export async function downloadHtmlReport(fileName: string, items: RunItem[], meta: string, extraSkipped = 0) {
+  const html = await buildHtmlReport(items, meta, extraSkipped);
   const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;

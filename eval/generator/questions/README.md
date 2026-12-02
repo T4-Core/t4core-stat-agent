@@ -34,10 +34,28 @@ python -m eval.generator.run --mode isolated --v2 <경로> --slots eval/generato
   | `forbidden` + `partial_allowed: true` | 질문의 차트 이름 | `honored`(확인된 점만 그린 부분 차트) 또는 `table_only` (`allowed_outcomes`) | 실제 결과가 `honored`가 아닐 때만 |
   | `forbidden` 그 밖 | 질문의 차트 이름 | `table_only` | 데이터셋 값 |
 
-  질문의 차트 이름은 평가기 이름표(`schema_v2.CHART_NAMES`: 꺾은선 · 막대 · 도넛)로 코드를 찾는다(모듈 2의 해석기를 import하지 않는다). 이름표에 없는 이름이나 `acceptable_types`와 다른 이름은 `v2 check`가 실패로 처리한다. 새 차트 이름을 쓰는 문항을 만들면 이름표에 먼저 추가한다.
+  질문의 차트 이름은 평가기 이름표(`schema_v2.CHART_NAMES`: 15종, KOS-61에서 꺾은선 · 막대 · 도넛 외 12종 추가)로 코드를 찾는다(모듈 2의 해석기를 import하지 않는다). 이름표에 없는 이름이나 `acceptable_types`와 다른 이름은 `v2 check`가 실패로 처리한다. 새 차트 이름을 쓰는 문항을 만들면 이름표에 먼저 추가한다.
 - 부분 답변(`expected_answer.allowed_statuses`에 `partial`): 기대 hold 하위 질문에서 근거 있는 값을 내고 답변 · 주의사항에 `missing_target`을 밝히면 `needs_review` 대신 `partial_answer` 태그로 통과한다. 누락 대상을 밝히지 않았거나 `partial`이 허용되지 않으면 이전처럼 `rule_review` · `needs_review`다.
 - 평가 하네스 probe(J01~J14)는 `tests/eval_generator/fixtures/v2_probes.json`(원본 해시 기록)으로 데이터셋 없이 항상 테스트한다.
 - 집계 키는 `(dataset, dataset_version, condition, id)`다. 조건이 다른 실행은 `--compare`에서 비교하지 않는다.
+
+## KOSIS 골든셋 변환 (`kosis_golden32` 등) [NEW KOS-61]
+
+저장소에 넣지 않는 외부 골든셋(`cases.json` · `evidence.json` · `sources.json` · `charts/*.png`)을 v2 데이터셋으로 바꿔 같은 실행기 · 판정기로 평가한다. 데이터셋 안의 `.py`는 실행하지 않는다.
+
+```
+python -m eval.generator.golden verify  --src ../output/kosis_golden32           # 근거 셀 ↔ raw CSV 줄, 피연산자 · 연산식 재계산
+python -m eval.generator.golden groups  --src ../output/kosis_golden32           # 입력 단위(표 · 단위) 목록 — 슬롯 작성용
+python -m eval.generator.golden convert --src ../output/kosis_golden32 --slots eval/generator/questions/golden32_slots.json --out ../output/kosis_golden32_v2
+python -m eval.generator.v2 check --dataset ../output/kosis_golden32_v2
+python -m eval.generator.run --mode isolated --v2 ../output/kosis_golden32_v2 --shard 1/4 --runs 3 --tag g32_s1     # 2/4 · 3/4 · 4/4 도
+```
+
+- 입력: `evaluation_input.evidence_ids`의 셀만 (표, 단위)로 묶어 View Record를 만든다. 묶음 하나 = 하위 질문 하나 = 입력 단위 하나다(운영 질의 분석이 지표마다 하위 질문을 나누고, 모듈 2 · 3은 단위마다 rank 1 View 하나만 쓴다). 정답 수치가 없는 묶음(천 명당 출생의 인구)은 역할 단위(`역할: 분모`)로 맨 뒤에 둔다. `restricted_evidence` 문항은 숨긴 셀이 입력에 없음을 변환 때 단언한다.
+- 표별 규칙: `DT_1B8000G`는 종류별 분류가 지표다(`출생아수(명)`). `DT_1B81A23`은 표 단위 `명 가임여자 1명당 명`을 항목별로 나눈다. 장래인구추계 단위는 `sources.json`의 `unit_reference`(명), 장래가구추계 항목 `계`는 `추계가구`로 쓴다.
+- 슬롯(`golden32_slots.json`): 질문 원문만 보고 작성한다. 하위 질문 순서는 `groups`의 입력 단위 순서와 같아야 하고(다르면 변환 실패), 역할 단위의 `역할` 값도 맞아야 한다. 변환기가 슬롯을 `query_bundle`에 넣으므로 실행할 때 `--slots`는 쓰지 않는다.
+- 정답: 원값 · 차트 행 값은 `INTERMEDIATE`, 계산값은 `FINAL`(criteria.md 4.6). 차트가 둘이면 `per_subquestion`, 질문이 차트 유형을 지정한 문항만 `chart_request`. 자료 누락 문항은 H 문항과 같은 형식(forbidden + `partial_allowed`)이다. 원본 골든 문항은 `Case.golden`에 보존해 정답 차트 대조와 판정 시트(`scoring_checks`)가 쓴다.
+- 정답 PNG는 `golden_png/`에 복사한다(해시 대상 아님). 정리본(`export`)은 이 PNG를 골든 차트로 쓴다.
 
 ## 작성 규칙
 

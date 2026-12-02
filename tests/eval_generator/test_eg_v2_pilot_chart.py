@@ -64,7 +64,9 @@ def test_no_chart_request_coverage_keeps_none():
     ("상륙허가자를 꺾은선그래프로 비교해줘.", ["line"], []),
     ("출생아수 분포를 도넛 그래프로 보여줘.", ["donut"], []),
     ("지역별 인구를 막대그래프로 비교해줘.", ["bar"], []),
-    ("지역별 인구를 히트맵 그래프로 보여줘.", [], ["히트맵"])])
+    # [CHANGED KOS-61] 이전: 히트맵(이름표 밖 예시). 이름표가 15종으로 늘어 히트맵은 heatmap 으로 읽힌다
+    ("지역별 인구를 히트맵 그래프로 보여줘.", ["heatmap"], []),
+    ("지역별 인구를 물결 그래프로 보여줘.", [], ["물결"])])
 def test_requested_charts(q, codes, unknown):
     named, unk = requested_charts(q)
     assert [c for _, c in named] == codes and unk == unknown
@@ -73,7 +75,7 @@ def test_requested_charts(q, codes, unknown):
 def test_chart_name_errors():
     ok = _case("인구를 막대그래프로 보여줘.", "required", ["bar"])
     wrong = _case("인구를 막대그래프로 보여줘.", "required", ["line"])
-    unk = _case("인구를 히트맵 그래프로 보여줘.", "forbidden", [None])
+    unk = _case("인구를 물결 그래프로 보여줘.", "forbidden", [None])      # [CHANGED KOS-61] 이전: 히트맵 (이제 이름표에 있다)
     assert v2.chart_name_errors([ok]) == []
     assert len(v2.chart_name_errors([wrong, unk])) == 2
 

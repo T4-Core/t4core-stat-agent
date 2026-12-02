@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from eval.generator import QUESTIONS_DIR, trace
-from eval.generator.checks import chart_request, chart_structure, m2, m3, m5, m6, qa_semantic
+from eval.generator.checks import chart_gold, chart_request, chart_structure, m2, m3, m5, m6, qa_semantic
 from eval.generator.findings import Finding, failed, unresolved
 from eval.generator.schema import Question, load_set
 from eval.generator.status import expectations, question_expect
@@ -156,6 +156,7 @@ def judge(q: Question, run: dict, review: dict | None = None) -> RunVerdict:
         fs += chart_request.check(q, run) + chart_request.mode_check(q, run) + m6.format_metrics(run) + m6.visibility_checks(q, run)
         fs += chart_structure.check(q, run)            # [NEW] judge_rules >= 2 인 실행만 (과거 실행은 빈 목록)
         fs += chart_structure.consistency(q, run, sub_exps)   # [NEW] ⑤ 차트-답변 모순 · 차트 금지 위반. judge_rules >= 3 인 실행만
+        fs += chart_gold.check(q, run)                # [NEW KOS-61] 골든셋 정답 차트 대조. judge_rules >= 4 · Case.golden 문항만
         for s in q.sub_questions:
             e, r = exp_by[s.key], res_by[s.key]
             fs += m2.check(s, e, r)
@@ -201,7 +202,8 @@ def judge(q: Question, run: dict, review: dict | None = None) -> RunVerdict:
         fs.append(Finding("completeness", "stage2", owner, row["completeness"] == "met", row["completeness"], s.key))
     # ── 판정 ──
     st1 = failed(fs, "stage1")
-    chart_unmet = any(f.code in chart_structure.STAGE2 and f.stage == "stage2" and f.ok is False for f in fs)
+    # [CHANGED KOS-61] 이전: chart_structure.STAGE2 만. 정답 차트 점 누락(gold_chart_points)도 차트 미충족이다
+    chart_unmet = any(f.code in (*chart_structure.STAGE2, *chart_gold.STAGE2) and f.stage == "stage2" and f.ok is False for f in fs)
     expected, observed = question_expect(q, sub_exps), _observed_state(subres)
     if st1:
         verdict = "미달"

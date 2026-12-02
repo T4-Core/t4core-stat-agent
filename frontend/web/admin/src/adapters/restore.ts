@@ -2,10 +2,13 @@
 import type { ChatResponse } from '../../../src/api/types';
 import type { RunRound } from '../runner/protocol';
 import type { ItemResult, RunItem } from '../runner/useQueryRunner';
+import type { Feedback } from './feedback';
+import { toExpected, toGrade } from './grade';
 import { MODULES, summarizeIssues, type AdminIssue, type ModuleKey } from './issues';
 import { viewOf, type ResponseView, type StepData, type StepState } from './steps';
 
 export type SavedRun = {
+  id: string;
   position: number;
   query: string;
   status: string;
@@ -115,7 +118,7 @@ function toViews(run: SavedRun, issues: AdminIssue[]): ResponseView[] {
   });
 }
 
-export function restoreItem(run: SavedRun): RunItem {
+export function restoreItem(run: SavedRun, feedback: Feedback | null = null): RunItem {
   const detail = asDict(run.detail);
   const issues = toIssues(run);
   const status: ItemResult['status'] = run.status === 'error' || run.status === 'out_of_scope' ? run.status : 'ok';
@@ -123,6 +126,10 @@ export function restoreItem(run: SavedRun): RunItem {
   return {
     position: run.position,
     question: run.query,
+    // 기대값을 연결해 실행한 쿼리만 저장되어 있습니다.
+    expected: toExpected(detail?.expected),
+    runId: run.id,
+    feedback,
     state: 'saved',
     live: 'pending',
     clarified: rounds.some((round) => round.status?.startsWith('needs_')),
@@ -138,6 +145,7 @@ export function restoreItem(run: SavedRun): RunItem {
       labels: asList(detail?.labels).filter((label): label is string => typeof label === 'string'),
       issues,
       views: toViews(run, issues),
+      grade: toGrade(detail?.grade),
     },
   };
 }

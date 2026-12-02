@@ -110,6 +110,9 @@ class Case(_Open):
     # [NEW] pilot100: 차트 보류 · 부분 허용 여부(chart_spec.partial_allowed)와 허용 답변 상태(allowed_statuses · missing_target)
     chart_spec: dict[str, Any] = Field(default_factory=dict)
     expected_answer: dict[str, Any] = Field(default_factory=dict)
+    # [NEW KOS-61] 골든셋: 정답 수치를 모두 답변 문장에 쓰라고 요구하지 않는 문항(차트로 보여 달라는 질문)은 false
+    strict_final: bool = True
+    golden: dict[str, Any] | None = None
 
 
 class Probe(_Open):
@@ -140,22 +143,36 @@ def value_spec(c: Claim) -> ValueSpec:
     #   (binding 판정은 region · period · item 만 읽으므로 기존 판정에는 영향이 없다)
     dims = {k: v for k, v in (b.dimensions[0] if len(b.dimensions or []) == 1 else {}).items()
             if k not in ("region", "period", "item") and v not in (None, "")}
-    return ValueSpec(role="FINAL", value=n.value, unit=n.unit or "", display=d.text,
+    # [CHANGED KOS-61] 이전: role="FINAL" 고정. 골든셋 claim 은 role 을 준다 (차트 값 = INTERMEDIATE)
+    return ValueSpec(role=(c.model_extra or {}).get("role") or "FINAL", value=n.value, unit=n.unit or "", display=d.text,
                      binding=Coord(region=b.region or None, period=b.period or None, item=b.item, **dims),
                      key=key, atol=float(Decimal(c.tolerance.atol)) * abs(tol_k), rtol=float(Decimal(c.tolerance.rtol)),
                      digits=d.digits, scale=abs(k))
 
 
 # ── [NEW] 질문의 차트 이름 → 코드 (평가기 전용 이름표. 모듈 2 의 해석기를 import 하지 않는다: 평가 대상으로 평가하게 된다) ──
-CHART_NAMES = {"꺾은선": "line", "막대": "bar", "도넛": "donut"}
+# [CHANGED KOS-61] 이전: 꺾은선 · 막대 · 도넛 3종. 골든셋이 프로젝트 15종을 모두 요청한다
+CHART_NAMES = {"꺾은선": "line", "막대": "bar", "도넛": "donut", "누적막대": "stacked_bar", "인구피라미드": "pyramid",
+               "피라미드": "pyramid", "면적": "area", "원형": "pie", "파이": "pie", "버블": "bubble", "복합": "combo",
+               "레이더": "radar", "지도": "map", "히트맵": "heatmap", "트리맵": "treemap", "산점도": "scatter", "덤벨": "dumbbell"}
+_NAMES_LONGEST = sorted(CHART_NAMES, key=len, reverse=True)       # '누적막대'가 '막대'보다 먼저 맞아야 한다
 _CHART_WORD = re.compile(r"([가-힣]+)\s?(?:그래프|차트)")
+# [NEW KOS-61] '그래프 · 차트' 없이 낱말 자체가 차트 이름인 표현 ('산점도로', '남녀 누적 막대로', '시도 타일 지도로')
+_CHART_BARE = re.compile(r"(누적\s?막대|인구\s?피라미드|산점도|히트맵|트리맵|타일\s?지도)")
 
 
 def requested_charts(question: str) -> tuple[list[tuple[str, str]], list[str]]:
     """질문이 지정한 차트: ([(이름, 코드)], 이름표에 없는 이름). 이름표에 없는 이름이 있으면 v2 check 가 실패로 본다"""
     found, unknown = [], []
-    for w in dict.fromkeys(_CHART_WORD.findall(question)):
-        hit = next(((n, c) for n, c in CHART_NAMES.items() if w.endswith(n)), None)
+    bare = [(m.start(), m.end(), re.sub(r"\s+", "", m.group(1))) for m in _CHART_BARE.finditer(question)]
+    # '누적 막대그래프': '막대'(…그래프)와 '누적 막대'(낱말)가 같은 자리다 → 낱말 쪽만 쓴다
+    named = [(m.start(1), m.group(1)) for m in _CHART_WORD.finditer(question)
+             if not any(s <= m.start(1) < e for s, e, _ in bare)]
+    words = [w for _, w in sorted(named + [(s, w) for s, _, w in bare])]
+    for w in dict.fromkeys(words):
+        hit = next(((n, CHART_NAMES[n]) for n in _NAMES_LONGEST if w.endswith(n)), None)
+        if hit and any(h[1] == hit[1] for h in found):
+            continue
         (found if hit else unknown).append(hit or w)
     return found, unknown
 
@@ -198,7 +215,8 @@ def to_question(case: Case, *, version: str) -> Question:
         id=case.id, group=case.group, question=case.question, scope="out" if case.scope == "out" else "in",
         sub_questions=subs, required_facts=list(case.required_facts), expect_text=case.reference_answer,
         verified=bool(case.review.get("human_verified")), notes=case.notes,
-        dataset="v2", dataset_version=version, strict_final=True,
+        # [CHANGED KOS-61] 이전: strict_final=True 고정
+        dataset="v2", dataset_version=version, strict_final=case.strict_final,
         citation_labels=sorted({a.get("label") for a in case.evidence_aliases.values() if a.get("label")}),
         chart_mode=rc.mode, chart_types=list(rc.acceptable_types), chart_notice=rc.notice_required,
         chart_request=chart_request_of(case), v2=case.model_dump(mode="json"))

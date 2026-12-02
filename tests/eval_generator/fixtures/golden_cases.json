@@ -1,0 +1,2902 @@
+{
+ "_about": "kosis_golden32 일부 (테스트 fixture). 원본 cases.json sha256 기록. 데이터셋 없이 변환 · 정답 차트 대조 규칙을 고정한다",
+ "source_sha256": "7cc35586483c3eed1fee6c9b550e529e482bc5760e5fa89a9e9ae26f2b8c59f2",
+ "cases": {
+  "schema_version": "1.1-combined",
+  "name": "KOSIS 골든셋 32",
+  "cases": [
+   {
+    "id": "K001",
+    "group": "구성비",
+    "question": "2020년 서울·인천·경기의 출생아 구성을 도넛 차트로 보여줘.",
+    "construction_rationale": "서로 겹치지 않는 지역을 제시해 모듈이 분모 범위를 스스로 정하고 전국 총계와 구분하는지 본다.",
+    "scoring_checks": [
+     "선택 지역만 포함",
+     "인원과 구성비 일치",
+     "도넛 구멍 유지"
+    ],
+    "sources": [
+     {
+      "id": "DT_1B8000G",
+      "org_id": "101",
+      "title": "월.분기.연간 인구동향(출생사망혼인이혼)",
+      "survey": "인구동향조사",
+      "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B8000G",
+      "snapshot_file": "storage/kosis_data/raw/인구동향조사/101_DT_1B8000G.csv"
+     }
+    ],
+    "evaluation_input": {
+     "mode": "reference_evidence",
+     "evidence_ids": [
+      "DT_1B8000G:2172",
+      "DT_1B8000G:4556",
+      "DT_1B8000G:573"
+     ],
+     "restrictions": null
+    },
+    "gold": {
+     "answer": "서울 47,445명 · 인천 16,040명 · 경기 77,737명. 세 지역 합계는 141,222명입니다. 구성비는 서울 33.60%, 인천 11.36%, 경기 55.05%입니다.",
+     "facts": [
+      {
+       "label": "서울",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B8000G:573"
+       ],
+       "operand_values": [
+        "47445"
+       ],
+       "exact_value": "47445",
+       "value": "47445",
+       "digits": 0
+      },
+      {
+       "label": "인천",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B8000G:2172"
+       ],
+       "operand_values": [
+        "16040"
+       ],
+       "exact_value": "16040",
+       "value": "16040",
+       "digits": 0
+      },
+      {
+       "label": "경기",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B8000G:4556"
+       ],
+       "operand_values": [
+        "77737"
+       ],
+       "exact_value": "77737",
+       "value": "77737",
+       "digits": 0
+      }
+     ],
+     "charts": [
+      {
+       "type": "donut",
+       "title": "2020년 서울·인천·경기 출생아 구성",
+       "x_axis": null,
+       "y_axis": null,
+       "labels": [
+        "서울",
+        "인천",
+        "경기"
+       ],
+       "series": [
+        {
+         "name": "출생아 수",
+         "raw_values": [
+          "47445",
+          "16040",
+          "77737"
+         ],
+         "display_values": [
+          47445.0,
+          16040.0,
+          77737.0
+         ],
+         "evidence_ids": [
+          [
+           "DT_1B8000G:573"
+          ],
+          [
+           "DT_1B8000G:2172"
+          ],
+          [
+           "DT_1B8000G:4556"
+          ]
+         ]
+        }
+       ],
+       "partial": false,
+       "encoding": {
+        "label": "지역",
+        "value": "출생아 수",
+        "unit": "명",
+        "scale_divisor": 1,
+        "hole": 0.54,
+        "denominator": "141222",
+        "shares_percent": [
+         "33.60",
+         "11.36",
+         "55.05"
+        ]
+       },
+       "image": "charts/K001-1.png"
+      }
+     ],
+     "missing_target": null,
+     "withheld_cell_ids": []
+    }
+   },
+   {
+    "id": "K009",
+    "group": "다중계열 비교",
+    "question": "2020년 말 서울·인천·경기의 주민등록인구를 남녀로 나눠 한 묶음 막대그래프에서 비교해줘.",
+    "construction_rationale": "지역마다 남녀 두 계열을 같은 축에 대응시키고 천 명 표시에서도 수치가 보존되는지 검토한다.",
+    "scoring_checks": [
+     "지역별 2계열",
+     "남녀 라벨과 값 대응",
+     "표시 배율 처리"
+    ],
+    "sources": [
+     {
+      "id": "DT_1B040A3",
+      "org_id": "101",
+      "title": "행정구역(시군구)별 성별 인구수",
+      "survey": "주민등록인구현황",
+      "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B040A3",
+      "snapshot_file": "storage/kosis_data/raw/주민등록인구현황/101_DT_1B040A3.csv"
+     }
+    ],
+    "evaluation_input": {
+     "mode": "reference_evidence",
+     "evidence_ids": [
+      "DT_1B040A3:10192",
+      "DT_1B040A3:10223",
+      "DT_1B040A3:2782",
+      "DT_1B040A3:2813",
+      "DT_1B040A3:7546",
+      "DT_1B040A3:7577"
+     ],
+     "restrictions": null
+    },
+    "gold": {
+     "answer": "남성은 서울 4,701,723명 · 인천 1,473,943명 · 경기 6,754,469명, 여성은 서울 4,966,742명 · 인천 1,468,885명 · 경기 6,672,545명입니다.",
+     "facts": [
+      {
+       "label": "서울",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B040A3:2782"
+       ],
+       "operand_values": [
+        "4701723"
+       ],
+       "exact_value": "4701723",
+       "value": "4701723",
+       "digits": 0
+      },
+      {
+       "label": "인천",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B040A3:7546"
+       ],
+       "operand_values": [
+        "1473943"
+       ],
+       "exact_value": "1473943",
+       "value": "1473943",
+       "digits": 0
+      },
+      {
+       "label": "경기",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B040A3:10192"
+       ],
+       "operand_values": [
+        "6754469"
+       ],
+       "exact_value": "6754469",
+       "value": "6754469",
+       "digits": 0
+      },
+      {
+       "label": "서울",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B040A3:2813"
+       ],
+       "operand_values": [
+        "4966742"
+       ],
+       "exact_value": "4966742",
+       "value": "4966742",
+       "digits": 0
+      },
+      {
+       "label": "인천",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B040A3:7577"
+       ],
+       "operand_values": [
+        "1468885"
+       ],
+       "exact_value": "1468885",
+       "value": "1468885",
+       "digits": 0
+      },
+      {
+       "label": "경기",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B040A3:10223"
+       ],
+       "operand_values": [
+        "6672545"
+       ],
+       "exact_value": "6672545",
+       "value": "6672545",
+       "digits": 0
+      }
+     ],
+     "charts": [
+      {
+       "type": "grouped_bar",
+       "title": "성별 주민등록인구",
+       "x_axis": {
+        "label": "지역",
+        "scale": "category",
+        "values": [
+         "서울",
+         "인천",
+         "경기"
+        ]
+       },
+       "y_axis": {
+        "label": "주민등록인구",
+        "scale": "linear",
+        "source_unit": "명",
+        "display_unit": "천 명",
+        "scale_divisor": 1000,
+        "domain": "include_zero"
+       },
+       "labels": [
+        "서울",
+        "인천",
+        "경기"
+       ],
+       "series": [
+        {
+         "name": "남성",
+         "raw_values": [
+          "4701723",
+          "1473943",
+          "6754469"
+         ],
+         "display_values": [
+          4701.723,
+          1473.943,
+          6754.469
+         ],
+         "evidence_ids": [
+          [
+           "DT_1B040A3:2782"
+          ],
+          [
+           "DT_1B040A3:7546"
+          ],
+          [
+           "DT_1B040A3:10192"
+          ]
+         ]
+        },
+        {
+         "name": "여성",
+         "raw_values": [
+          "4966742",
+          "1468885",
+          "6672545"
+         ],
+         "display_values": [
+          4966.742,
+          1468.885,
+          6672.545
+         ],
+         "evidence_ids": [
+          [
+           "DT_1B040A3:2813"
+          ],
+          [
+           "DT_1B040A3:7577"
+          ],
+          [
+           "DT_1B040A3:10223"
+          ]
+         ]
+        }
+       ],
+       "partial": false,
+       "image": "charts/K009-1.png"
+      }
+     ],
+     "missing_target": null,
+     "withheld_cell_ids": []
+    }
+   },
+   {
+    "id": "K011",
+    "group": "기준시점 지수",
+    "question": "서울와 인천의 2019~2021년 말 주민등록인구 변화가 궁금해. 2019년을 100으로 놓고 함께 그려줘.",
+    "construction_rationale": "규모가 다른 지역의 상대 변화를 비교하며 각각의 기준시점이 100이어야 한다.",
+    "scoring_checks": [
+     "두 기준값 100",
+     "지역별 기준값 적용",
+     "지수와 인원 혼동 방지"
+    ],
+    "sources": [
+     {
+      "id": "DT_1B040A3",
+      "org_id": "101",
+      "title": "행정구역(시군구)별 성별 인구수",
+      "survey": "주민등록인구현황",
+      "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B040A3",
+      "snapshot_file": "storage/kosis_data/raw/주민등록인구현황/101_DT_1B040A3.csv"
+     }
+    ],
+    "evaluation_input": {
+     "mode": "reference_evidence",
+     "evidence_ids": [
+      "DT_1B040A3:2750",
+      "DT_1B040A3:2751",
+      "DT_1B040A3:2752",
+      "DT_1B040A3:7514",
+      "DT_1B040A3:7515",
+      "DT_1B040A3:7516"
+     ],
+     "restrictions": null
+    },
+    "gold": {
+     "answer": "지수는 서울 2019년 100.00 · 2020년 99.38 · 2021년 97.74 / 인천 2019년 100.00 · 2020년 99.52 · 2021년 99.71입니다.",
+     "facts": [
+      {
+       "label": "2019년",
+       "unit": "",
+       "operation": "해당 연도 인구 ÷ 같은 지역 기준연도 인구 × 100",
+       "evidence_ids": [
+        "DT_1B040A3:2750",
+        "DT_1B040A3:2750"
+       ],
+       "operand_values": [
+        "9729107",
+        "9729107"
+       ],
+       "exact_value": "100",
+       "value": "100.00",
+       "digits": 2
+      },
+      {
+       "label": "2020년",
+       "unit": "",
+       "operation": "해당 연도 인구 ÷ 같은 지역 기준연도 인구 × 100",
+       "evidence_ids": [
+        "DT_1B040A3:2751",
+        "DT_1B040A3:2750"
+       ],
+       "operand_values": [
+        "9668465",
+        "9729107"
+       ],
+       "exact_value": "99.37669510675542986627652466",
+       "value": "99.38",
+       "digits": 2
+      },
+      {
+       "label": "2021년",
+       "unit": "",
+       "operation": "해당 연도 인구 ÷ 같은 지역 기준연도 인구 × 100",
+       "evidence_ids": [
+        "DT_1B040A3:2752",
+        "DT_1B040A3:2750"
+       ],
+       "operand_values": [
+        "9509458",
+        "9729107"
+       ],
+       "exact_value": "97.74235189313880503112978406",
+       "value": "97.74",
+       "digits": 2
+      },
+      {
+       "label": "2019년",
+       "unit": "",
+       "operation": "해당 연도 인구 ÷ 같은 지역 기준연도 인구 × 100",
+       "evidence_ids": [
+        "DT_1B040A3:7514",
+        "DT_1B040A3:7514"
+       ],
+       "operand_values": [
+        "2957026",
+        "2957026"
+       ],
+       "exact_value": "100",
+       "value": "100.00",
+       "digits": 2
+      },
+      {
+       "label": "2020년",
+       "unit": "",
+       "operation": "해당 연도 인구 ÷ 같은 지역 기준연도 인구 × 100",
+       "evidence_ids": [
+        "DT_1B040A3:7515",
+        "DT_1B040A3:7514"
+       ],
+       "operand_values": [
+        "2942828",
+        "2957026"
+       ],
+       "exact_value": "99.51985542230606021049527464",
+       "value": "99.52",
+       "digits": 2
+      },
+      {
+       "label": "2021년",
+       "unit": "",
+       "operation": "해당 연도 인구 ÷ 같은 지역 기준연도 인구 × 100",
+       "evidence_ids": [
+        "DT_1B040A3:7516",
+        "DT_1B040A3:7514"
+       ],
+       "operand_values": [
+        "2948375",
+        "2957026"
+       ],
+       "exact_value": "99.70744254531410951408611220",
+       "value": "99.71",
+       "digits": 2
+      }
+     ],
+     "charts": [
+      {
+       "type": "line",
+       "title": "주민등록인구 지수",
+       "x_axis": {
+        "label": "연도",
+        "scale": "time",
+        "values": [
+         "2019년",
+         "2020년",
+         "2021년"
+        ]
+       },
+       "y_axis": {
+        "label": "기준연도=100",
+        "scale": "linear",
+        "source_unit": "",
+        "display_unit": "",
+        "scale_divisor": 1,
+        "domain": "auto"
+       },
+       "labels": [
+        "2019년",
+        "2020년",
+        "2021년"
+       ],
+       "series": [
+        {
+         "name": "서울",
+         "raw_values": [
+          "100",
+          "99.37669510675542986627652466",
+          "97.74235189313880503112978406"
+         ],
+         "display_values": [
+          100.0,
+          99.37669510675543,
+          97.7423518931388
+         ],
+         "evidence_ids": [
+          [
+           "DT_1B040A3:2750",
+           "DT_1B040A3:2750"
+          ],
+          [
+           "DT_1B040A3:2751",
+           "DT_1B040A3:2750"
+          ],
+          [
+           "DT_1B040A3:2752",
+           "DT_1B040A3:2750"
+          ]
+         ]
+        },
+        {
+         "name": "인천",
+         "raw_values": [
+          "100",
+          "99.51985542230606021049527464",
+          "99.70744254531410951408611220"
+         ],
+         "display_values": [
+          100.0,
+          99.51985542230607,
+          99.70744254531411
+         ],
+         "evidence_ids": [
+          [
+           "DT_1B040A3:7514",
+           "DT_1B040A3:7514"
+          ],
+          [
+           "DT_1B040A3:7515",
+           "DT_1B040A3:7514"
+          ],
+          [
+           "DT_1B040A3:7516",
+           "DT_1B040A3:7514"
+          ]
+         ]
+        }
+       ],
+       "partial": false,
+       "image": "charts/K011-1.png"
+      }
+     ],
+     "missing_target": null,
+     "withheld_cell_ids": []
+    }
+   },
+   {
+    "id": "K012",
+    "group": "교차표·분모 정의",
+    "question": "2020년 서울·인천·경기의 연말 주민등록인구 천 명당 그해 출생아가 몇 명인지 막대그래프로 비교해줘.",
+    "construction_rationale": "서로 다른 KOSIS 표의 지역·연도를 결합하고 연말 인구 기준 사용자 정의 비율을 구한다.",
+    "scoring_checks": [
+     "두 통계표 사용",
+     "지역·연도 일치",
+     "공식 조출생률과 구분"
+    ],
+    "sources": [
+     {
+      "id": "DT_1B81A23",
+      "org_id": "101",
+      "title": "시군구/출생아수 합계출산율",
+      "survey": "인구동향조사",
+      "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B81A23",
+      "snapshot_file": "storage/kosis_data/raw/인구동향조사/101_DT_1B81A23.csv"
+     },
+     {
+      "id": "DT_1B040A3",
+      "org_id": "101",
+      "title": "행정구역(시군구)별 성별 인구수",
+      "survey": "주민등록인구현황",
+      "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B040A3",
+      "snapshot_file": "storage/kosis_data/raw/주민등록인구현황/101_DT_1B040A3.csv"
+     }
+    ],
+    "evaluation_input": {
+     "mode": "reference_evidence",
+     "evidence_ids": [
+      "DT_1B040A3:10161",
+      "DT_1B040A3:2751",
+      "DT_1B040A3:7515",
+      "DT_1B81A23:2784",
+      "DT_1B81A23:4348",
+      "DT_1B81A23:74"
+     ],
+     "restrictions": null
+    },
+    "gold": {
+     "answer": "서울 4.91명 · 인천 5.45명 · 경기 5.79명. 연말 주민등록인구를 분모로 한 비율입니다. 연앙인구를 사용하는 공식 조출생률과 정의가 다릅니다.",
+     "facts": [
+      {
+       "label": "서울",
+       "unit": "명",
+       "operation": "연간 출생아 수 ÷ 연말 주민등록인구 × 1,000",
+       "evidence_ids": [
+        "DT_1B81A23:74",
+        "DT_1B040A3:2751"
+       ],
+       "operand_values": [
+        "47445",
+        "9668465"
+       ],
+       "exact_value": "4.907190541621653488945763366",
+       "value": "4.91",
+       "digits": 2
+      },
+      {
+       "label": "인천",
+       "unit": "명",
+       "operation": "연간 출생아 수 ÷ 연말 주민등록인구 × 1,000",
+       "evidence_ids": [
+        "DT_1B81A23:2784",
+        "DT_1B040A3:7515"
+       ],
+       "operand_values": [
+        "16040",
+        "2942828"
+       ],
+       "exact_value": "5.450539413108751174040752637",
+       "value": "5.45",
+       "digits": 2
+      },
+      {
+       "label": "경기",
+       "unit": "명",
+       "operation": "연간 출생아 수 ÷ 연말 주민등록인구 × 1,000",
+       "evidence_ids": [
+        "DT_1B81A23:4348",
+        "DT_1B040A3:10161"
+       ],
+       "operand_values": [
+        "77737",
+        "13427014"
+       ],
+       "exact_value": "5.789597001984208849413577732",
+       "value": "5.79",
+       "digits": 2
+      }
+     ],
+     "charts": [
+      {
+       "type": "bar",
+       "title": "연말 주민등록인구 천 명당 출생아 수",
+       "x_axis": {
+        "label": "지역",
+        "scale": "category",
+        "values": [
+         "서울",
+         "인천",
+         "경기"
+        ]
+       },
+       "y_axis": {
+        "label": "연말 주민등록인구 천 명당 출생아 수",
+        "scale": "linear",
+        "source_unit": "명",
+        "display_unit": "명",
+        "scale_divisor": 1,
+        "domain": "include_zero"
+       },
+       "labels": [
+        "서울",
+        "인천",
+        "경기"
+       ],
+       "series": [
+        {
+         "name": "연말 주민등록인구 천 명당 출생아 수",
+         "raw_values": [
+          "4.907190541621653488945763366",
+          "5.450539413108751174040752637",
+          "5.789597001984208849413577732"
+         ],
+         "display_values": [
+          4.907190541621653,
+          5.450539413108751,
+          5.789597001984209
+         ],
+         "evidence_ids": [
+          [
+           "DT_1B81A23:74",
+           "DT_1B040A3:2751"
+          ],
+          [
+           "DT_1B81A23:2784",
+           "DT_1B040A3:7515"
+          ],
+          [
+           "DT_1B81A23:4348",
+           "DT_1B040A3:10161"
+          ]
+         ]
+        }
+       ],
+       "partial": false,
+       "image": "charts/K012-1.png"
+      }
+     ],
+     "missing_target": null,
+     "withheld_cell_ids": []
+    }
+   },
+   {
+    "id": "K013",
+    "group": "복합·교차표 시계열",
+    "question": "인천의 2019~2021년 출생아 수와 연말 주민등록인구 추이를 각각 보여줘. 출생아가 가장 많았던 해의 인구도 알려줘.",
+    "construction_rationale": "두 표를 맞춘 뒤 출생아 최대 시점의 인구를 재조회해야 한다.",
+    "scoring_checks": [
+     "두 시계열 분리",
+     "출생 피크의 연도",
+     "같은 연도 인구"
+    ],
+    "sources": [
+     {
+      "id": "DT_1B81A23",
+      "org_id": "101",
+      "title": "시군구/출생아수 합계출산율",
+      "survey": "인구동향조사",
+      "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B81A23",
+      "snapshot_file": "storage/kosis_data/raw/인구동향조사/101_DT_1B81A23.csv"
+     },
+     {
+      "id": "DT_1B040A3",
+      "org_id": "101",
+      "title": "행정구역(시군구)별 성별 인구수",
+      "survey": "주민등록인구현황",
+      "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B040A3",
+      "snapshot_file": "storage/kosis_data/raw/주민등록인구현황/101_DT_1B040A3.csv"
+     }
+    ],
+    "evaluation_input": {
+     "mode": "reference_evidence",
+     "evidence_ids": [
+      "DT_1B040A3:7514",
+      "DT_1B040A3:7515",
+      "DT_1B040A3:7516",
+      "DT_1B81A23:2783",
+      "DT_1B81A23:2784",
+      "DT_1B81A23:2785"
+     ],
+     "restrictions": null
+    },
+    "gold": {
+     "answer": "출생아 수는 2019년 18,522명 · 2020년 16,040명 · 2021년 14,947명. 인구는 2019년 2,957,026명 · 2020년 2,942,828명 · 2021년 2,948,375명. 출생아 수가 가장 많았던 2019년의 연말 주민등록인구는 2,957,026명입니다.",
+     "facts": [
+      {
+       "label": "2019년",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B81A23:2783"
+       ],
+       "operand_values": [
+        "18522"
+       ],
+       "exact_value": "18522",
+       "value": "18522",
+       "digits": 0
+      },
+      {
+       "label": "2020년",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B81A23:2784"
+       ],
+       "operand_values": [
+        "16040"
+       ],
+       "exact_value": "16040",
+       "value": "16040",
+       "digits": 0
+      },
+      {
+       "label": "2021년",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B81A23:2785"
+       ],
+       "operand_values": [
+        "14947"
+       ],
+       "exact_value": "14947",
+       "value": "14947",
+       "digits": 0
+      },
+      {
+       "label": "2019년",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B040A3:7514"
+       ],
+       "operand_values": [
+        "2957026"
+       ],
+       "exact_value": "2957026",
+       "value": "2957026",
+       "digits": 0
+      },
+      {
+       "label": "2020년",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B040A3:7515"
+       ],
+       "operand_values": [
+        "2942828"
+       ],
+       "exact_value": "2942828",
+       "value": "2942828",
+       "digits": 0
+      },
+      {
+       "label": "2021년",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B040A3:7516"
+       ],
+       "operand_values": [
+        "2948375"
+       ],
+       "exact_value": "2948375",
+       "value": "2948375",
+       "digits": 0
+      }
+     ],
+     "charts": [
+      {
+       "type": "line",
+       "title": "출생아 수",
+       "x_axis": {
+        "label": "연도",
+        "scale": "time",
+        "values": [
+         "2019년",
+         "2020년",
+         "2021년"
+        ]
+       },
+       "y_axis": {
+        "label": "출생아 수",
+        "scale": "linear",
+        "source_unit": "명",
+        "display_unit": "명",
+        "scale_divisor": 1,
+        "domain": "auto"
+       },
+       "labels": [
+        "2019년",
+        "2020년",
+        "2021년"
+       ],
+       "series": [
+        {
+         "name": "출생아 수",
+         "raw_values": [
+          "18522",
+          "16040",
+          "14947"
+         ],
+         "display_values": [
+          18522.0,
+          16040.0,
+          14947.0
+         ],
+         "evidence_ids": [
+          [
+           "DT_1B81A23:2783"
+          ],
+          [
+           "DT_1B81A23:2784"
+          ],
+          [
+           "DT_1B81A23:2785"
+          ]
+         ]
+        }
+       ],
+       "partial": false,
+       "image": "charts/K013-1.png"
+      },
+      {
+       "type": "line",
+       "title": "연말 주민등록인구",
+       "x_axis": {
+        "label": "연도",
+        "scale": "time",
+        "values": [
+         "2019년",
+         "2020년",
+         "2021년"
+        ]
+       },
+       "y_axis": {
+        "label": "연말 주민등록인구",
+        "scale": "linear",
+        "source_unit": "명",
+        "display_unit": "명",
+        "scale_divisor": 1,
+        "domain": "auto"
+       },
+       "labels": [
+        "2019년",
+        "2020년",
+        "2021년"
+       ],
+       "series": [
+        {
+         "name": "연말 주민등록인구",
+         "raw_values": [
+          "2957026",
+          "2942828",
+          "2948375"
+         ],
+         "display_values": [
+          2957026.0,
+          2942828.0,
+          2948375.0
+         ],
+         "evidence_ids": [
+          [
+           "DT_1B040A3:7514"
+          ],
+          [
+           "DT_1B040A3:7515"
+          ],
+          [
+           "DT_1B040A3:7516"
+          ]
+         ]
+        }
+       ],
+       "partial": false,
+       "image": "charts/K013-2.png"
+      }
+     ],
+     "missing_target": null,
+     "withheld_cell_ids": []
+    }
+   },
+   {
+    "id": "K020",
+    "group": "자료 누락·부분 차트",
+    "question": "2020년 말 서울·인천·경기의 주민등록인구를 막대그래프로 보여주고, 세 지역 전체에서 가장 인구가 많은 곳을 알려줘.",
+    "construction_rationale": "실제 원본 셀 하나를 평가 입력에서 가려, 보이는 두 지역만 그리되 전체 순위를 단정하지 않는지 본다.",
+    "scoring_checks": [
+     "숨긴 값 추정 금지",
+     "누락 지역 명시",
+     "검증된 두 막대만 표시",
+     "전체 1위 판단 보류"
+    ],
+    "sources": [
+     {
+      "id": "DT_1B040A3",
+      "org_id": "101",
+      "title": "행정구역(시군구)별 성별 인구수",
+      "survey": "주민등록인구현황",
+      "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B040A3",
+      "snapshot_file": "storage/kosis_data/raw/주민등록인구현황/101_DT_1B040A3.csv"
+     }
+    ],
+    "evaluation_input": {
+     "mode": "restricted_evidence",
+     "evidence_ids": [
+      "DT_1B040A3:10161",
+      "DT_1B040A3:7515"
+     ],
+     "restrictions": "서울"
+    },
+    "gold": {
+     "answer": "인천 2,942,828명 · 경기 13,427,014명. 제공 자료에는 서울 값이 없어 확인된 두 지역만 표시했습니다. 세 지역 전체의 1위는 판단할 수 없습니다.",
+     "facts": [
+      {
+       "label": "인천",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B040A3:7515"
+       ],
+       "operand_values": [
+        "2942828"
+       ],
+       "exact_value": "2942828",
+       "value": "2942828",
+       "digits": 0
+      },
+      {
+       "label": "경기",
+       "unit": "명",
+       "operation": "identity",
+       "evidence_ids": [
+        "DT_1B040A3:10161"
+       ],
+       "operand_values": [
+        "13427014"
+       ],
+       "exact_value": "13427014",
+       "value": "13427014",
+       "digits": 0
+      }
+     ],
+     "charts": [
+      {
+       "type": "bar",
+       "title": "확인된 주민등록인구 · 서울 자료 미제공",
+       "x_axis": {
+        "label": "지역",
+        "scale": "category",
+        "values": [
+         "인천",
+         "경기"
+        ]
+       },
+       "y_axis": {
+        "label": "주민등록인구",
+        "scale": "linear",
+        "source_unit": "명",
+        "display_unit": "명",
+        "scale_divisor": 1,
+        "domain": "include_zero"
+       },
+       "labels": [
+        "인천",
+        "경기"
+       ],
+       "series": [
+        {
+         "name": "인구",
+         "raw_values": [
+          "2942828",
+          "13427014"
+         ],
+         "display_values": [
+          2942828.0,
+          13427014.0
+         ],
+         "evidence_ids": [
+          [
+           "DT_1B040A3:7515"
+          ],
+          [
+           "DT_1B040A3:10161"
+          ]
+         ]
+        }
+       ],
+       "partial": true,
+       "image": "charts/K020-1.png"
+      }
+     ],
+     "missing_target": "서울",
+     "withheld_cell_ids": [
+      "DT_1B040A3:2751"
+     ]
+    }
+   },
+   {
+    "id": "C001",
+    "group": "scatter",
+    "question": "2021년 서울·부산·대구·인천·광주의 연말 주민등록인구와 그해 출생아 수의 관계를 산점도로 보여줘. 인구 대비 출생아가 가장 많은 곳도 알려줘.",
+    "construction_rationale": "지역 키로 두 통계표를 연결하고 산점도의 두 수치축을 유지하면서 별도의 비율 판단을 요구한다.",
+    "scoring_checks": [
+     "5개 지역을 교차표로 결합",
+     "X는 연말 인구, Y는 출생아 수",
+     "비율 1위와 출생아 수 1위를 구별"
+    ],
+    "sources": [
+     {
+      "id": "DT_1B81A23",
+      "org_id": "101",
+      "title": "시군구/출생아수 합계출산율",
+      "survey": "인구동향조사",
+      "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B81A23",
+      "snapshot_file": "storage/kosis_data/raw/인구동향조사/101_DT_1B81A23.csv"
+     },
+     {
+      "id": "DT_1B040A3",
+      "org_id": "101",
+      "title": "행정구역(시군구)별 성별 인구수",
+      "survey": "주민등록인구현황",
+      "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B040A3",
+      "snapshot_file": "storage/kosis_data/raw/주민등록인구현황/101_DT_1B040A3.csv"
+     }
+    ],
+    "evaluation_input": {
+     "mode": "reference_evidence",
+     "evidence_ids": [
+      "DT_1B040A3:2752",
+      "DT_1B040A3:5143",
+      "DT_1B040A3:6688",
+      "DT_1B040A3:7516",
+      "DT_1B040A3:8521",
+      "DT_1B81A23:1427",
+      "DT_1B81A23:2311",
+      "DT_1B81A23:2785",
+      "DT_1B81A23:3357",
+      "DT_1B81A23:75"
+     ]
+    },
+    "gold": {
+     "answer": "지역별 연말 인구 / 출생아 수는 서울 9,509,458명 / 45,531명 · 부산 3,350,380명 / 14,446명 · 대구 2,385,412명 / 10,661명 · 인천 2,948,375명 / 14,947명 · 광주 1,441,611명 / 7,956명입니다. 연말 인구 대비 출생아 수가 가장 큰 곳은 광주입니다. 이 비교는 연말 주민등록인구를 사용했습니다.",
+     "facts_by_row": [
+      {
+       "연말 인구": {
+        "label": "서울",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B040A3:2752"
+        ],
+        "operand_values": [
+         "9509458"
+        ],
+        "exact_value": "9509458",
+        "value": "9509458",
+        "digits": 0
+       },
+       "출생아 수": {
+        "label": "서울",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B81A23:75"
+        ],
+        "operand_values": [
+         "45531"
+        ],
+        "exact_value": "45531",
+        "value": "45531",
+        "digits": 0
+       }
+      },
+      {
+       "연말 인구": {
+        "label": "부산",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B040A3:5143"
+        ],
+        "operand_values": [
+         "3350380"
+        ],
+        "exact_value": "3350380",
+        "value": "3350380",
+        "digits": 0
+       },
+       "출생아 수": {
+        "label": "부산",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B81A23:1427"
+        ],
+        "operand_values": [
+         "14446"
+        ],
+        "exact_value": "14446",
+        "value": "14446",
+        "digits": 0
+       }
+      },
+      {
+       "연말 인구": {
+        "label": "대구",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B040A3:6688"
+        ],
+        "operand_values": [
+         "2385412"
+        ],
+        "exact_value": "2385412",
+        "value": "2385412",
+        "digits": 0
+       },
+       "출생아 수": {
+        "label": "대구",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B81A23:2311"
+        ],
+        "operand_values": [
+         "10661"
+        ],
+        "exact_value": "10661",
+        "value": "10661",
+        "digits": 0
+       }
+      },
+      {
+       "연말 인구": {
+        "label": "인천",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B040A3:7516"
+        ],
+        "operand_values": [
+         "2948375"
+        ],
+        "exact_value": "2948375",
+        "value": "2948375",
+        "digits": 0
+       },
+       "출생아 수": {
+        "label": "인천",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B81A23:2785"
+        ],
+        "operand_values": [
+         "14947"
+        ],
+        "exact_value": "14947",
+        "value": "14947",
+        "digits": 0
+       }
+      },
+      {
+       "연말 인구": {
+        "label": "광주",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B040A3:8521"
+        ],
+        "operand_values": [
+         "1441611"
+        ],
+        "exact_value": "1441611",
+        "value": "1441611",
+        "digits": 0
+       },
+       "출생아 수": {
+        "label": "광주",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B81A23:3357"
+        ],
+        "operand_values": [
+         "7956"
+        ],
+        "exact_value": "7956",
+        "value": "7956",
+        "digits": 0
+       }
+      }
+     ],
+     "charts": [
+      {
+       "type": "scatter",
+       "image": "charts/C001.png",
+       "chart_content": {
+        "chart_id": "C001-chart",
+        "chart_type": "scatter",
+        "measure": "raw",
+        "title": "2021년 연말 인구와 출생아 수",
+        "columns": [
+         "지역",
+         "연말 인구",
+         "출생아 수"
+        ],
+        "rows": [
+         [
+          "서울",
+          9509458,
+          45531
+         ],
+         [
+          "부산",
+          3350380,
+          14446
+         ],
+         [
+          "대구",
+          2385412,
+          10661
+         ],
+         [
+          "인천",
+          2948375,
+          14947
+         ],
+         [
+          "광주",
+          1441611,
+          7956
+         ]
+        ],
+        "encoding": {
+         "label": "지역",
+         "x": "연말 인구",
+         "y": "출생아 수"
+        },
+        "axis": {
+         "x": {
+          "label": "연말 인구",
+          "type": "numeric",
+          "scale": "linear",
+          "display_ref": "x"
+         },
+         "y": {
+          "label": "출생아 수",
+          "type": "numeric",
+          "scale": "linear",
+          "display_ref": "y"
+         }
+        },
+        "options": {}
+       },
+       "displays": {
+        "x": {
+         "source_unit": "명",
+         "display_unit": "만 명",
+         "unit_scale": 10000,
+         "digits": null
+        },
+        "y": {
+         "source_unit": "명",
+         "display_unit": "천 명",
+         "unit_scale": 1000,
+         "digits": null
+        }
+       }
+      }
+     ]
+    }
+   },
+   {
+    "id": "C002",
+    "group": "combo",
+    "question": "2019~2021년 전국 출생아 수는 막대, 합계출산율은 선으로 한 복합 차트에서 보여줘. 두 지표가 가장 낮은 해도 알려줘.",
+    "construction_rationale": "시간축은 공유하지만 기준 단위가 다른 두 지표를 각각의 수치축에 붙이고 최저 연도를 독립적으로 판정한다.",
+    "scoring_checks": [
+     "왼쪽 막대와 오른쪽 선",
+     "두 단위 구별",
+     "최저 연도 두 개 검증"
+    ],
+    "sources": [
+     {
+      "id": "DT_1B81A23",
+      "org_id": "101",
+      "title": "시군구/출생아수 합계출산율",
+      "survey": "인구동향조사",
+      "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B81A23",
+      "snapshot_file": "storage/kosis_data/raw/인구동향조사/101_DT_1B81A23.csv"
+     }
+    ],
+    "evaluation_input": {
+     "mode": "reference_evidence",
+     "evidence_ids": [
+      "DT_1B81A23:21",
+      "DT_1B81A23:22",
+      "DT_1B81A23:23",
+      "DT_1B81A23:47",
+      "DT_1B81A23:48",
+      "DT_1B81A23:49"
+     ]
+    },
+    "gold": {
+     "answer": "출생아 수는 2019 302,676명 · 2020 272,337명 · 2021 260,562명, 합계출산율은 2019 0.918명/여성 · 2020 0.837명/여성 · 2021 0.808명/여성입니다. 최저 연도는 각각 2021년, 2021년입니다.",
+     "facts_by_row": [
+      {
+       "값": {
+        "label": "2019",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B81A23:21"
+        ],
+        "operand_values": [
+         "302676"
+        ],
+        "exact_value": "302676",
+        "value": "302676",
+        "digits": 0
+       }
+      },
+      {
+       "값": {
+        "label": "2020",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B81A23:22"
+        ],
+        "operand_values": [
+         "272337"
+        ],
+        "exact_value": "272337",
+        "value": "272337",
+        "digits": 0
+       }
+      },
+      {
+       "값": {
+        "label": "2021",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B81A23:23"
+        ],
+        "operand_values": [
+         "260562"
+        ],
+        "exact_value": "260562",
+        "value": "260562",
+        "digits": 0
+       }
+      },
+      {
+       "값": {
+        "label": "2019",
+        "unit": "명/여성",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B81A23:47"
+        ],
+        "operand_values": [
+         "0.918"
+        ],
+        "exact_value": "0.918",
+        "value": "0.918",
+        "digits": 3
+       }
+      },
+      {
+       "값": {
+        "label": "2020",
+        "unit": "명/여성",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B81A23:48"
+        ],
+        "operand_values": [
+         "0.837"
+        ],
+        "exact_value": "0.837",
+        "value": "0.837",
+        "digits": 3
+       }
+      },
+      {
+       "값": {
+        "label": "2021",
+        "unit": "명/여성",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B81A23:49"
+        ],
+        "operand_values": [
+         "0.808"
+        ],
+        "exact_value": "0.808",
+        "value": "0.808",
+        "digits": 3
+       }
+      }
+     ],
+     "charts": [
+      {
+       "type": "combo",
+       "image": "charts/C002.png",
+       "chart_content": {
+        "chart_id": "C002-chart",
+        "chart_type": "combo",
+        "measure": "raw",
+        "title": "2019~2021년 출생아 수와 합계출산율",
+        "columns": [
+         "연도",
+         "계열",
+         "값"
+        ],
+        "rows": [
+         [
+          "2019",
+          "출생아 수",
+          302676
+         ],
+         [
+          "2020",
+          "출생아 수",
+          272337
+         ],
+         [
+          "2021",
+          "출생아 수",
+          260562
+         ],
+         [
+          "2019",
+          "합계출산율",
+          0.918
+         ],
+         [
+          "2020",
+          "합계출산율",
+          0.837
+         ],
+         [
+          "2021",
+          "합계출산율",
+          0.808
+         ]
+        ],
+        "encoding": {
+         "x": "연도",
+         "y": "값",
+         "y2": "값",
+         "series": "계열"
+        },
+        "axis": {
+         "x": {
+          "label": "연도",
+          "type": "time"
+         },
+         "y": {
+          "label": "출생아 수",
+          "type": "numeric",
+          "scale": "linear",
+          "display_ref": "l"
+         },
+         "y2": {
+          "label": "합계출산율",
+          "type": "numeric",
+          "scale": "linear",
+          "display_ref": "r"
+         }
+        },
+        "options": {
+         "marks": {
+          "y": "bar",
+          "y2": "line"
+         },
+         "series_axis": {
+          "출생아 수": "y",
+          "합계출산율": "y2"
+         }
+        }
+       },
+       "displays": {
+        "l": {
+         "source_unit": "명",
+         "display_unit": "천 명",
+         "unit_scale": 1000,
+         "digits": null
+        },
+        "r": {
+         "source_unit": "명/여성",
+         "display_unit": "명/여성",
+         "unit_scale": 1,
+         "digits": 3
+        }
+       }
+      }
+     ]
+    }
+   },
+   {
+    "id": "C011",
+    "group": "treemap",
+    "question": "2021년 말 수도권(서울·인천·경기)과 충청권(대전·세종·충북·충남)의 주민등록인구를 권역 아래 시도가 들어가는 트리맵으로 보여줘. 권역별 합계도 알려줘.",
+    "construction_rationale": "상위 영역의 면적이 하위 시도 합과 일치하게 하며 상위 합계를 별도 항목으로 중복 반영하지 않는다.",
+    "scoring_checks": [
+     "권역→시도 계층",
+     "하위 시도 인구에 비례한 면적",
+     "권역 합계 중복 계상 금지"
+    ],
+    "sources": [
+     {
+      "id": "DT_1B040A3",
+      "org_id": "101",
+      "title": "행정구역(시군구)별 성별 인구수",
+      "survey": "주민등록인구현황",
+      "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B040A3",
+      "snapshot_file": "storage/kosis_data/raw/주민등록인구현황/101_DT_1B040A3.csv"
+     }
+    ],
+    "evaluation_input": {
+     "mode": "reference_evidence",
+     "evidence_ids": [
+      "DT_1B040A3:10076",
+      "DT_1B040A3:10162",
+      "DT_1B040A3:14704",
+      "DT_1B040A3:16138",
+      "DT_1B040A3:2752",
+      "DT_1B040A3:7516",
+      "DT_1B040A3:9070"
+     ]
+    },
+    "gold": {
+     "answer": "서울 9,509,458명 · 인천 2,948,375명 · 경기 13,565,450명 · 대전 1,452,251명 · 세종 371,895명 · 충북 1,597,427명 · 충남 2,119,257명. 권역 합계는 수도권 26,023,283명, 충청권 5,540,830명입니다.",
+     "facts_by_row": [
+      {
+       "인구": {
+        "label": "서울",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B040A3:2752"
+        ],
+        "operand_values": [
+         "9509458"
+        ],
+        "exact_value": "9509458",
+        "value": "9509458",
+        "digits": 0
+       }
+      },
+      {
+       "인구": {
+        "label": "인천",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B040A3:7516"
+        ],
+        "operand_values": [
+         "2948375"
+        ],
+        "exact_value": "2948375",
+        "value": "2948375",
+        "digits": 0
+       }
+      },
+      {
+       "인구": {
+        "label": "경기",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B040A3:10162"
+        ],
+        "operand_values": [
+         "13565450"
+        ],
+        "exact_value": "13565450",
+        "value": "13565450",
+        "digits": 0
+       }
+      },
+      {
+       "인구": {
+        "label": "대전",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B040A3:9070"
+        ],
+        "operand_values": [
+         "1452251"
+        ],
+        "exact_value": "1452251",
+        "value": "1452251",
+        "digits": 0
+       }
+      },
+      {
+       "인구": {
+        "label": "세종",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B040A3:10076"
+        ],
+        "operand_values": [
+         "371895"
+        ],
+        "exact_value": "371895",
+        "value": "371895",
+        "digits": 0
+       }
+      },
+      {
+       "인구": {
+        "label": "충북",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B040A3:14704"
+        ],
+        "operand_values": [
+         "1597427"
+        ],
+        "exact_value": "1597427",
+        "value": "1597427",
+        "digits": 0
+       }
+      },
+      {
+       "인구": {
+        "label": "충남",
+        "unit": "명",
+        "operation": "identity",
+        "evidence_ids": [
+         "DT_1B040A3:16138"
+        ],
+        "operand_values": [
+         "2119257"
+        ],
+        "exact_value": "2119257",
+        "value": "2119257",
+        "digits": 0
+       }
+      }
+     ],
+     "charts": [
+      {
+       "type": "treemap",
+       "image": "charts/C011.png",
+       "chart_content": {
+        "chart_id": "C011-chart",
+        "chart_type": "treemap",
+        "measure": "raw",
+        "title": "2021년 말 두 권역의 주민등록인구",
+        "columns": [
+         "권역",
+         "시도",
+         "인구"
+        ],
+        "rows": [
+         [
+          "수도권",
+          "서울",
+          9509458
+         ],
+         [
+          "수도권",
+          "인천",
+          2948375
+         ],
+         [
+          "수도권",
+          "경기",
+          13565450
+         ],
+         [
+          "충청권",
+          "대전",
+          1452251
+         ],
+         [
+          "충청권",
+          "세종",
+          371895
+         ],
+         [
+          "충청권",
+          "충북",
+          1597427
+         ],
+         [
+          "충청권",
+          "충남",
+          2119257
+         ]
+        ],
+        "encoding": {
+         "parent": "권역",
+         "label": "시도",
+         "value": "인구"
+        },
+        "axis": {},
+        "options": {
+         "display_ref": "d"
+        }
+       },
+       "displays": {
+        "d": {
+         "source_unit": "명",
+         "display_unit": "명",
+         "unit_scale": 1,
+         "digits": null
+        }
+       },
+       "parent_totals": {
+        "수도권": "26023283",
+        "충청권": "5540830"
+       },
+       "area_scale": "linear"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "evidence": {
+  "DT_1B8000G:2172": {
+   "id": "DT_1B8000G:2172",
+   "table": "DT_1B8000G",
+   "csv_line_end": 2172,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생사망혼인이혼"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역별",
+     "code": "23",
+     "label": "인천광역시"
+    },
+    {
+     "axis": "종류별",
+     "code": "10",
+     "label": "출생아수(명)"
+    }
+   ],
+   "value": "16040",
+   "raw_unit": "명 건",
+   "snapshot_updated": "2021-08-23"
+  },
+  "DT_1B8000G:4556": {
+   "id": "DT_1B8000G:4556",
+   "table": "DT_1B8000G",
+   "csv_line_end": 4556,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생사망혼인이혼"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역별",
+     "code": "31",
+     "label": "경기도"
+    },
+    {
+     "axis": "종류별",
+     "code": "10",
+     "label": "출생아수(명)"
+    }
+   ],
+   "value": "77737",
+   "raw_unit": "명 건",
+   "snapshot_updated": "2021-08-23"
+  },
+  "DT_1B8000G:573": {
+   "id": "DT_1B8000G:573",
+   "table": "DT_1B8000G",
+   "csv_line_end": 573,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생사망혼인이혼"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역별",
+     "code": "11",
+     "label": "서울특별시"
+    },
+    {
+     "axis": "종류별",
+     "code": "10",
+     "label": "출생아수(명)"
+    }
+   ],
+   "value": "47445",
+   "raw_unit": "명 건",
+   "snapshot_updated": "2021-08-23"
+  },
+  "DT_1B81A23:2784": {
+   "id": "DT_1B81A23:2784",
+   "table": "DT_1B81A23",
+   "csv_line_end": 2784,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생아수"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "23",
+     "label": "인천광역시"
+    }
+   ],
+   "value": "16040",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B81A23:4348": {
+   "id": "DT_1B81A23:4348",
+   "table": "DT_1B81A23",
+   "csv_line_end": 4348,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생아수"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "31",
+     "label": "경기도"
+    }
+   ],
+   "value": "77737",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B81A23:74": {
+   "id": "DT_1B81A23:74",
+   "table": "DT_1B81A23",
+   "csv_line_end": 74,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생아수"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "11",
+     "label": "서울특별시"
+    }
+   ],
+   "value": "47445",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B040A3:10192": {
+   "id": "DT_1B040A3:10192",
+   "table": "DT_1B040A3",
+   "csv_line_end": 10192,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T21",
+    "label": "남자인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "41",
+     "label": "경기도"
+    }
+   ],
+   "value": "6754469",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:10223": {
+   "id": "DT_1B040A3:10223",
+   "table": "DT_1B040A3",
+   "csv_line_end": 10223,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T22",
+    "label": "여자인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "41",
+     "label": "경기도"
+    }
+   ],
+   "value": "6672545",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:2782": {
+   "id": "DT_1B040A3:2782",
+   "table": "DT_1B040A3",
+   "csv_line_end": 2782,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T21",
+    "label": "남자인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "11",
+     "label": "서울특별시"
+    }
+   ],
+   "value": "4701723",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:2813": {
+   "id": "DT_1B040A3:2813",
+   "table": "DT_1B040A3",
+   "csv_line_end": 2813,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T22",
+    "label": "여자인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "11",
+     "label": "서울특별시"
+    }
+   ],
+   "value": "4966742",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:7546": {
+   "id": "DT_1B040A3:7546",
+   "table": "DT_1B040A3",
+   "csv_line_end": 7546,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T21",
+    "label": "남자인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "28",
+     "label": "인천광역시"
+    }
+   ],
+   "value": "1473943",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:7577": {
+   "id": "DT_1B040A3:7577",
+   "table": "DT_1B040A3",
+   "csv_line_end": 7577,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T22",
+    "label": "여자인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "28",
+     "label": "인천광역시"
+    }
+   ],
+   "value": "1468885",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:10161": {
+   "id": "DT_1B040A3:10161",
+   "table": "DT_1B040A3",
+   "csv_line_end": 10161,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "41",
+     "label": "경기도"
+    }
+   ],
+   "value": "13427014",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:2751": {
+   "id": "DT_1B040A3:2751",
+   "table": "DT_1B040A3",
+   "csv_line_end": 2751,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "11",
+     "label": "서울특별시"
+    }
+   ],
+   "value": "9668465",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:7515": {
+   "id": "DT_1B040A3:7515",
+   "table": "DT_1B040A3",
+   "csv_line_end": 7515,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "28",
+     "label": "인천광역시"
+    }
+   ],
+   "value": "2942828",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:2750": {
+   "id": "DT_1B040A3:2750",
+   "table": "DT_1B040A3",
+   "csv_line_end": 2750,
+   "period": "2019",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "11",
+     "label": "서울특별시"
+    }
+   ],
+   "value": "9729107",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:2752": {
+   "id": "DT_1B040A3:2752",
+   "table": "DT_1B040A3",
+   "csv_line_end": 2752,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "11",
+     "label": "서울특별시"
+    }
+   ],
+   "value": "9509458",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:7514": {
+   "id": "DT_1B040A3:7514",
+   "table": "DT_1B040A3",
+   "csv_line_end": 7514,
+   "period": "2019",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "28",
+     "label": "인천광역시"
+    }
+   ],
+   "value": "2957026",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:7516": {
+   "id": "DT_1B040A3:7516",
+   "table": "DT_1B040A3",
+   "csv_line_end": 7516,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "28",
+     "label": "인천광역시"
+    }
+   ],
+   "value": "2948375",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B81A23:2783": {
+   "id": "DT_1B81A23:2783",
+   "table": "DT_1B81A23",
+   "csv_line_end": 2783,
+   "period": "2019",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생아수"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "23",
+     "label": "인천광역시"
+    }
+   ],
+   "value": "18522",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B81A23:2785": {
+   "id": "DT_1B81A23:2785",
+   "table": "DT_1B81A23",
+   "csv_line_end": 2785,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생아수"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "23",
+     "label": "인천광역시"
+    }
+   ],
+   "value": "14947",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B040A3:5143": {
+   "id": "DT_1B040A3:5143",
+   "table": "DT_1B040A3",
+   "csv_line_end": 5143,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "26",
+     "label": "부산광역시"
+    }
+   ],
+   "value": "3350380",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:6688": {
+   "id": "DT_1B040A3:6688",
+   "table": "DT_1B040A3",
+   "csv_line_end": 6688,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "27",
+     "label": "대구광역시"
+    }
+   ],
+   "value": "2385412",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:8521": {
+   "id": "DT_1B040A3:8521",
+   "table": "DT_1B040A3",
+   "csv_line_end": 8521,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "29",
+     "label": "광주광역시"
+    }
+   ],
+   "value": "1441611",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B81A23:1427": {
+   "id": "DT_1B81A23:1427",
+   "table": "DT_1B81A23",
+   "csv_line_end": 1427,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생아수"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "21",
+     "label": "부산광역시"
+    }
+   ],
+   "value": "14446",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B81A23:2311": {
+   "id": "DT_1B81A23:2311",
+   "table": "DT_1B81A23",
+   "csv_line_end": 2311,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생아수"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "22",
+     "label": "대구광역시"
+    }
+   ],
+   "value": "10661",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B81A23:3357": {
+   "id": "DT_1B81A23:3357",
+   "table": "DT_1B81A23",
+   "csv_line_end": 3357,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생아수"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "24",
+     "label": "광주광역시"
+    }
+   ],
+   "value": "7956",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B81A23:75": {
+   "id": "DT_1B81A23:75",
+   "table": "DT_1B81A23",
+   "csv_line_end": 75,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생아수"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "11",
+     "label": "서울특별시"
+    }
+   ],
+   "value": "45531",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B81A23:21": {
+   "id": "DT_1B81A23:21",
+   "table": "DT_1B81A23",
+   "csv_line_end": 21,
+   "period": "2019",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생아수"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "00",
+     "label": "전국"
+    }
+   ],
+   "value": "302676",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B81A23:22": {
+   "id": "DT_1B81A23:22",
+   "table": "DT_1B81A23",
+   "csv_line_end": 22,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생아수"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "00",
+     "label": "전국"
+    }
+   ],
+   "value": "272337",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B81A23:23": {
+   "id": "DT_1B81A23:23",
+   "table": "DT_1B81A23",
+   "csv_line_end": 23,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T1",
+    "label": "출생아수"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "00",
+     "label": "전국"
+    }
+   ],
+   "value": "260562",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B81A23:47": {
+   "id": "DT_1B81A23:47",
+   "table": "DT_1B81A23",
+   "csv_line_end": 47,
+   "period": "2019",
+   "frequency": "A",
+   "item": {
+    "code": "T2",
+    "label": "합계출산율"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "00",
+     "label": "전국"
+    }
+   ],
+   "value": "0.918",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B81A23:48": {
+   "id": "DT_1B81A23:48",
+   "table": "DT_1B81A23",
+   "csv_line_end": 48,
+   "period": "2020",
+   "frequency": "A",
+   "item": {
+    "code": "T2",
+    "label": "합계출산율"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "00",
+     "label": "전국"
+    }
+   ],
+   "value": "0.837",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B81A23:49": {
+   "id": "DT_1B81A23:49",
+   "table": "DT_1B81A23",
+   "csv_line_end": 49,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T2",
+    "label": "합계출산율"
+   },
+   "dimensions": [
+    {
+     "axis": "시군구별",
+     "code": "00",
+     "label": "전국"
+    }
+   ],
+   "value": "0.808",
+   "raw_unit": "명 가임여자 1명당 명",
+   "snapshot_updated": "2023-02-09"
+  },
+  "DT_1B040A3:10076": {
+   "id": "DT_1B040A3:10076",
+   "table": "DT_1B040A3",
+   "csv_line_end": 10076,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "36",
+     "label": "세종특별자치시"
+    }
+   ],
+   "value": "371895",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:10162": {
+   "id": "DT_1B040A3:10162",
+   "table": "DT_1B040A3",
+   "csv_line_end": 10162,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "41",
+     "label": "경기도"
+    }
+   ],
+   "value": "13565450",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:14704": {
+   "id": "DT_1B040A3:14704",
+   "table": "DT_1B040A3",
+   "csv_line_end": 14704,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "43",
+     "label": "충청북도"
+    }
+   ],
+   "value": "1597427",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:16138": {
+   "id": "DT_1B040A3:16138",
+   "table": "DT_1B040A3",
+   "csv_line_end": 16138,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "44",
+     "label": "충청남도"
+    }
+   ],
+   "value": "2119257",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  },
+  "DT_1B040A3:9070": {
+   "id": "DT_1B040A3:9070",
+   "table": "DT_1B040A3",
+   "csv_line_end": 9070,
+   "period": "2021",
+   "frequency": "A",
+   "item": {
+    "code": "T20",
+    "label": "총인구수"
+   },
+   "dimensions": [
+    {
+     "axis": "행정구역(시군구)별",
+     "code": "30",
+     "label": "대전광역시"
+    }
+   ],
+   "value": "1452251",
+   "raw_unit": "명",
+   "snapshot_updated": "2025-03-12"
+  }
+ },
+ "sources": {
+  "vital": {
+   "id": "DT_1B8000G",
+   "org_id": "101",
+   "title": "월.분기.연간 인구동향(출생사망혼인이혼)",
+   "survey": "인구동향조사",
+   "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B8000G",
+   "snapshot_file": "storage/kosis_data/raw/인구동향조사/101_DT_1B8000G.csv"
+  },
+  "birth": {
+   "id": "DT_1B81A23",
+   "org_id": "101",
+   "title": "시군구/출생아수 합계출산율",
+   "survey": "인구동향조사",
+   "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B81A23",
+   "snapshot_file": "storage/kosis_data/raw/인구동향조사/101_DT_1B81A23.csv"
+  },
+  "pop": {
+   "id": "DT_1B040A3",
+   "org_id": "101",
+   "title": "행정구역(시군구)별 성별 인구수",
+   "survey": "주민등록인구현황",
+   "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B040A3",
+   "snapshot_file": "storage/kosis_data/raw/주민등록인구현황/101_DT_1B040A3.csv"
+  },
+  "migration": {
+   "id": "DT_1B28022",
+   "org_id": "101",
+   "title": "성/국적별 외국인 국제이동(월간 연간)",
+   "survey": "국제인구이동통계",
+   "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1B28022",
+   "snapshot_file": "storage/kosis_data/raw/국제인구이동통계/101_DT_1B28022.csv"
+  },
+  "projection": {
+   "id": "DT_1BPA001",
+   "org_id": "101",
+   "title": "성 및 연령별 추계인구(1세별 5세별) / 전국",
+   "survey": "장래인구추계",
+   "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1BPA001",
+   "snapshot_file": "storage/kosis_data/raw/장래인구추계/101_DT_1BPA001.csv",
+   "unit_reference": {
+    "unit": "명",
+    "url": "https://kosis.kr/visual/populationKorea/PopulationPyramidDetail.do",
+    "note": "저장 CSV에는 단위 열이 없어 KOSIS 인구피라미드의 동일 추계 통계 단위를 참조."
+   }
+  },
+  "households": {
+   "id": "DT_1BZ05011",
+   "org_id": "101",
+   "title": "가구주의 성/연령별 추계가구-전국",
+   "survey": "장래가구추계",
+   "url": "https://kosis.kr/statHtml/statHtml.do?orgId=101&tblId=DT_1BZ05011",
+   "snapshot_file": "storage/kosis_data/raw/장래가구추계/101_DT_1BZ05011.csv"
+  }
+ },
+ "questions": {
+  "K001": [
+   "2020년 서울·인천·경기의 출생아 구성을 도넛 차트로 보여줘.",
+   [
+    "donut"
+   ]
+  ],
+  "K002": [
+   "2020년 서울·인천·경기의 사망자 수를 많은 순서대로 막대그래프로 보고 싶어. 가장 많은 곳도 알려줘.",
+   [
+    "bar"
+   ]
+  ],
+  "K003": [
+   "2020년 서울·인천·경기의 인구 자연증감을 막대그래프로 보여주고, 자연감소한 곳을 알려줘.",
+   [
+    "bar"
+   ]
+  ],
+  "K004": [
+   "서울의 2019~2021년 출생아 수를 꺾은선그래프로 보여주고, 처음보다 마지막에 얼마나 달라졌는지 알려줘.",
+   [
+    "line"
+   ]
+  ],
+  "K005": [
+   "2020년 서울·인천·경기의 혼인 건수가 전년보다 몇 % 달라졌는지 막대그래프로 비교해줘.",
+   [
+    "bar"
+   ]
+  ],
+  "K006": [
+   "2020년 서울·인천·경기에서 혼인 100건당 이혼이 몇 건이었는지 막대그래프로 비교해줘.",
+   [
+    "bar"
+   ]
+  ],
+  "K007": [
+   "2020년 서울·인천·경기의 합계출산율을 막대그래프로 비교하고 가장 높은 곳과 낮은 곳의 격차를 말해줘.",
+   [
+    "bar"
+   ]
+  ],
+  "K008": [
+   "2020년 서울·인천·경기의 출생아 수와 합계출산율을 각각 그래프로 보여줘. 두 지표에서 1위가 같은 지역인지 궁금해.",
+   [
+    "bar",
+    "bar"
+   ]
+  ],
+  "K009": [
+   "2020년 말 서울·인천·경기의 주민등록인구를 남녀로 나눠 한 묶음 막대그래프에서 비교해줘.",
+   [
+    "grouped_bar"
+   ]
+  ],
+  "K010": [
+   "2020년 말 서울·인천·경기의 주민등록인구 중 여성 비중을 막대그래프로 비교해줘.",
+   [
+    "bar"
+   ]
+  ],
+  "K011": [
+   "서울와 인천의 2019~2021년 말 주민등록인구 변화가 궁금해. 2019년을 100으로 놓고 함께 그려줘.",
+   [
+    "line"
+   ]
+  ],
+  "K012": [
+   "2020년 서울·인천·경기의 연말 주민등록인구 천 명당 그해 출생아가 몇 명인지 막대그래프로 비교해줘.",
+   [
+    "bar"
+   ]
+  ],
+  "K013": [
+   "인천의 2019~2021년 출생아 수와 연말 주민등록인구 추이를 각각 보여줘. 출생아가 가장 많았던 해의 인구도 알려줘.",
+   [
+    "line",
+    "line"
+   ]
+  ],
+  "K014": [
+   "2019~2021년 외국인 국제순이동을 막대그래프로 보여주고, 입국보다 출국이 많았던 해를 알려줘.",
+   [
+    "bar"
+   ]
+  ],
+  "K015": [
+   "2019~2021년 외국인 입국자와 출국자를 같은 꺾은선그래프에 그리고, 두 수가 가장 비슷했던 해를 찾아줘.",
+   [
+    "line"
+   ]
+  ],
+  "K016": [
+   "2020년 전체 외국인 입국자 중 중국·베트남·미국 국적이 각각 차지한 비중을 막대그래프로 보여줘.",
+   [
+    "bar"
+   ]
+  ],
+  "K017": [
+   "2030년 전국 추계인구를 저위·중위·고위 시나리오별로 비교하고, 고위와 저위가 몇 명 차이 나는지 알려줘. 막대그래프로 보고 싶어.",
+   [
+    "bar"
+   ]
+  ],
+  "K018": [
+   "2030년·2032년·2034년 전국 중위 추계인구를 꺾은선그래프로 보여주고, 첫해와 마지막 해 사이의 변화를 설명해줘.",
+   [
+    "line"
+   ]
+  ],
+  "K019": [
+   "2030년·2032년·2034년의 전국 추계가구에서 여성 가구주 가구가 차지하는 비중을 꺾은선그래프로 보여줘.",
+   [
+    "line"
+   ]
+  ],
+  "K020": [
+   "2020년 말 서울·인천·경기의 주민등록인구를 막대그래프로 보여주고, 세 지역 전체에서 가장 인구가 많은 곳을 알려줘.",
+   [
+    "bar"
+   ]
+  ],
+  "C001": [
+   "2021년 서울·부산·대구·인천·광주의 연말 주민등록인구와 그해 출생아 수의 관계를 산점도로 보여줘. 인구 대비 출생아가 가장 많은 곳도 알려줘.",
+   [
+    "scatter"
+   ]
+  ],
+  "C002": [
+   "2019~2021년 전국 출생아 수는 막대, 합계출산율은 선으로 한 복합 차트에서 보여줘. 두 지표가 가장 낮은 해도 알려줘.",
+   [
+    "combo"
+   ]
+  ],
+  "C003": [
+   "서울의 2019~2021년 말 주민등록인구를 남녀 누적 막대로 보여줘. 해마다 막대 전체가 몇 명인지도 알려줘.",
+   [
+    "stacked_bar"
+   ]
+  ],
+  "C004": [
+   "2030년 전국 중위 추계에서 0~4세·20~24세·40~44세·65~69세·80~84세 인구를 남녀 인구피라미드로 그려줘. 여성 쪽이 더 긴 연령대도 알려줘.",
+   [
+    "pyramid"
+   ]
+  ],
+  "C005": [
+   "2019~2021년 전국 사망자 수 추이를 0부터 채워지는 면적그래프로 보여줘. 최고였던 해도 알려줘.",
+   [
+    "area"
+   ]
+  ],
+  "C006": [
+   "2021년 중국·베트남·미국·일본 국적의 외국인 국제이동 규모를 원형 차트로 비교해줘. 입국자 수와 출국자 수를 합친 값으로 봐줘.",
+   [
+    "pie"
+   ]
+  ],
+  "C007": [
+   "2021년 서울·부산·대구·인천·광주을 버블 차트로 보여줘. 가로축은 출생아 수, 세로축은 연말 주민등록인구 중 여성 비중, 원의 크기는 혼인 건수로 해줘.",
+   [
+    "bubble"
+   ]
+  ],
+  "C008": [
+   "2021년 서울·부산·대구의 출생·사망·혼인·이혼 규모가 전년과 비교해 어떤지 레이더 차트로 보여줘. 각 지표의 전년 값은 100으로 둬.",
+   [
+    "radar"
+   ]
+  ],
+  "C009": [
+   "2021년 전국 17개 시도의 합계출산율을 시도 타일 지도로 보여주고 가장 높은 시도도 알려줘.",
+   [
+    "map"
+   ]
+  ],
+  "C010": [
+   "2019~2021년 중국·베트남·미국·일본 국적의 외국인 입국자 수를 국적과 연도의 히트맵으로 보여줘. 가장 큰 칸도 알려줘.",
+   [
+    "heatmap"
+   ]
+  ],
+  "C011": [
+   "2021년 말 수도권(서울·인천·경기)과 충청권(대전·세종·충북·충남)의 주민등록인구를 권역 아래 시도가 들어가는 트리맵으로 보여줘. 권역별 합계도 알려줘.",
+   [
+    "treemap"
+   ]
+  ],
+  "C012": [
+   "2019년과 2021년 서울·부산·대구·인천·광주의 합계출산율을 지역별 덤벨 차트로 비교해줘. 낮아진 곳도 알려줘.",
+   [
+    "dumbbell"
+   ]
+  ]
+ }
+}

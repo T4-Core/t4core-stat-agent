@@ -296,6 +296,8 @@ def main(argv=None):
         print(compare(*a.compare))
         return
     vs = judge_file(a.runs, "v2" if a.v2 else a.set, a.review, v2_path=a.v2)
+    # [NEW KOS-61] 판정 시트의 auto_* 열은 사람 판정을 덮기 전 값이어야 한다 (--review 가 있으면 한 번 더 자동만으로 판정)
+    auto = {(v.id, v.run, v.condition): v for v in judge_file(a.runs, "v2" if a.v2 else a.set, None, v2_path=a.v2)} if a.review else {}
     qs = load_questions_for("v2" if a.v2 else a.set, a.v2)
     runs = trace.load(a.runs)
     base = Path(a.out or Path(a.runs).parent / (Path(a.runs).name.split(".")[0] + "_report"))
@@ -311,21 +313,32 @@ def main(argv=None):
         (out / "summary.json").write_text(json.dumps(s, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
         (out / "report.md").write_text(markdown(s, (a.title or Path(a.runs).stem) + ("" if len(groups) == 1 else f" — {'/'.join(cond)}")),
                                        encoding="utf-8")
-        _review_sheet(cvs, out / "review.csv")
+        # [CHANGED KOS-61] 이전: _review_sheet(cvs, ...) → 사람 판정이 반영된 verdict 가 auto_verdict 열에 들어갔다
+        _review_sheet([auto.get((v.id, v.run, v.condition), v) for v in cvs], out / "review.csv", qs)
         print("wrote", out)
 
 
-def _review_sheet(vs: list[RunVerdict], path: Path):
-    """수동 판정 시트 (method.md 3.2). 자동 결과를 채워 두고 사람은 verdict · first_failure · slot · faithfulness · tags · note 만 쓴다"""
+def _review_sheet(vs: list[RunVerdict], path: Path, qs: dict | None = None):
+    """수동 판정 시트 (method.md 3.2). 자동 결과를 채워 두고 사람은 verdict · first_failure · slot · faithfulness · tags · note 만 쓴다
+    [NEW KOS-61] 골든셋 문항은 채점 기준(scoring_checks)을 열에 넣는다. 사람은 scoring_result 에 기준마다 1 · 0 을 공백으로 적는다"""
     import csv
+    from eval.generator.verdict import load_review
+    golden = {k: ((q.v2 or {}).get("golden") or {}).get("scoring_checks") for k, q in (qs or {}).items()}
+    extra = any(golden.values())
+    # [CHANGED KOS-61] 이전: 사람 입력 열을 늘 빈 값으로 다시 썼다 → 판정을 적은 시트로 report --review 를 돌리면 판정이 지워졌다.
+    # 같은 경로에 시트가 있으면 사람이 쓰는 열은 그대로 옮긴다 (자동 열만 갱신)
+    old = load_review(path)
+    human = ["verdict", "first_failure", "slot", "faithfulness", "tags", "note"]
     with path.open("w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["id", "run", "auto_verdict", "auto_first_failure", "needs_review", "auto_issues",
-                    "verdict", "first_failure", "slot", "faithfulness", "tags", "note"])
+        w.writerow(["id", "run", "auto_verdict", "auto_first_failure", "needs_review", "auto_issues"] + human
+                   + (["scoring_checks", "scoring_result"] if extra else []))
         for v in vs:
             issues = "; ".join(f"{x['code']}:{x['message'][:60]}" for x in v.findings
                                if x["stage"] in ("stage1", "stage2") and x["ok"] is not True)
-            w.writerow([v.id, v.run, v.verdict, " ".join(v.first_failure), "needs_review" in v.tags, issues, "", "", "", "", "", ""])
+            prev = old.get((v.id, int(v.run))) or {}
+            w.writerow([v.id, v.run, v.verdict, " ".join(v.first_failure), "needs_review" in v.tags, issues] + [prev.get(c, "") for c in human]
+                       + ([" | ".join(golden.get(v.id) or []), prev.get("scoring_result", "")] if extra else []))
 
 
 if __name__ == "__main__":

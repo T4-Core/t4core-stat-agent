@@ -64,6 +64,12 @@ cd frontend/web
 npm run dev
 ```
 
+```powershell
+# 현재 llm 뭔지 확인 코드
+Invoke-RestMethod http://localhost:8000/api/v1/rag/hcx-check | ConvertTo-Json -Depth 5
+
+```
+
 ### 접속 주소
 
 | 화면 | 주소 | 이동 방법 |
