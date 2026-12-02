@@ -2,7 +2,8 @@
 조건 검증·되묻기 — 필수 슬롯 3개 (시점·지역·대상)
 
   시점 규칙 (configs/pipeline.yaml)
-    - 시점이 비었는데 질문에 '최근·요즘·현재…' → base_year (2026년). recent_as_latest 면 시점을 비움 (표마다 최신 연도)
+    - 질문에 '요즘·최근·근래·요새·최신' → 시점을 비우고 시점요청=최신 (표마다 가진 최신 연도, recent_min_year 전에 끝난 표는 '없음')
+    - 질문에 '현재·지금' → current_year 한 해 + 시점요청=현재 (그 해가 없는 표는 다른 해로 대신하지 않고 '없음'). 요즘류보다 먼저
     - 시점이 비었는데 '추이·변화…' 또는 의도 '추이' → 최근 trend_years 년 (2022~2026년)   ('추이'가 '최근'보다 우선)
     - 시점이 비었는데 비교축이 연도(해끼리 비교: '혼인건수가 가장 적은 해는?') → year_compare_years
         0(기본) = 시점을 비워 둠 → View 가 표의 수록 기간 전체를 씀 (되묻기에서도 시점이 빠졌다고 보지 않음)
@@ -23,9 +24,14 @@ from backend.rag.ingestion.normalize import SIDO_CANON
 from backend.rag.query_analyzer.grounding import target_tables, target_values
 
 # 질문에 시점이 '명시'됐는가 — 연도·작년·N년 전·최근 N년·월·분기 등. 명시가 없으면 재작성 모듈의 시점 추정('요즘' → 최신 연도)을
-# 설정 규칙('요즘' → base_year, '추이' → 최근 N년)으로 바꿈. '최근 3년'처럼 기간이 명시된 표현은 재작성 모듈 해석을 그대로 둠
+# 설정 규칙('요즘' → 표마다 최신, '현재' → current_year, '추이' → 최근 N년)으로 바꿈. '최근 3년'처럼 기간이 명시된 표현은 그대로 둠
 EXPLICIT_TIME_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)|\d+\s*(?:년|개년)|작년|올해|금년|전년|내년|재작년|지난\s*해|\d+\s*월|분기|반기|"
                               r"(?:일|이|삼|사|오|육|칠|팔|구|십)\s*년\s*(?:간|전|동안)")
+
+
+def _current_word(q, s):
+    """'현재·지금' (띄어쓰기 뺀 질문). '지금까지' 는 기간이라 아님"""
+    return next((w for w in s.current_words if re.search(re.escape(w) + r"(?!까지)", q)), None)
 
 
 def apply_time_rules(raw_slots, question, intents, s):
@@ -34,8 +40,8 @@ def apply_time_rules(raw_slots, question, intents, s):
         return raw_slots, []
     q = re.sub(r"\s+", "", question or "")
     trend = any(w in q for w in s.trend_words) or any(i in s.trend_intents for i in intents or [])
-    latest_on = getattr(s, "recent_as_latest", False)
-    recent = next((w for w in [*s.recent_words, *(["최신"] if latest_on else [])] if w in q), None)
+    current = _current_word(q, s)
+    recent = next((w for w in s.recent_words if w in q and w not in s.current_words), None)
     prev = raw_slots.get("시점")
     tag = f" (재작성 모듈 추정 {prev} 대신)" if prev else ""
     axis = year_axis(raw_slots, s)
@@ -50,12 +56,18 @@ def apply_time_rules(raw_slots, question, intents, s):
         why = next((w for w in s.trend_words if w in q), None) or "의도 추이"
         return ({**raw_slots, "시점": [f"{y}년" for y in yrs]},
                 [f"'{why}' → 최근 {s.trend_years}년 ({yrs[0]}~{yrs[-1]}년){tag}"])
-    if recent:
-        if getattr(s, "recent_as_latest", False):  # 연도를 정하지 않고 표마다 최신 연도 (공표가 늦은 표도 후보로)
-            return ({**raw_slots, "시점": [], "시점요청": ["최신"]},
-                    [f"'{recent}' → 시점 없이 각 표의 최신 연도 (최신 공표 기준){tag}"])
-        return {**raw_slots, "시점": [f"{s.base_year}년"]}, [f"'{recent}' → {s.base_year}년{tag}"]
+    if current:  # 그 해 자료만 (없으면 View 가 '없음')
+        return ({**raw_slots, "시점": [f"{s.current_year}년"], "시점요청": ["현재"]},
+                [f"'{current}' → {s.current_year}년만 (없으면 없음){tag}"])
+    if recent:  # 연도를 정하지 않고 표마다 가진 최신 연도 (공표가 늦은 표도 후보로)
+        return ({**raw_slots, "시점": [], "시점요청": ["최신"]},
+                [f"'{recent}' → 시점 없이 가진 표 중 최신 ({s.recent_min_year}년 전에 끝난 표는 없음){tag}"])
     return raw_slots, []
+
+
+def apply_time_rules_subs(sub_slots, question, intents, s):
+    """재작성 모듈이 나눈 하위 질문 슬롯에도 같은 시점 규칙 (하위 단위에 HCX 추정 연도가 남지 않게)"""
+    return [apply_time_rules(ss, question, intents, s)[0] for ss in sub_slots or []] if sub_slots else sub_slots
 
 
 def year_axis(raw_slots, s):

@@ -260,21 +260,53 @@ def test_prune_units_keeps_main_copy_with_role_units():
     assert [u["unit"] for u in out] == ["main", "k-1", "k-2"]
 
 
-# ── 최신 요청 (쿼리 모듈 시점요청=최신, settings.recent_as_latest) ─────────────────────
-def test_latest_request_pushes_long_ended_tables_further(s):
-    """'요즘' 을 연도 없이 넘기면(시점요청=최신) 마지막 연도가 latest_from - 1 보다 이른 표는 stale 대신 stale_far.
-    표시가 없으면(기존 동작) 똑같이 stale. FR_* 는 2024 까지(LATEST_FROM 이상) 라 깎이지 않음"""
+# ── 요즘·현재 (쿼리 모듈 시점요청=최신·현재) — 주제 먼저, 시점은 주제가 비슷한 표끼리만 ─────────────
+def test_time_request_flags():
     assert parse_question("요즘 외국인주민 자녀", {"시점요청": ["최신"]}, "2026-11-18").latest
     assert not parse_question("요즘 외국인주민 자녀", {"시점": [2020], "시점요청": ["최신"]}, "2026-11-18").latest
-    q0 = parse_question("외국인주민 자녀수", {}, "2026-11-18")
-    q1 = parse_question("외국인주민 자녀수", {"시점요청": ["최신"]}, "2026-11-18")
-    f0, _ = s.feasibility(q0)
-    f1, why1 = s.feasibility(q1)
+    q = parse_question("지금 외국인주민 자녀", {"시점": [2025], "시점요청": ["현재"]}, "2026-11-18")
+    assert q.current and q.years == [2025]
+    assert not parse_question("2025년 외국인주민 자녀", {"시점": [2025]}, "2026-11-18").current
+
+
+def test_current_request_keeps_topic_tables_without_the_year(s):
+    """'지금' (2025년만): 2025년이 없어도 2020년 이후에 끝난 표(공표가 늦은 같은 시리즈)는 약하게만(current_miss) —
+    주제가 다른 2025년 표가 올라오던 문제. 2020년 전에 끝난 옛 판은 stale_far (답할 수 없는 옛 인구총조사 판이 올라오지 않게).
+    '2025년 …' 처럼 연도를 직접 쓴 질문은 그대로 year_floor"""
+    fz = s.s["feas"]
+    assert fz["year_floor"] < fz["current_miss"] < 1 and fz["stale_far"] < fz["current_miss"]
+    fc, why = s.feasibility(parse_question("지금 외국인주민 자녀수", {"시점": [2025], "시점요청": ["현재"]}, "2026-11-18"))
+    fe, _ = s.feasibility(parse_question("2025년 외국인주민 자녀수", {"시점": [2025]}, "2026-11-18"))
+    seen = set()
+    for i, f in enumerate(s.ch.facets):
+        if f.year_cover([2025]) == 0:
+            old = (f.last_year() or 0) < 2020
+            seen.add(old)
+            k = fz["stale_far"] if old else fz["current_miss"]
+            assert fc[i] == pytest.approx(fe[i] * k / fz["year_floor"])
+            assert any("2025년 없음" in n for n in (why[i] or []))
+        else:
+            assert fc[i] == pytest.approx(fe[i])
+    assert seen == {True, False}
+
+
+def test_no_year_prefers_recent_tables_mildly(s):
+    """연도 없는 질문(시점 말 없음 · 요즘): 마지막 연도가 LATEST_FROM(2025) 전이면 stale(약하게 — 공표가 늦은 같은 시리즈),
+    stale_far_from(2020) 전이면 옛 판 — 요즘은 stale_far(답할 수 없음), 시점 말이 없으면 stale_old"""
+    from backend.rag.search.resolve import LATEST_FROM
+    fz = s.s["feas"]
+    assert LATEST_FROM == 2025 and fz["stale_far_from"] == 2020
+    assert fz["stale_far"] < fz["stale_old"] < fz["stale"] < 1
+    f0, why0 = s.feasibility(parse_question("외국인주민 자녀수", {}, "2026-11-18"))
+    f1, _ = s.feasibility(parse_question("외국인주민 자녀수", {"시점요청": ["최신"]}, "2026-11-18"))
     lasts = [fc.last_year() or 0 for fc in s.ch.facets]
-    assert any(x < 2023 for x in lasts) and any(x >= 2024 for x in lasts)   # 코퍼스에 두 경우가 다 있음
-    for i, fc in enumerate(s.ch.facets):
-        last = fc.last_year() or 0
-        if last >= 2024:
-            assert f0[i] == f1[i]
-        elif last < 2023:
-            assert f1[i] < f0[i] and any("이전에 끝남" in n for n in (why1[i] or []))
+    assert any(x < 2020 for x in lasts) and any(2020 <= x < 2025 for x in lasts) and any(x >= 2025 for x in lasts)
+    for i, last in enumerate(lasts):
+        assert f1[i] < f0[i] if last < 2020 else f0[i] == f1[i]
+        notes = why0[i] or []
+        if last >= 2025:
+            assert not any("최신 자료 없음" in n for n in notes)
+        elif last >= 2020:
+            assert "최신 자료 없음" in notes
+        else:
+            assert any("이전에 끝남" in n for n in notes)

@@ -290,9 +290,11 @@ def years_text(ys):
 YEAR_AXES = {"연도", "연도별", "년도", "해", "시점", "기간", "연간"}  # 해끼리 비교하는 비교축 (configs/pipeline.yaml year_axes 와 같게)
 
 
-def match_period(prof, f, notes, outside=None):
+def match_period(prof, f, notes, outside=None, unavailable=None):
     """outside: 요청 기간이 표 수록 기간과 하나도 겹치지 않으면 {requested, available, applied} 를 채움
-    (build_view 가 metadata.period_outside 로 — 모듈 3·6 이 '그 기간 자료는 2000년부터' 로 안내)"""
+    (build_view 가 metadata.period_outside 로 — 모듈 3·6 이 '그 기간 자료는 2000년부터' 로 안내)
+    unavailable: '현재·지금'(시점요청=현재) 인데 그 해가 없으면 다른 해로 대신하지 않고 {requested, available} 를 채움
+    (build_view 가 값 없는 View + metadata.period_unavailable 로)"""
     se = next((s for s in SE_PREF if s in prof["periods"]), next(iter(prof["periods"])))
     avail = sorted({p["year"] for p in prof["periods"][se]})
     want = f.get("시점")
@@ -302,6 +304,12 @@ def match_period(prof, f, notes, outside=None):
         span = f"{avail[0]}~{avail[-1]}"
         if miss and use:
             note(notes, "시점", "missing", f"시점 {years_text(miss)} 은(는) 이 표에 없음 (수록 {span})", requested=miss)
+        if not use and "현재" in (f.get("시점요청") or []):
+            note(notes, "시점", "missing", f"{years_text(want)}년 자료 없음 (이 표 수록 {span}) — 다른 해 값으로 대신하지 않음",
+                 requested=list(want), applied=[])
+            if unavailable is not None:
+                unavailable.update(requested=f"{years_text(want)}년", available=span)
+            return se, list(want)
         if not use:
             # 겹치는 해가 없음 → 가장 가까운 끝 해를 참고로 (요청이 모두 앞이면 첫 해, 그 밖에는 최신)
             near = avail[0] if max(want) < avail[0] else avail[-1]
@@ -523,6 +531,17 @@ def match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False):
     return tot
 
 
+def recent_cutoff(last, f, min_year, notes, unavailable):
+    """'요즘·최근'(시점요청=최신) 인데 값이 있는 최신 연도가 min_year 전 → 오래된 값으로 대신하지 않고 '없음' (True)"""
+    if "최신" not in (f.get("시점요청") or []) or last is None or int(last) >= min_year:
+        return False
+    want = f"최근({min_year}년 이후)"
+    note(notes, "시점", "missing", f"{want} 자료 없음 (이 표는 {last}년까지) — 오래된 값으로 대신하지 않음",
+         requested=want, applied=[])
+    unavailable.update(requested=want, available=f"~{last}")
+    return True
+
+
 # ── View 만들기 ─────────────────────────────────────────────────
 def build_view(tbl_id, f, num, con=None):
     # f = 슬롯 dict (연령은 {"from","to"}), num = id 번호 자리 ('질문ID-순위', 예: '12-1')
@@ -536,8 +555,8 @@ def build_view(tbl_id, f, num, con=None):
         if prof is None:
             raise FileNotFoundError(f"원본 CSV 없음: {tbl_id}")
         stems = term_stems((f.get("지표") or []) + (f.get("대상") or []))
-        outside = {}
-        se, years = match_period(prof, f, notes, outside)
+        outside, unavailable = {}, {}
+        se, years = match_period(prof, f, notes, outside, unavailable)
         dims, miss = {}, []
         for l in prof["levels"]:
             sel = match_level(l, f, stems, notes, miss)
@@ -579,7 +598,11 @@ def build_view(tbl_id, f, num, con=None):
                 note(notes, "시점", "latest_shift", f"최신 {years[-1]} 은 값이 없어 값이 있는 최신 {y} 사용",
                      requested=[years[-1]], applied=[int(y)])
                 years = [int(y)]
+            from backend.core.settings import get_settings
+            recent_cutoff(int(y) if y is not None else years[-1], f, get_settings().recent_min_year, notes, unavailable)
         where.append(f"year IN ({', '.join(map(str, years))})")
+        if unavailable:  # 요청한 시점의 자료 없음 → 값 없는 View (답변이 다른 해 값을 그 시점 값처럼 말하지 않게)
+            where.append("FALSE")
         label_cols = [f"c{i}_label AS \"{l['obj_nm']}\"" for i, (l, _) in dims.items()]
         order = ["period_date"] + [f"c{i}_ord" for i in dims] + ["itm_ord"]
         df = con.execute(f'''
@@ -627,7 +650,8 @@ def build_view(tbl_id, f, num, con=None):
                      "items": item_names,
                      "dims": [l["obj_nm"] for l, sel in dims.values() if len(sel) > 1],
                      **({"indicator_missing": miss} if miss else {}),
-                     **({"period_outside": outside} if outside else {})},
+                     **({"period_outside": outside} if outside else {}),
+                     **({"period_unavailable": unavailable} if unavailable else {})},
         "source": {"table_key": prof["table_key"], "file": prof["file"], "org_id": prof["org_id"],
                    "tbl_id": prof["tbl_id"], "prd_se": se, "itm_id": [i["itm_id"] for i in items],
                    "dims": {f"c{i}": {"codes": [c["code"] for c in sel]} for i, (l, sel) in dims.items()},

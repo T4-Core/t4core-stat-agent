@@ -45,13 +45,18 @@ DEFAULTS = {
                 "ctx_value": 0.4, "ctx_lex": 0.3, "ctx_title": 0.4},
     # 가능성 계수 (곱). 시점: 하나도 못 담으면 year_floor, 일부라도 담으면 year_partial + (1 - year_partial) × 담은 비율
     # → 요청 연도를 다 담지 못한 표도 후보로 남고(2005·2025 를 서로 다른 연도판이 나눠 가진 경우), View 가 있는 연도만 줌
-    "feas": {"year_floor": 0.12, "year_partial": 0.6, "stale": 0.5, "cycle_miss": 0.4,
+    "feas": {"year_floor": 0.12, "year_partial": 0.6, "stale": 0.9, "cycle_miss": 0.4,
              "sub_named": 1.0, "sub_level": 0.85, "sub_miss": 0.25, "sido_miss": 0.45, "axis_miss": 0.4,
              "age_miss": 0.5, "sex_miss": 0.65, "survey_hit": 1.35, "extra_dim": 0.12, "extra_dim_floor": 0.6,
-             "latest_from": None,
-             # 최신 요청(QueryView.latest)일 때만: 마지막 연도가 stale_far_from 보다 이른 표는 stale 대신 stale_far
-             # ('요즘 4인 가구' 에 2005년 한 해짜리 표가 1위로 오르던 문제). None = latest_from - 1 (2026 기준 2023 까지는 stale)
-             "stale_far": 0.2, "stale_far_from": None,
+             # 연도를 묻지 않은 질문(시점 말 없음·요즘) — 표의 마지막 연도로 세 무리
+             #   latest_from(None = resolve.LATEST_FROM) 이후 → 1 / stale_far_from~latest_from 전 (공표가 늦은 같은 시리즈) → stale
+             #   stale_far_from 전 (옛 판) → 요즘(QueryView.latest) 이면 stale_far, 시점 말이 없으면 stale_old
+             # 공표가 늦은 표를 크게 깎으면 주제가 다른 최신 표가 올라오고, 옛 판을 약하게 깎으면 수가 많은 옛 인구총조사 판이 올라옴
+             # (옛 판은 '요즘' 에 답할 수 없음 — View 가 '없음')
+             "latest_from": None, "stale_far": 0.2, "stale_old": 0.5, "stale_far_from": 2020,
+             # '현재·지금'(QueryView.current) 인데 요청 연도가 없는 표: stale_far_from 이후에 끝났으면 current_miss (주제 먼저,
+             # View 가 '없음'), 그 전에 끝난 옛 판이면 stale_far
+             "current_miss": 0.9,
              # 주기: 분기를 물었는데 분기가 없고 월만 있음(계산으로 얻음) → cycle_derived (반기 ← 분기·월도 같음)
              "cycle_derived": 0.9,
              # 인구 이동 범위·방향 (movement.py): 묻는 이동이 표에 없음 → move_miss · 전출지×전입지 행렬로 계산 가능 → move_derived
@@ -314,15 +319,21 @@ class TableSearch:
             and all(SUB_RE.match(x) for x in qv.subs)
         for i, f in enumerate(self.ch.facets):
             notes = []
-            if qv.years:
+            if qv.years and qv.current:
+                if f.year_cover(qv.years) < 1:
+                    far = fz.get("stale_far_from") or latest - 1
+                    old = (f.last_year() or 0) < far
+                    out[i] *= fz["stale_far"] if old else fz.get("current_miss", fz["year_floor"])
+                    notes.append(f"{'·'.join(map(str, qv.years))}년 없음" + (f" ({far}년 이전에 끝남)" if old else ""))
+            elif qv.years:
                 c = f.year_cover(qv.years)
                 out[i] *= fz["year_floor"] if c == 0 else fz["year_partial"] + (1 - fz["year_partial"]) * c
                 if c < 1:
                     notes.append(f"시점 {round(c, 2)}")
             elif (f.last_year() or 0) < latest:
                 far = fz.get("stale_far_from") or latest - 1
-                if qv.latest and (f.last_year() or 0) < far:
-                    out[i] *= fz.get("stale_far", fz["stale"])
+                if (f.last_year() or 0) < far:
+                    out[i] *= fz["stale_far"] if qv.latest else fz.get("stale_old", fz["stale"])
                     notes.append(f"최신 자료 없음 ({far}년 이전에 끝남)")
                 else:
                     out[i] *= fz["stale"]

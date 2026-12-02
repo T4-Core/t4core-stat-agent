@@ -27,7 +27,7 @@ from backend.core.settings import with_overrides
 from backend.core.tracking import Tracer
 from backend.rag.csv_index.store import norm
 from backend.rag.query_analyzer.adapter import is_out_of_scope, sub_intents_of, to_view_bundle
-from backend.rag.query_analyzer.clarify import apply_selections, apply_time_rules, check
+from backend.rag.query_analyzer.clarify import apply_selections, apply_time_rules, apply_time_rules_subs, check
 from backend.rag.query_analyzer.decompose import REGION_SLOTS, _numeric, concepts, decompose
 from backend.rag.query_analyzer.grounding import ground_slots
 from backend.rag.query_analyzer.search_text import llm_text, rule_text
@@ -473,7 +473,7 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
     with tr.step("시점 규칙", base_year=s.base_year, trend_years=s.trend_years) as st:
         raw, rules = apply_time_rules(raw, question, state["intents"], s)
         st.output = {"시점": raw.get("시점"), "rules": rules}
-    state = {**state, "raw_slots": raw}
+    state = {**state, "raw_slots": raw, "sub_slots": apply_time_rules_subs(state.get("sub_slots"), question, state["intents"], s)}
 
     with tr.step("동의어 조회 + 슬롯 접지", csv_scope=s.csv_scope, contain_min_len=s.contain_min_len,
                  n_tables=len(idx.table_ids(s.csv_scope))) as st:

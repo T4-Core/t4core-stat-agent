@@ -3,10 +3,13 @@
 
 # ── 필수 슬롯·시점 규칙 ──
 required_slots: [시점, 지역, 대상]       # 대상 = 대상 또는 지표 값이 CSV 의 행(항목·분류 값)에 있으면 충족
-base_year: 2026                          # '최근·요즘' 이 가리키는 해 (base_year_mode: fixed 일 때)
+base_year: 2026                          # '추이'·해끼리 비교의 기준 해 (base_year_mode: fixed 일 때)
 base_year_mode: data                     # data = CSV 값 사전의 최신 연도(추계 연도 제외) / fixed = base_year
 trend_years: 5                           # '추이·변화' 의 기간 (기준 해 포함 5개 해)
-recent_words: [최근, 요즘, 현재, 지금, 근래, 요새]
+recent_words: [최근, 요즘, 근래, 요새, 최신]   # '요즘' → 표마다 가진 최신 (recent_min_year 전에 끝난 표는 없음)
+current_words: [현재, 지금]                  # '현재' → current_year 한 해만 (없으면 없음)
+current_year: 2025
+recent_min_year: 2020
 trend_words: [추이, 변화, 흐름, 추세, 동향, 변동]
 trend_intents: [추이]                    # 이 의도면 시점이 없을 때 추이 규칙 적용
 year_axes: [연도, 연도별, 년도, 해, 시점, 기간, 연간]   # 이 비교축이면 '해끼리 비교' ('혼인건수가 가장 적은 해는?')

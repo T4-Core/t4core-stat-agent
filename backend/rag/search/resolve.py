@@ -20,7 +20,7 @@ from backend.rag.ingestion.meta_profile import load_meta_profiles
 from backend.rag.ingestion.normalize import SIDO, SIDO_ALIAS
 from backend.rag.view.build import SEX_ALIAS, full_names, has_sex, note, squash, years_text
 
-LATEST_FROM = 2024  # 연도를 안 물었을 때 "최신 표" = 이 해 이후 자료가 있는 표
+LATEST_FROM = 2025  # 연도를 안 물었을 때 "최신 표" = 이 해 이후 자료가 있는 표 (configs/pipeline.yaml current_year 와 같게)
                          # 정답이 조건 단계에서 11~20위로 밀리면 dense 가 볼 기회가 없던 문제 (144문항 중 29건)
 
 # 지표 조건 확인에서 빼는 계산 단어 — 표의 항목 이름이 아니라 계산 방법 ('보증부월세비율' → '보증부월세')

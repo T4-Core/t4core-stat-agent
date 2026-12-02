@@ -88,7 +88,12 @@ def main():
     from backend.rag.query_analyzer.analyze import analyze
     a = analyze("요즘 동두천시 인구", today="2026-11-16", overrides={"base_year_mode": "data", "clarify_mode": "soft"},
                 previous=state("요즘 동두천시 인구", "동두천시 인구수", {"지역": ["동두천시"], "지표": ["인구수"]}))
-    assert a["view_bundle"]["filters"]["시점"] == [2025], a["view_bundle"]["filters"]
+    assert "시점" not in a["view_bundle"]["filters"] and a["view_bundle"]["filters"]["시점요청"] == ["최신"], \
+        a["view_bundle"]["filters"]                                       # '요즘' = 시점 없이 표마다 최신
+    a = analyze("지금 동두천시 인구", today="2026-11-16", overrides={"base_year_mode": "data", "clarify_mode": "soft"},
+                previous=state("지금 동두천시 인구", "동두천시 인구수", {"지역": ["동두천시"], "지표": ["인구수"]}))
+    assert a["view_bundle"]["filters"]["시점"] == [2025] and a["view_bundle"]["filters"]["시점요청"] == ["현재"], \
+        a["view_bundle"]["filters"]                                       # '지금' = current_year 한 해만
     a = analyze("1985년 안동군의 주택 총계", today="2026-11-16", overrides={"clarify_mode": "soft"},
                 previous=state("1985년 안동군의 주택 총계", "1985년 안동군 주택", {"시점": ["1985년"], "지역": ["안동군"]}))
     assert "안동" not in (a["view_bundle"]["filters"].get("지표") or []), a["view_bundle"]["filters"]
