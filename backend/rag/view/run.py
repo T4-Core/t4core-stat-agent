@@ -18,10 +18,18 @@ import uuid
 
 from backend.data_engine.duckdb_client import connect
 from backend.rag.search.resolve import search_query
-from backend.rag.view.build import build_view
+from backend.rag.view.build import build_view, squash
 
 TOP_K = 10
 N_VIEWS = 3
+
+
+def search_question(b):
+    """검색에 넘길 원문 질문 = original + 되묻기에서 고른 대상(selected_terms). 질문에 이미 있는 말은 다시 붙이지 않음.
+    original 자체는 바꾸지 않음 (답변 모듈이 원문으로 읽음)"""
+    q = b.get("original") or ""
+    add = [t for t in b.get("selected_terms") or [] if squash(t) and squash(t) not in squash(q)]
+    return " ".join([q, *dict.fromkeys(add)]).strip()
 
 
 def units_of(b, sub_ids=None):
@@ -77,6 +85,7 @@ def run_query(b, top_k=TOP_K, n_views=N_VIEWS, sub_ids=None, progress=None, sear
     b["query_id"] = b.get("query_id") or uuid.uuid4().hex[:8]
     con = connect()
     out_units = []
+    question = search_question(b)
     try:
         units = units_of(b, sub_ids)
         copy = main_copy(units) if skip_main else None  # main 도 검색하면 복사본은 하위 단위 그대로 (평가와 같게)
@@ -86,7 +95,7 @@ def run_query(b, top_k=TOP_K, n_views=N_VIEWS, sub_ids=None, progress=None, sear
             label = b["query_id"] if uid == "main" else uid
             notes = []
             sq = search_query(text, f)                     # 지역·시점 단어를 빼고 지표·대상 단어를 더함
-            cands = search_fn(sq, top_k, filters=f, question=b.get("original"), unit="main" if i == copy else uid)
+            cands = search_fn(sq, top_k, filters=f, question=question, unit="main" if i == copy else uid)
             views, good = [], 0
             for c in (cands if fill else cands[:n_views]):
                 if fill and good >= n_views:

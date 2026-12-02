@@ -519,6 +519,14 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
         rb = {"original": question, "rewritten": b.get("rewritten") or question, "intent": intent, "filters": main_f,
               "sub_questions": sub_texts, "sub_filters": sub_f or None}
         vb, vnotes = to_view_bundle(rb, query_id, "rewritten", sub_intents or None)
+        # 되묻기에서 고른 대상 → 검색의 원문 질문에도 붙임 (view/run.py search_question). 원문에 대상이 없으면
+        # 고른 대상이 검색 문장(재작성 채널)에만 들어가 주 신호(원문 채널·dense)에는 '통계 보여줘' 만 남던 문제
+        picked = []
+        for k in ("대상", "지표"):
+            x = (selections or {}).get(k)
+            picked += [x] if isinstance(x, str) else [str(v) for v in x or []]
+        if picked:
+            vb["selected_terms"] = list(dict.fromkeys(picked))
         names = [c["name"] for c in concepts(grounded)]
         # 재작성 문장이 슬롯을 담지 못했으면(되묻기로 채운 값, 재작성 실패로 원문 그대로) 슬롯 값으로 검색 문장
         from backend.rag.query_analyzer.values import slot_text
