@@ -27,10 +27,11 @@ from backend.core.settings import with_overrides
 from backend.core.tracking import Tracer
 from backend.rag.csv_index.store import norm
 from backend.rag.query_analyzer.adapter import is_out_of_scope, sub_intents_of, to_view_bundle
-from backend.rag.query_analyzer.clarify import apply_selections, apply_time_rules, check
+from backend.rag.query_analyzer.clarify import apply_selections, apply_time_rules, apply_time_rules_subs, check
 from backend.rag.query_analyzer.decompose import REGION_SLOTS, _numeric, concepts, decompose
 from backend.rag.query_analyzer.grounding import ground_slots
 from backend.rag.query_analyzer.search_text import llm_text, rule_text
+from backend.rag.search.resolve import AGE_RE
 
 STRING_SLOTS = ("지역", "전출지", "전입지", "대상", "지표", "성별", "국적", "조건", "이동", "비교축")
 
@@ -473,7 +474,7 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
     with tr.step("시점 규칙", base_year=s.base_year, trend_years=s.trend_years) as st:
         raw, rules = apply_time_rules(raw, question, state["intents"], s)
         st.output = {"시점": raw.get("시점"), "rules": rules}
-    state = {**state, "raw_slots": raw}
+    state = {**state, "raw_slots": raw, "sub_slots": apply_time_rules_subs(state.get("sub_slots"), question, state["intents"], s)}
 
     with tr.step("동의어 조회 + 슬롯 접지", csv_scope=s.csv_scope, contain_min_len=s.contain_min_len,
                  n_tables=len(idx.table_ids(s.csv_scope))) as st:
@@ -519,6 +520,19 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
         rb = {"original": question, "rewritten": b.get("rewritten") or question, "intent": intent, "filters": main_f,
               "sub_questions": sub_texts, "sub_filters": sub_f or None}
         vb, vnotes = to_view_bundle(rb, query_id, "rewritten", sub_intents or None)
+        # 되묻기에서 고른 대상 → 검색의 원문 질문에도 붙임 (view/run.py search_question). 원문에 대상이 없으면
+        # 고른 대상이 검색 문장(재작성 채널)에만 들어가 주 신호(원문 채널·dense)에는 '통계 보여줘' 만 남던 문제
+        picked = []
+        for k in ("대상", "지표"):
+            x = (selections or {}).get(k)
+            picked += [x] if isinstance(x, str) else [str(v) for v in x or []]
+        if picked:
+            vb["selected_terms"] = list(dict.fromkeys(picked))
+        # 연령을 숫자 없이 말로만 물음('고령자'·'노인' → 65세 이상) → View 가 표 자체가 그 연령대 표면 표의 합계로 (build.age_by_subject)
+        if not AGE_RE.search(question or ""):
+            for vf in [vb.get("filters"), *(vb.get("sub_filters") or [])]:
+                if vf and vf.get("연령"):
+                    vf["연령요청"] = ["말"]
         names = [c["name"] for c in concepts(grounded)]
         # 재작성 문장이 슬롯을 담지 못했으면(되묻기로 채운 값, 재작성 실패로 원문 그대로) 슬롯 값으로 검색 문장
         from backend.rag.query_analyzer.values import slot_text

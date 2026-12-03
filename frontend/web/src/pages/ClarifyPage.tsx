@@ -1,5 +1,5 @@
 // 되묻기: 시점·지역·대상 중 빠진 조건을 고릅니다. (피그마 5-1 ~ 5-5)
-// 선택지는 프론트 목록으로 그리고, 백엔드 후보에 없는 시도·연도는 흐리게 막습니다.
+// 지역은 프론트 목록으로 그리고 백엔드 후보에 없는 시도는 흐리게 막습니다. 연도는 백엔드 후보(표에 실제로 있는 해)로 그립니다.
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { toClarifications, toKnownSlots } from '../api/adapters';
@@ -16,8 +16,6 @@ import { createRun, removeRun, routeForRun, useRun } from '../store/history';
 const SLOTS = ['지역', '시점', '대상'] as const;
 type Slot = (typeof SLOTS)[number];
 
-// 백엔드 되묻기 후보 수 (configs/pipeline.yaml n_options). 이만큼 왔으면 뒤쪽이 잘렸을 수 있습니다.
-const OPTION_LIMIT = 20;
 // 백엔드는 시도를 정식 이름(서울특별시)으로 보냅니다. 줄임말과 맞춰 볼 앞부분
 const SIDO_PREFIX: Record<string, string[]> = {
   광주: ['광주광역'], 충북: ['충청북', '충북'], 충남: ['충청남', '충남'], 전북: ['전라북', '전북'], 전남: ['전라남', '전남'], 경북: ['경상북', '경북'], 경남: ['경상남', '경남'],
@@ -51,14 +49,14 @@ function sidoFilter(group?: ClarificationGroup): CanPick<string> {
   return found.size > 0 ? (name) => found.has(name) : null;
 }
 
-function yearFilter(group?: ClarificationGroup): CanPick<number> {
-  const years = (group?.options ?? []).map((option) => /^(\d{4})년$/.exec(option.value)?.[1]).filter(Boolean).map(Number);
-  if (years.length === 0) return null;
-  const found = new Set(years);
-  const oldest = Math.min(...years);
-  // 후보가 가득 찼으면 가장 오래된 해보다 앞은 잘린 것일 수 있어 막지 않습니다.
-  const cut = (group?.options.length ?? 0) >= OPTION_LIMIT;
-  return (year) => found.has(year) || (cut && year < oldest);
+// 연도 버튼 = 백엔드 후보의 해 (오래된 해부터). 후보가 없으면 프론트 목록.
+// 최신 연도 = 백엔드 '최근 N개 연도' 묶음의 끝 해 (장래추계의 미래 연도가 아니라 실측 최신 연도)
+function timeChoices(group?: ClarificationGroup): { years: number[]; latest: number } {
+  const options = group?.options ?? [];
+  const found = options.map((option) => /^(\d{4})년$/.exec(option.value)?.[1]).filter(Boolean).map(Number);
+  const years = found.length > 0 ? [...new Set(found)].sort((a, b) => a - b) : YEARS;
+  const range = options.map((option) => /^\d{4}~(\d{4})년$/.exec(option.value)?.[1]).find(Boolean);
+  return { years, latest: range ? Number(range) : Math.max(...years) };
 }
 
 function regionLabel({ regions, district }: RegionPick) {
@@ -108,8 +106,7 @@ export function ClarifyPage() {
 
   const layout = LAYOUTS[Math.min(missing.length, LAYOUT_LIMIT)];
   const groupOf = (slot: Slot) => groups.find((group) => group.slot === slot);
-  const canYear = yearFilter(groupOf('시점'));
-  const latest = Math.max(...YEARS.filter((year) => !canYear || canYear(year)));
+  const { years, latest } = timeChoices(groupOf('시점'));
   const picked: Record<Slot, string> = { 지역: regionLabel(region), 시점: timeLabel(time.years), 대상: target };
   const done = missing.filter((slot) => picked[slot]);
   const rest = missing.filter((slot) => !picked[slot]);
@@ -197,7 +194,7 @@ export function ClarifyPage() {
 
         <div className="clarify-columns">
           {missing.includes('지역') && <RegionPicker layout={layout} value={region} onChange={setRegion} canPick={sidoFilter(groupOf('지역'))} question={question} />}
-          {missing.includes('시점') && <TimePicker layout={layout} value={time} onChange={setTime} canPick={canYear} latest={latest} question={question} />}
+          {missing.includes('시점') && <TimePicker layout={layout} value={time} onChange={setTime} years={years} latest={latest} question={question} />}
           {missing.includes('대상') && <TargetPicker layout={layout} value={target} onChange={setTarget} question={question} />}
         </div>
 

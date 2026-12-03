@@ -81,9 +81,42 @@ def find_thresholds(question, lex=None):
 
 def share_denominator(question, lex=None):
     """'X 중 … 비율·비중·차지' 의 X (구성비의 전체). 없으면 None"""
+    return _share_among(question, lex)[0]
+
+
+# 'X 중 Y 의 비율' 의 Y 쪽에 나온 말 → 그 슬롯이 부분을 정함 (분모 단위에는 넘기지 않고, View 는 그 칸의 계도 함께)
+PART_AGE_RE = re.compile(r"\d+\s*세|[1-9]0\s*대|연령|나이|살|고령|노인|어르신|청년|청소년|영유아|아동|유소년|노년")
+PART_SEX_RE = re.compile(r"남자|여자|남성|여성|남녀")
+
+
+def share_part_text(question, lex=None):
+    """'X 중 Y … 비율' 의 Y 쪽 문장 ('중' 뒤 ~ 끝). 비율 질문이 아니거나 X 가 없으면 ''"""
+    den, end = _share_among(question, lex)
+    return str(question)[end:] if den else ""
+
+
+def share_part_slots(question, f, lex=None):
+    """비율 질문에서 부분(Y)을 정하는 슬롯 이름 → {'연령'} 처럼. f = 단위 filters ('2025년 경기도 … 남자 중 75세 이상의 비율' → 연령)"""
+    part = share_part_text(question, lex)
+    f = f or {}
+    if not part:
+        return set()
+    out = set()
+    if f.get("연령") and PART_AGE_RE.search(part):
+        out.add("연령")
+    if f.get("성별") and PART_SEX_RE.search(part):
+        out.add("성별")
+    for k in ("국적", "조건"):
+        if any(len(v := norm(str(x).split("=")[-1])) >= 2 and v in norm(part) for x in f.get(k) or []):
+            out.add(k)
+    return out
+
+
+def _share_among(question, lex=None):
+    """→ (X, 'X 중' 이 끝나는 위치). 없으면 (None, 0)"""
     q = str(question or "")
     if not SHARE_RE.search(q):
-        return None
+        return None, 0
     cands = []
     for m in AMONG_RE.finditer(q):
         p = _phrase(m.group(1), lex=lex)
@@ -95,8 +128,8 @@ def share_denominator(question, lex=None):
         if re.search(r"(?:비율|현황|율|률|구성비|비중|별)$", head) or norm(p) in SEX_WORDS:
             continue
         if len(norm(p)) >= 2 and head not in NOT_DEN:
-            cands.append((("전체" in m.group(1)) or ("총" in m.group(1)), p))
-    return sorted(cands, key=lambda x: not x[0])[0][1] if cands else None
+            cands.append((("전체" in m.group(1)) or ("총" in m.group(1)), p, m.end()))
+    return min(cands, key=lambda x: not x[0])[1:] if cands else (None, 0)
 
 
 # 'X 중 Y가 차지하는 비율' 의 Y (구성비의 부분)
@@ -161,6 +194,8 @@ def add_role_units(question, vb, lex=None, max_units=4):
     subs = list(vb.get("sub_questions") or [])
     sfs = list(vb.get("sub_filters") or [None] * len(subs))
     base_f = {k: v for k, v in (vb.get("filters") or {}).items() if k not in ("대상", "지표", "원문표현", "조건", "역할")}
+    # 'X 중 Y 의 비율' 의 분모 X 단위에는 Y 를 정하는 슬롯을 넘기지 않음 ('남자 중 75세 이상' → 분모에 연령 없음)
+    den, part = share_denominator(question, lex), share_part_slots(question, vb.get("filters"), lex)
     own = [t for t, f in zip(subs, sfs) if _plain(t, f)]  # 재작성·분리 단계가 만든 단위 (+ 여기서 더한 말)
     added = []
     for role, p in roles:
@@ -172,7 +207,7 @@ def add_role_units(question, vb, lex=None, max_units=4):
         if len(subs) >= max_units:
             break
         subs.append(p)
-        sfs.append({**base_f, "지표": [p], "역할": role})
+        sfs.append({**{k: v for k, v in base_f.items() if not (role == "분모" and p == den and k in part)}, "지표": [p], "역할": role})
         own.append(p)
         added.append((role, p))
     if added:

@@ -11,6 +11,16 @@ export type ChatInput = {
   view_selections?: SelectionItem[];
 };
 
+export type ClarifyMode = 'strict' | 'soft';
+
+// 시점·지역·대상이 빠지면 가정으로 진행하지 않고 되묻기로 멈춤 (서버 기본값 soft).
+// 관리자 일괄 채점 미리보기만 soft — 사람 입력 없이 끝까지 돌게 (admin/src/preview/PreviewApp.tsx)
+let clarifyMode: ClarifyMode = 'strict';
+
+export function setClarifyMode(mode: ClarifyMode) {
+  clarifyMode = mode;
+}
+
 export function sendChat(input: ChatInput, signal?: AbortSignal): Promise<ChatResponse> {
   const body: ChatRequest = {
     question: input.question,
@@ -21,8 +31,7 @@ export function sendChat(input: ChatInput, signal?: AbortSignal): Promise<ChatRe
     answer_mode: 'modules', // 차트 그림과 근거 표까지 받는 모드
     auto_select: true, // 표마다 값이 다르면 사용자에게 선택을 묻기
     draw: true,
-    // 시점·지역·대상이 빠지면 가정으로 진행하지 않고 되묻기로 멈춤 (서버 기본값 soft)
-    overrides: { clarify_mode: 'soft' },
+    overrides: { clarify_mode: clarifyMode },
   };
   return postJson<ChatResponse>('/chat', body, signal);
 }

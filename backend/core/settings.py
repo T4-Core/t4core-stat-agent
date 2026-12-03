@@ -20,9 +20,12 @@ class Settings(BaseModel):
     base_year: int = 2026
     base_year_mode: str = "data"                 # data = CSV 값 사전의 최신 연도 / fixed = base_year
     trend_years: int = 5
-    recent_words: list[str] = Field(default_factory=lambda: ["최근", "요즘", "현재", "지금", "근래", "요새"])
-    recent_as_latest: bool = False               # '요즘·최근' → base_year 대신 시점 없음(표마다 최신 연도). 공표가 한 해 늦은 표가
-                                                 # 연도 계수(year_floor)로 잘리던 문제. 기본 끔
+    # '요즘·최근' → 시점 없이 표마다 가진 최신 연도 (recent_min_year 전에 끝난 표는 '없음')
+    recent_words: list[str] = Field(default_factory=lambda: ["최근", "요즘", "근래", "요새", "최신"])
+    # '현재·지금' → current_year 한 해만 (그 해가 없는 표는 다른 해로 대신하지 않고 '없음')
+    current_words: list[str] = Field(default_factory=lambda: ["현재", "지금"])
+    current_year: int = 2025
+    recent_min_year: int = 2020
     trend_words: list[str] = Field(default_factory=lambda: ["추이", "변화", "흐름", "추세", "동향", "변동"])
     trend_intents: list[str] = Field(default_factory=lambda: ["추이"])
     year_axes: list[str] = Field(default_factory=lambda: ["연도", "연도별", "년도", "해", "시점", "기간", "연간"])
@@ -69,6 +72,7 @@ class Settings(BaseModel):
     view_n_views: int = 3
     view_keep_unusable: bool = True
     view_main_with_subs: bool = False
+    view_text_match: bool = False                # View 가 슬롯으로 흔한 말만 맞췄거나 못 고르면 재작성 문장의 단어로 값 고르기 (view/text_match.py)
     view_first_only_when_same: bool = False      # View 2개의 겹치는 교차점 값이 모두 같고 2순위에만 있는 교차점이 없으면 1순위만
     view_stitch: bool = False                    # 검색 결과의 stitch(같은 통계의 다른 연도 표)로 View 를 더 만들어 함께 넘김
     view_records_per_unit: int = 0               # >0 = 검색 단위마다 답변으로 넘길 Record 를 이만큼 채움 (View 실패·요청 지표 없는 표는

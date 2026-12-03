@@ -17,11 +17,20 @@ import time
 import uuid
 
 from backend.data_engine.duckdb_client import connect
+from backend.rag.query_analyzer.roles import share_part_slots
 from backend.rag.search.resolve import search_query
-from backend.rag.view.build import build_view
+from backend.rag.view.build import build_view, squash
 
 TOP_K = 10
 N_VIEWS = 3
+
+
+def search_question(b):
+    """검색에 넘길 원문 질문 = original + 되묻기에서 고른 대상(selected_terms). 질문에 이미 있는 말은 다시 붙이지 않음.
+    original 자체는 바꾸지 않음 (답변 모듈이 원문으로 읽음)"""
+    q = b.get("original") or ""
+    add = [t for t in b.get("selected_terms") or [] if squash(t) and squash(t) not in squash(q)]
+    return " ".join([q, *dict.fromkeys(add)]).strip()
 
 
 def units_of(b, sub_ids=None):
@@ -65,10 +74,13 @@ def searched_units(units, skip_main=True):
     return [main if i == copy else i for i in idx if i != main]
 
 
-def run_query(b, top_k=TOP_K, n_views=N_VIEWS, sub_ids=None, progress=None, search_fn=None, skip_main=False, fill=False):
+def run_query(b, top_k=TOP_K, n_views=N_VIEWS, sub_ids=None, progress=None, search_fn=None, skip_main=False, fill=False,
+              text_match=False):
     """view_bundle 하나 → 단위별 결과 (카드는 units[].views[].record)
     search_fn(query, top_k, filters=, question=, unit=) 를 바꿔 끼울 수 있음 (기본 backend.rag.search)
-    fill: 쓸 수 있는 View 가 n_views 개가 될 때까지 후보를 더 봄 (top_k 안에서)"""
+    fill: 쓸 수 있는 View 가 n_views 개가 될 때까지 후보를 더 봄 (top_k 안에서)
+    text_match (설정 view_text_match): View 에 재작성 문장을 넘김 — 본 질의는 rewritten, 하위 단위는 그 하위 문장.
+      슬롯으로 흔한 말만 맞았거나 못 골랐을 때 그 단어로 값을 고름 (view/text_match.py)"""
     from backend.rag.view.conflict import indicator_missing
     if search_fn is None:
         from backend.rag.search import search_fn as default
@@ -77,6 +89,7 @@ def run_query(b, top_k=TOP_K, n_views=N_VIEWS, sub_ids=None, progress=None, sear
     b["query_id"] = b.get("query_id") or uuid.uuid4().hex[:8]
     con = connect()
     out_units = []
+    question = search_question(b)
     try:
         units = units_of(b, sub_ids)
         copy = main_copy(units) if skip_main else None  # main 도 검색하면 복사본은 하위 단위 그대로 (평가와 같게)
@@ -85,15 +98,19 @@ def run_query(b, top_k=TOP_K, n_views=N_VIEWS, sub_ids=None, progress=None, sear
                 continue
             label = b["query_id"] if uid == "main" else uid
             notes = []
+            vtext = ((b.get("rewritten") or text) if uid == "main" else text) if text_match else None
+            # 비율 질문('X 중 Y 의 비율')의 부분 단위 → Y 를 정한 칸의 계도 함께 (분모가 같은 표 안에). 분모 단위는 아님
+            share = set() if (f or {}).get("역할") else share_part_slots(b.get("original") or "", f)
+            extra = {**({"text": vtext} if vtext else {}), **({"share": share} if share else {})}
             sq = search_query(text, f)                     # 지역·시점 단어를 빼고 지표·대상 단어를 더함
-            cands = search_fn(sq, top_k, filters=f, question=b.get("original"), unit="main" if i == copy else uid)
+            cands = search_fn(sq, top_k, filters=f, question=question, unit="main" if i == copy else uid)
             views, good = [], 0
             for c in (cands if fill else cands[:n_views]):
                 if fill and good >= n_views:
                     break
                 t0 = time.time()
                 try:
-                    rec, vnotes = build_view(c["tbl_id"], f, f"{label}-{c['rank']}", con)
+                    rec, vnotes = build_view(c["tbl_id"], f, f"{label}-{c['rank']}", con, **extra)
                 except Exception as e:  # noqa: BLE001  (View 하나 실패해도 나머지는 계속)
                     notes.append(f"{c['tbl_id']} View 생성 실패: {e.__class__.__name__}: {str(e)[:150]}")
                     continue
