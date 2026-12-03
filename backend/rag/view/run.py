@@ -73,10 +73,13 @@ def searched_units(units, skip_main=True):
     return [main if i == copy else i for i in idx if i != main]
 
 
-def run_query(b, top_k=TOP_K, n_views=N_VIEWS, sub_ids=None, progress=None, search_fn=None, skip_main=False, fill=False):
+def run_query(b, top_k=TOP_K, n_views=N_VIEWS, sub_ids=None, progress=None, search_fn=None, skip_main=False, fill=False,
+              text_match=False):
     """view_bundle 하나 → 단위별 결과 (카드는 units[].views[].record)
     search_fn(query, top_k, filters=, question=, unit=) 를 바꿔 끼울 수 있음 (기본 backend.rag.search)
-    fill: 쓸 수 있는 View 가 n_views 개가 될 때까지 후보를 더 봄 (top_k 안에서)"""
+    fill: 쓸 수 있는 View 가 n_views 개가 될 때까지 후보를 더 봄 (top_k 안에서)
+    text_match (설정 view_text_match): View 에 재작성 문장을 넘김 — 본 질의는 rewritten, 하위 단위는 그 하위 문장.
+      슬롯으로 흔한 말만 맞았거나 못 골랐을 때 그 단어로 값을 고름 (view/text_match.py)"""
     from backend.rag.view.conflict import indicator_missing
     if search_fn is None:
         from backend.rag.search import search_fn as default
@@ -94,6 +97,7 @@ def run_query(b, top_k=TOP_K, n_views=N_VIEWS, sub_ids=None, progress=None, sear
                 continue
             label = b["query_id"] if uid == "main" else uid
             notes = []
+            vtext = ((b.get("rewritten") or text) if uid == "main" else text) if text_match else None
             sq = search_query(text, f)                     # 지역·시점 단어를 빼고 지표·대상 단어를 더함
             cands = search_fn(sq, top_k, filters=f, question=question, unit="main" if i == copy else uid)
             views, good = [], 0
@@ -102,7 +106,7 @@ def run_query(b, top_k=TOP_K, n_views=N_VIEWS, sub_ids=None, progress=None, sear
                     break
                 t0 = time.time()
                 try:
-                    rec, vnotes = build_view(c["tbl_id"], f, f"{label}-{c['rank']}", con)
+                    rec, vnotes = build_view(c["tbl_id"], f, f"{label}-{c['rank']}", con, **({"text": vtext} if vtext else {}))
                 except Exception as e:  # noqa: BLE001  (View 하나 실패해도 나머지는 계속)
                     notes.append(f"{c['tbl_id']} View 생성 실패: {e.__class__.__name__}: {str(e)[:150]}")
                     continue

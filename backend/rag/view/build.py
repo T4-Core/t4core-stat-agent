@@ -24,6 +24,7 @@ from backend.core.utils import sql_str
 from backend.data_engine import stat_store
 from backend.data_engine.duckdb_client import connect
 from backend.rag.ingestion.normalize import ensure_normalized, parse_age
+from backend.rag.view import text_match
 
 MAX_ROWS = 5000  # View 하나의 최대 행 수 (넘으면 잘라내고 notes)
 SEX_ALIAS = {"남": "남자", "남성": "남자", "여": "여자", "여성": "여자"}
@@ -360,8 +361,19 @@ def age_codes(codes, rng, notes, what):
     return sel
 
 
-def match_level(l, f, stems, notes, miss=None):
-    """miss: 요청 지표가 없는 '지표 분류' 이름을 담을 목록 (build_view 가 metadata.indicator_missing 으로)"""
+def text_pick(entries, names, toks, notes, dim, skip=()):
+    """질문 단어(text_match.tokens)로 값 고르기 → 고른 값들. 고르면 notes 에 type='text' (requested = 쓴 단어)"""
+    sel, why = text_match.pick(list(zip(entries, names)), toks, name_of=lambda e: e[1], unit_of=lambda e: e[0].get("unit"),
+                               skip=skip)
+    if sel:
+        note(notes, "지표", "text", f"{dim}: 질문 단어로 고름 {', '.join(f'{w}→{n}' for w, n, _ in why)}",
+             dim=dim, requested=sorted(text_match.used_tokens(why)), applied=[n for _, n, _ in why])
+    return [e[0] for e in sel]
+
+
+def match_level(l, f, stems, notes, miss=None, toks=()):
+    """miss: 요청 지표가 없는 '지표 분류' 이름을 담을 목록 (build_view 가 metadata.indicator_missing 으로)
+    toks: 재작성 문장의 단어 — 슬롯으로 흔한 말만 맞았거나 못 골랐을 때 값 이름과 직접 맞춤 (text_match)"""
     kind, codes = l["kind"], l["codes"]
     if kind == "ages" and not any(c.get("age_from") is not None for c in codes):
         kind = "other"
@@ -428,7 +440,12 @@ def match_level(l, f, stems, notes, miss=None):
             return sel
         note(notes, "지표", "missing", f"{name}: 출생연도 {sorted(ys)} 코드 없음", dim=name, requested=sorted(ys))
     full = full_names([c["name"] for c in codes])  # '-' 줄은 윗줄 이름 이어받기
-    sel = [c for c, n in zip(codes, full) if not c["is_total"] and match_name(n, narrow_stems(full, stems))]
+    direct = narrow_stems(full, stems)
+    sel = [c for c, n in zip(codes, full) if not c["is_total"] and match_name(n, direct)]
+    plain = [(c, n) for c, n in zip(codes, full) if not c["is_total"]]
+    if sel and toks and not ({s for s in direct if any(s in squash(n) for n in full)} - GENERIC_STEMS):
+        # 흔한 말('인구')만 걸렸으면 질문 단어로 맞는 값이 있을 때 그쪽
+        sel = text_pick([c for c, _ in plain], [n for _, n in plain], toks, notes, name) or sel
     if sel:
         return sel
     # 값 + 분류 이름 ('가구원수별' 의 '1인' = '1인가구')
@@ -440,6 +457,10 @@ def match_level(l, f, stems, notes, miss=None):
     if extra:
         sel = [c for c, n in zip(codes, full) if not c["is_total"] and match_name(n, specific_stems(full, extra))] \
             if any(match_name(n, extra) for n in full) else []
+        if sel:
+            return sel
+    if toks:  # 슬롯 단어로 못 고름 → 질문 단어 ('귀화자' ↔ '내국인(귀화·인지)')
+        sel = text_pick([c for c, _ in plain], [n for _, n in plain], toks, notes, name)
         if sel:
             return sel
     total = [c for c in codes if c["is_total"]]
@@ -565,9 +586,9 @@ def age_by_subject(prof, f, notes):
     return {k: v for k, v in f.items() if k not in ("연령", "연령요청")}
 
 
-def match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False, used_extra=()):
+def match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False, used_extra=(), toks=()):
     """항목 고르기 + 순서로만 묶인 항목이면 묶음 하나로 (pick_block)"""
-    return pick_block(_match_items(prof, f, stems, sex_done, notes, miss, level_hit, used_extra),
+    return pick_block(_match_items(prof, f, stems, sex_done, notes, miss, level_hit, used_extra, toks),
                       prof["items"], f, stems, notes)
 
 
@@ -581,11 +602,13 @@ def group_total(sel, words):
     return [i for i in sel if split(i)[0] not in heads or split(i)[1] in ("계", "합계", "소계")]
 
 
-def _match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False, used_extra=()):
+def _match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False, used_extra=(), toks=()):
     """level_hit: 다른 분류에서 지표·대상을 이미 맞춤 (그러면 항목은 단위·종류만 나누는 것)
-    used_extra: 분류에서 이미 쓴 보조 단어 (항목에서 다시 쓰지 않음)"""
+    used_extra: 분류에서 이미 쓴 보조 단어 (항목에서 다시 쓰지 않음)
+    toks: 재작성 문장의 단어 (분류에서 쓴 단어는 뺀 것) — 슬롯으로 흔한 말만 맞았거나 못 골랐을 때 (text_match)"""
     items = prof["items"]
     names = [i["name"] for i in items]
+    plain = [i for i in items if not i.get("is_total")]
     direct = narrow_stems(names, stems)
     sel = [i for i in items if match_name(i["name"], direct)]
     if not ({s for s in direct if any(s in squash(n) for n in names)} - GENERIC_STEMS):
@@ -595,12 +618,16 @@ def _match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False, us
         ex = extra_stems(f) - set(stems) - set(used_extra) - GENERIC_STEMS
         if not ctx and ex and any(match_name(n, ex) for n in names):
             ctx = group_total([i for i in items if match_name(i["name"], specific_stems(names, ex))], ex)
+        if not ctx and toks:  # 그래도 없으면 질문 단어 ('귀화자' ↔ '내국인(귀화·인지)')
+            ctx = text_pick(plain, [i["name"] for i in plain], toks, notes, "항목")
         if ctx:
             sel = ctx
     if not sel:  # 보조 단어(조건·국적·원문표현)
         extra = extra_stems(f) - set(stems)
         sel = [i for i in items if extra and match_name(i["name"], specific_stems(names, extra))] \
             if any(match_name(n, extra) for n in names) else []
+    if not sel and toks:
+        sel = text_pick(plain, [i["name"] for i in plain], toks, notes, "항목")
     sexes = {SEX_ALIAS.get(s, s) for s in (f.get("성별") or [])}
     if sexes and not sex_done:  # 성별이 항목 이름에 있는 표 (남자인구수 …)
         by_sex = pick_sex(sel or items, sexes)
@@ -649,7 +676,8 @@ def recent_cutoff(last, f, min_year, notes, unavailable):
 
 
 # ── View 만들기 ─────────────────────────────────────────────────
-def build_view(tbl_id, f, num, con=None):
+def build_view(tbl_id, f, num, con=None, text=None):
+    # text = 재작성 문장 (주면 슬롯이 약할 때 그 단어로 값을 고름 — text_match. run.py 가 설정 view_text_match 일 때만 넘김)
     # f = 슬롯 dict (연령은 {"from","to"}), num = id 번호 자리 ('질문ID-순위', 예: '12-1')
     # 반환: (record dict = 카드, notes = 못 맞춘 조건 메모 dict 목록 — record["notes"] 와 같은 것)
     # id = view::표key::주기::번호::종류 (예: view::101_DT_1B040A3::Y::12-1::trend)
@@ -662,11 +690,13 @@ def build_view(tbl_id, f, num, con=None):
             raise FileNotFoundError(f"원본 CSV 없음: {tbl_id}")
         f = age_by_subject(prof, f, notes)  # '고령자'(말로만) × 고령자 표 → 연령 조건 없이 표의 합계
         stems = term_stems((f.get("지표") or []) + (f.get("대상") or []))
+        toks = text_match.tokens(text, f) if text else []
         outside, unavailable = {}, {}
         se, years = match_period(prof, f, notes, outside, unavailable)
         dims, miss = {}, []
         for l in prof["levels"]:
-            sel = match_level(l, f, stems, notes, miss)
+            used = {w for n in notes if n["type"] == "text" for w in n["requested"] or []}  # 한 단어는 한 칸에서만
+            sel = match_level(l, f, stems, notes, miss, [t for t in toks if t not in used])
             dims[l["level"]] = (l, sel)
         # 지역을 물었는데 이 표에 지역 분류가 없으면 메모 (
         # → 답변이 전국 값을 요청 지역 값처럼 말함). 메모가 있으면 답변 문맥 정렬에서 뒤로 가고, LLM 에도 경고로 전달됨
@@ -690,7 +720,8 @@ def build_view(tbl_id, f, num, con=None):
         # 분류에서 이미 고른 보조 단어 (조건 '단독주택' 을 거처 분류에서 썼으면 항목에서 다시 쓰지 않음)
         used_extra = {s for s in extra_stems(f) for l, sel in dims.values()
                       if l["kind"] in ("other", "nationality") and any(not c["is_total"] and s in squash(c["name"]) for c in sel)}
-        items = match_items(prof, f, stems, sex_done, notes, miss, level_hit, used_extra)
+        used = {w for n in notes if n["type"] == "text" for w in n["requested"] or []}
+        items = match_items(prof, f, stems, sex_done, notes, miss, level_hit, used_extra, [t for t in toks if t not in used])
         labels = block_labels(items, prof["items"])  # 같은 이름이 여러 묶음에서 남으면 '65~69세_계 > …'
         itm_label = ("CASE itm_id " + " ".join(f"WHEN {sql_str(k)} THEN {sql_str(v)}" for k, v in labels.items())
                      + " ELSE itm_nm END") if labels else "itm_nm"
