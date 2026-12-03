@@ -281,9 +281,8 @@ def test_view_usage_core_check(monkeypatch):
 def test_defaults_keep_develop_behaviour():
     from backend.core.settings import Settings, get_settings
     # 연도 이어붙이기: 코드 기본값은 끔, 설정 파일(configs/pipeline.yaml)에서 켬
-    assert Settings.model_fields["view_stitch"].default is False
+    assert Settings().view_stitch is False and get_settings().view_stitch is True
     for st in (Settings(), get_settings()):
-        assert st.view_stitch is True and st.view_first_only_when_same is False
         assert st.view_first_only_when_same is False  # Record 수가 바뀌는 기능은 켜야 동작
         assert st.conflict_indicator_core is True
         assert st.view_n_views == 3
