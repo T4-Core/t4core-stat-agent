@@ -1,0 +1,228 @@
+"""[NEW] 멀티턴 대화 Agent 조립 (KOS-63)
+
+  handle(body, token) → ChatResponse 모양 dict + conversation(ConversationInfo)
+
+  ⓪ 요청 등록 (Redis: 접근 토큰 · rev · pending_id · chat_id 재전송 판정 / 로컬: 서명 context 검증)
+  ① 같은 턴 이어가기(confirm · compare · view_selections · selections) 또는 새 메시지 판별(규칙 → HCX → 검증)
+  ② NEW | REFILTER | RECHART | CLARIFY 실행 (actions.py)
+  ③ 성공이면 last_ok 승격 + pending 삭제, 확인 대기면 pending 교체, 실패면 둘 다 유지 → 요청 결과와 함께 한 번에 확정
+"""
+from __future__ import annotations
+
+import time
+
+from backend.agent.conversation import actions, progress, rules
+from backend.agent.conversation.plan_llm import Budget, classify_llm
+from backend.agent.conversation.state import promotable, turn_state_from
+from backend.agent.conversation.store import ContextStore, RedisStore, Snapshot, StoreError, body_hash, get_store
+from backend.agent.conversation.validate import validate
+from backend.schemas.chat import ChatResponse
+from backend.schemas.conversation import ChartRequestNorm, ConversationChatRequest, ConversationInfo, SlotChange, TurnPlan
+
+_UNSET = object()
+
+
+def _need_pending(ctx, kind):
+    p = ctx.pending
+    if not p or p.get("kind") != kind:
+        raise StoreError(f"이어갈 확인 대기({kind})가 없습니다.", 409)
+    return p
+
+
+def _previous_views(ctx):
+    prev = ctx.latest_response or ctx.body.previous
+    if not prev or not prev.get("views"):
+        raise StoreError("표 선택을 이어갈 직전 응답이 없습니다.", 409)
+    return prev
+
+
+def _cancel(ctx, question):
+    out = {"question": question, "status": "ok", "analysis": None, "views": None, "records": [],
+           "result": {"answer": "요청을 취소했어요. 이어서 질문해 주세요.", "summary": "", "key_points": [],
+                      "insufficient": False, "unverified_numbers": [], "used_ids": [], "chart_id": None, "chart": None,
+                      "sources": [], "caveats": [], "calculations": []},
+           "notes": [], "timings": {}, "saved": None}
+    r = actions.TurnResult(out, TurnPlan(action="CLARIFY", by="confirm", reason="취소"),
+                           (ctx.last_ok or {}).get("completed_question") or question, skipped=["all"])
+    r.clear_pending = True
+    return r
+
+
+def _route(ctx: actions.Ctx):
+    b, q = ctx.body, ctx.body.question
+    if b.confirm:
+        p = _need_pending(ctx, "choice")
+        spec = ((p.get("resume") or {}).get("choices") or {}).get(b.confirm.choice)
+        if b.confirm.choice in {"cancel", "no"}:
+            return _cancel(ctx, q), None
+        if spec is None:
+            raise StoreError("실행할 수 없는 확인 선택입니다. 질문을 다시 입력해 주세요.", 409)
+        if spec["action"] == "REFILTER":
+            plan = TurnPlan.model_validate(spec["plan"]).model_copy(update={"by": "confirm"})
+            return actions.refilter(ctx, plan, p["question"]), None
+        if spec["action"] == "RECHART":
+            from backend.agent.conversation.chart_norm import phrase_of
+            plan = TurnPlan(action="RECHART", by="confirm", chart=ChartRequestNorm(
+                target=spec["target"], phrase=phrase_of(spec["target"]) or spec["target"]))
+            return actions.rechart(ctx, plan, p["question"]), None
+        return actions.new(ctx, TurnPlan(action="NEW", by="confirm"), p["question"], spec["question"]), None
+    if b.compare:
+        _need_pending(ctx, "selection")
+        prev = _previous_views(ctx)
+        results = [actions.continue_selection(ctx, [s.model_dump()], prev) for s in b.compare]
+        first = next((r for r in results if promotable(r.out)[0]), results[0])
+        summary = [{"selection": s.model_dump(), "status": r.out.get("status"), "result": r.out.get("result"),
+                    "records": [x.get("id") for x in r.out.get("records") or []], "base": r is first}
+                   for s, r in zip(b.compare, results)]
+        return first, summary
+    if b.view_selections:
+        _need_pending(ctx, "selection")
+        return actions.continue_selection(ctx, [s.model_dump() for s in b.view_selections], _previous_views(ctx)), None
+    if b.selections:
+        _need_pending(ctx, "slot")
+        return actions.continue_slot(ctx, b.selections), None
+
+    plan, parsed = rules.classify(q, ctx.last_ok, ctx.pending, today=b.today)
+    if plan is not None and plan.rule == "P0":
+        surf = {s: [x.text for x in parsed.surfaces if x.slot == s] for s in plan.changed_slots}
+        return actions.continue_slot(ctx, {k: v.values for k, v in plan.changed_slots.items()}, surf), None
+    if plan is not None and validate(plan, parsed.residual, ctx.last_ok, q):
+        plan = None
+    if plan is None:
+        if (axis := actions.axis_addition(ctx.last_ok, parsed)) is not None:
+            completed, state = axis
+            plan = TurnPlan(action="NEW", by="rule", rule="R4", reason="분류 축 추가 (직전 비교축 유지)")
+            return actions.new(ctx, plan, q, completed, analysis_state=state), None
+        completed = actions.population_age_share_question(ctx.last_ok, parsed)
+        if completed is not None:
+            plan = TurnPlan(action="NEW", by="rule", reason="인구 구성비의 분류 축을 성별에서 연령으로 변경")
+            return actions.new(ctx, plan, q, completed), None
+        plan, _ = classify_llm(q, ctx.last_ok, ctx.pending, lambda pl: validate(pl, parsed.residual, ctx.last_ok, q),
+                               ctx.budget, ctx.chat_fn)
+        if plan.answers_pending and ctx.pending and ctx.pending.get("kind") == "slot" and plan.changed_slots:
+            return actions.continue_slot(ctx, {k: v.values for k, v in plan.changed_slots.items()}), None
+    if plan.action == "REFILTER":
+        return actions.refilter(ctx, plan, q), None
+    if plan.action == "RECHART":
+        return actions.rechart(ctx, plan, q), None
+    if plan.action == "CLARIFY":
+        choices = {"new": {"action": "NEW", "question": q}}
+        candidate = TurnPlan(action="REFILTER", changed_slots=plan.changed_slots or rules.changes_of(parsed))
+        if not validate(candidate, parsed.residual, ctx.last_ok):
+            choices["refilter"] = {"action": "REFILTER", "plan": candidate.model_dump(mode="json")}
+        # Never offer a button without a corresponding executable action.
+        info = plan.clarify
+        options = [o for o in info.options if o.get("id") in choices]
+        if options != info.options:
+            plan = plan.model_copy(update={"clarify": info.model_copy(update={
+                "options": options, "question": "새 질문으로 볼까요?" if "refilter" not in choices else info.question})})
+        return actions.clarify(ctx, plan, q, choices), None
+    completed = plan.completed_question
+    if plan.rule == "R3" and parsed.lead:
+        # A grounded measure-only continuation needs a fresh analysis/search,
+        # but keeps the successful period/regions, not the old measure or chart.
+        raw = (ctx.last_ok.get("analysis_state") or {}).get("raw_slots") or {}
+        inherited = {k: SlotChange(op="replace", values=[str(v) for v in raw[k]])
+                     for k in ("시점", "지역") if raw.get(k)}
+        if inherited:
+            completed = actions._with_slots(q, inherited)
+    return actions.new(ctx, plan, q, completed), None
+
+
+def _classify_summary(res, ctx, body) -> dict:
+    plan = res.plan
+    if body.confirm or body.selections or body.view_selections or body.compare:
+        how = "확인 응답" if body.confirm else "표 비교" if body.compare else "표 선택" if body.view_selections else "되묻기 응답"
+        return {"판별": f"같은 턴 이어가기 ({how})", "action": plan.action}
+    out = {"action": plan.action, "판별 주체": plan.by, "규칙": plan.rule, "HCX 호출": ctx.budget.used,
+           "이유": plan.reason or None}
+    if plan.changed_slots:
+        out["바뀐 조건"] = {k: f"{v.op} {v.values}" for k, v in plan.changed_slots.items()}
+    if plan.chart:
+        out["차트 요청"] = f"{plan.chart.phrase} ({plan.chart.target})"
+    return {k: v for k, v in out.items() if v not in (None, "", [])}
+
+
+def handle(body: ConversationChatRequest, session: str, *, store=_UNSET, chat_fn=None) -> dict:
+    from backend.db import history
+    store = get_store() if store is _UNSET else store
+    req = body.model_dump(mode="json")
+    rh = body_hash(req)
+    cid, chat_id = body.conversation_id, body.chat_id
+    pending_id = body.pending_id or (body.confirm.pending_id if body.confirm else None)
+    if isinstance(store, RedisStore):
+        snap = store.begin(cid, session, chat_id, rh, body.expected_rev, pending_id)
+        if snap.replay is not None:
+            return snap.replay.get("response") or {}
+        if snap.running:
+            raise StoreError("같은 요청을 처리하고 있습니다. 잠시 뒤 요청 상태를 조회해 주세요.", 202)
+    elif isinstance(store, ContextStore):
+        snap = store.open(body.context, cid, session, body.expected_rev, pending_id)
+    else:
+        snap = Snapshot(mode="single")
+    ctx = actions.Ctx(body, snap.last_ok, snap.pending, Budget(), chat_fn, snap.extra.get("latest_response"))
+    t0 = time.time()
+    prog = progress.Progress(chat_id, session, progress.sink_for(store))   # §16 진행 표시 (GET /progress/{chat_id})
+    prog.start("classify")
+    try:
+        with progress.use(prog):
+            res, compare = _route(ctx)
+    except Exception as e:
+        prog.finish("error")
+        if isinstance(store, RedisStore):
+            store.release(cid, chat_id)
+        history.record(chat_id, {k: v for k, v in req.items() if k != "context"}, None,
+                       f"{e.__class__.__name__}: {str(e)[:300]}", int((time.time() - t0) * 1000))
+        raise
+
+    prog.end("classify", _classify_summary(res, ctx, body))
+    prog.start("commit", auto_close=False)
+    advance, why = promotable(res.out)
+    last_ok, pending = snap.last_ok, snap.pending
+    turn_no = snap.turn_no
+    if advance:
+        turn_no += 1
+        last_ok = turn_state_from(res.out, conversation_id=cid, turn_no=turn_no, question=body.question,
+                                  completed_question=res.completed_question, plan=res.plan.model_dump(mode="json"),
+                                  recorder_calls=res.recorder_calls, decision=res.decision,
+                                  chart_request=res.chart_request)
+        if res.analysis_state and not last_ok["analysis_state"]:
+            last_ok["analysis_state"] = res.analysis_state
+        if res.query_id and not last_ok.get("query_id"):
+            last_ok["query_id"] = res.query_id
+        pending = None
+    elif res.pending is not None:
+        pending = res.pending
+    elif getattr(res, "clear_pending", False):
+        pending = None
+    notes = list(res.notes)
+    if not advance and not res.pending and res.out.get("status") == "ok":
+        notes.append(f"후속 질문 기준은 바뀌지 않음: {why}")
+
+    out = ChatResponse.model_validate(res.out).model_dump(mode="json")
+    out["notes"] = list(out.get("notes") or []) + [f"[대화] {n}" for n in notes if n]
+    info = ConversationInfo(conversation_id=cid, chat_id=chat_id, rev=snap.rev + 1, turn_no=turn_no,
+                            action=res.plan.action, by=res.plan.by, rerun=res.rerun, skipped=res.skipped,
+                            llm_calls=ctx.budget.used, completed_question=res.completed_question,
+                            last_ok_advanced=advance, pending_id=(pending or {}).get("pending_id"),
+                            confirm=(pending or {}).get("confirm") if res.pending else None,
+                            mode=snap.mode if store is not None else "single", compare=compare, notes=notes)
+    out["conversation"] = info.model_dump(mode="json")
+    prog.end("commit", {"후속 질문 기준 갱신": advance, "저장": "확정 중"})
+    out["conversation"]["progress"] = prog.view()      # 보관 응답(재전송·다시 열기)에도 단계 기록이 남게 확정 전에 넣음
+    if isinstance(store, RedisStore):
+        rev, status = store.commit(cid, snap, chat_id, rh, last_ok, pending, out, advance, question=body.question)
+    elif isinstance(store, ContextStore):
+        signed = store.sign(cid, session, snap.rev + 1, turn_no, last_ok, pending)
+        rev, status = (snap.rev + 1, "committed") if signed else (snap.rev, "unconfirmed")
+        out["conversation"]["context"] = signed
+    else:
+        rev, status = 0, "unconfirmed"
+    out["conversation"].update(rev=rev, commit_status=status)
+    prog.end("commit", {"후속 질문 기준 갱신": advance, "확인 대기": (pending or {}).get("kind"), "저장": status,
+                        "모드": out["conversation"]["mode"]})
+    prog.finish("done")
+    out["conversation"]["progress"] = prog.view()
+    # 이력 테이블 chat_id 칸 = 질문·답변 하나 (D26). 채팅방은 요청 JSON 의 conversation_id 로 묶어 본다
+    history.record(chat_id, {k: v for k, v in req.items() if k != "context"}, out, None, int((time.time() - t0) * 1000))
+    return out
