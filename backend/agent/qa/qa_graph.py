@@ -2,6 +2,7 @@
 
   START → check_input(A0) → prepare_m2(M2-in) → module2 ⇄ check_m2(M2-out) → adapt(M3-in)
         → module3 ⇄ check_m3(M3-out) → check_notes ('열 없음' · 'HCX 호출 실패' → module3 1번 더)
+        → review ([NEW 12-03] 결과 판정: 같은 자료의 참고 표시 풀기 · 무관 결과 빼기 — answer_compose/review.py)
         ─┬→ draw (모듈 5 + M5-out) ─────────────────────────────────┐
          └→ answer [서브그래프: build_m6(M6-in) → module6 ⇄ check_m6(M6-out)] ┴→ finalize (A9 + result) → END
   어느 검사에서든 '중단' 이면 바로 finalize 로 간다 (멈춘 단계를 qa.stopped_stage 에 남김).
@@ -32,7 +33,7 @@ def build_answer_graph():
 def build_qa_graph():
     b = StateGraph(QAState, input_schema=QAInput, output_schema=QAResult)
     for name in ("check_input", "prepare_m2", "module2", "check_m2", "adapt", "module3", "check_m3", "check_notes",
-                 "draw", "finalize"):
+                 "review", "draw", "finalize"):
         b.add_node(name, getattr(n, name))
     b.add_node("answer", build_answer_graph())                                                # 모듈 6 갈래
 
@@ -44,7 +45,9 @@ def build_qa_graph():
     b.add_conditional_edges("adapt", n.route_adapt, ["module3", "finalize"])
     b.add_edge("module3", "check_m3")
     b.add_conditional_edges("check_m3", n.route_m3, ["module3", "check_notes", "finalize"])
-    b.add_conditional_edges("check_notes", n.route_notes, ["module3", "draw", "answer"])       # 모듈 5 ∥ 6
+    b.add_conditional_edges("check_notes", n.route_notes, ["module3", "review"])
+    b.add_edge("review", "draw")                                                               # [NEW 12-03] 결과 판정 뒤
+    b.add_edge("review", "answer")                                                             # 모듈 5 ∥ 6
     b.add_edge(["draw", "answer"], "finalize")                                                 # 두 갈래가 다 끝나면
     b.add_edge("finalize", END)
     return b.compile()

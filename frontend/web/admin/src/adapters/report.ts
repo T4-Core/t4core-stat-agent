@@ -32,6 +32,16 @@ export type Report = {
   backendFailures: number;
 };
 
+/** 스키마에 없는 키(형식 경고)는 이 화면에서 세지 않습니다. DB에는 그대로 남아 있습니다. */
+const isHidden = (group: GroupRow) => group.kind === 'extra' && group.severity === 'warning';
+
+/** 이 화면에 보이고 심각도·모듈 필터에도 맞는 묶음인지 */
+const shown = (group: GroupRow, filters: ReportFilters) => !isHidden(group)
+  && (filters.severity === 'all' || group.severity === filters.severity)
+  && (filters.module === 'all' || group.module === filters.module);
+
+const byOwner = <T extends { owner: string }>(rows: T[], owner: string) => (owner === 'all' ? rows : rows.filter((row) => row.owner === owner));
+
 /** 같은 쿼리에서 나온 같은 문제는 가장 최근 실행의 건수만 남깁니다. */
 function latestByQuery(rows: IssueRow[]): ReportQuery[] {
   const latest = new Map<string, ReportQuery>();
@@ -57,8 +67,8 @@ function latestRuns(runs: RunRow[]) {
 }
 
 export function buildReport(data: ReportData, filters: ReportFilters): Report {
-  const issues = filters.owner === 'all' ? data.issues : data.issues.filter((issue) => issue.owner === filters.owner);
-  const runs = filters.owner === 'all' ? data.runs : data.runs.filter((run) => run.owner === filters.owner);
+  const issues = byOwner(data.issues, filters.owner);
+  const runs = byOwner(data.runs, filters.owner);
   const uniqueRuns = latestRuns(runs);
   const byGroup = new Map<string, IssueRow[]>();
   for (const issue of issues) {
@@ -69,9 +79,7 @@ export function buildReport(data: ReportData, filters: ReportFilters): Report {
 
   const groups = data.groups.flatMap((group): ReportGroup[] => {
     const rows = byGroup.get(group.id);
-    if (!rows) return [];
-    if (filters.severity !== 'all' && group.severity !== filters.severity) return [];
-    if (filters.module !== 'all' && group.module !== filters.module) return [];
+    if (!rows || !shown(group, filters)) return [];
     const queries = latestByQuery(rows);
     // 해결 체크 뒤에 같은 문제가 다시 나오면 미해결로 되돌려 보여줍니다.
     const reoccurred = group.resolved && group.runs_after_resolved > 0;
@@ -114,6 +122,74 @@ export function buildReport(data: ReportData, filters: ReportFilters): Report {
     rate: total > 0 ? Math.round((resolved / total) * 100) : 0,
     backendFailures: uniqueRuns.filter((run) => run.status === 'error').length,
   };
+}
+
+/**
+ * 하루치 쿼리 상태. 쿼리 하나는 셋 중 한 곳에만 들어가므로 errors + warnings + clean = queries 입니다.
+ * errors: 오류가 하나라도 있는 쿼리 (백엔드 응답 실패 포함) · warnings: 오류 없이 경고만 있는 쿼리 · failed: errors 중 백엔드 응답 실패
+ */
+export type DayStat = { key: string; date: Date; queries: number; errors: number; warnings: number; clean: number; failed: number };
+
+const pad = (value: number) => String(value).padStart(2, '0');
+/** 이 컴퓨터 시간 기준 날짜 (예: 2026-12-03) */
+const dayKey = (value: string | Date) => {
+  const date = new Date(value);
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+};
+
+/**
+ * 날짜별로 그날 실행한 쿼리를 오류 · 경고 · 문제 없음으로 나눕니다.
+ * 같은 날 같은 쿼리는 한 번만 셉니다 (여러 번 돌렸으면 그날 마지막 실행 결과, 팀원이 달라도 같은 쿼리).
+ */
+export function buildDaily(data: ReportData, filters: ReportFilters): DayStat[] {
+  const now = Date.now();
+  const times = [...data.runs, ...data.issues].map((row) => Date.parse(row.createdAt)).filter(Number.isFinite);
+  const first = data.since ? Date.parse(data.since) : times.reduce((min, time) => Math.min(min, time), now);
+  const last = times.reduce((max, time) => Math.max(max, time), now);
+
+  // 기간의 첫날부터 오늘까지 하루도 빼지 않고 칸을 만듭니다. 실행이 없던 날은 0입니다.
+  const days = new Map<string, DayStat>();
+  const cursor = new Date(first);
+  cursor.setHours(0, 0, 0, 0);
+  while (cursor.getTime() <= last) {
+    const key = dayKey(cursor);
+    days.set(key, { key, date: new Date(cursor), queries: 0, errors: 0, warnings: 0, clean: 0, failed: 0 });
+    cursor.setDate(cursor.getDate() + 1);
+  }
+
+  // 그날 쿼리마다 마지막 실행 하나만 남깁니다.
+  const latest = new Map<string, { day: string; run: RunRow }>();
+  for (const run of byOwner(data.runs, filters.owner)) {
+    const day = dayKey(run.createdAt);
+    const key = `${day}\u001f${queryKey(run.query)}`;
+    const current = latest.get(key);
+    if (!current || run.createdAt > current.run.createdAt) latest.set(key, { day, run });
+  }
+
+  // 실행마다 나온 문제의 심각도 (숨김 규칙과 심각도·모듈 필터 적용)
+  const groups = new Map(data.groups.filter((group) => shown(group, filters)).map((group) => [group.id, group]));
+  const found = new Map<string, Set<GroupRow['severity']>>();
+  for (const issue of data.issues) {
+    const group = groups.get(issue.groupId);
+    if (!group) continue;
+    found.set(issue.runId, (found.get(issue.runId) ?? new Set<GroupRow['severity']>()).add(group.severity));
+  }
+  // 백엔드 응답 실패는 어느 모듈 문제인지 몰라, 모듈을 고르거나 경고만 볼 때는 오류로 세지 않습니다.
+  const countFailures = filters.module === 'all' && filters.severity !== 'warning';
+
+  for (const { day, run } of latest.values()) {
+    const stat = days.get(day);
+    if (!stat) continue;
+    const severities = found.get(run.id);
+    const failed = countFailures && run.status === 'error';
+    stat.queries += 1;
+    if (failed || severities?.has('error')) {
+      stat.errors += 1;
+      if (failed) stat.failed += 1;
+    } else if (severities?.has('warning')) stat.warnings += 1;
+    else stat.clean += 1;
+  }
+  return [...days.values()];
 }
 
 export function formatWhen(value: string) {

@@ -322,6 +322,45 @@ def _conflicts(pts: list["Point"]) -> dict[str, list]:
     return {t: sorted(set(v)) for t, v in seen.items() if len(set(v)) > 1}
 
 
+TOTAL_PICK = "합계 값으로 씀"       # [NEW 12-03] 메모 문구. answer_compose/caveats.py 가 이 문구로 사용자에게서 가린다 (내부 메모)
+
+
+def _pick_totals(s: "Series") -> list[str]:
+    """[NEW 12-03] 같은 묶음 · 같은 시점에 값이 셋 이상이고, 가장 큰 값이 나머지의 합과 같으면 그 값(표의 '계' 행)만 남긴다 → 메모 목록.
+    고르지 않은 분류 열(규모 · 유형 …)이 key 에 들어가지 않아 '계' 행과 구성 행이 한 시점에 겹친 경우다.
+      12-03 시험: 오피스텔 185 · 219 · 224 · 628 → 628 = 185 + 219 + 224 → 628 만 남긴다
+    이전: 모두 '같은 시점에 값이 둘 이상이라 계산하지 않음' (답변에 값 목록까지 그대로 나갔다).
+    합이 정확히 맞지 않으면(반올림 · 서로 다른 분류) 건드리지 않는다 → 지금처럼 계산하지 않는다.
+    s.points 를 바꾼다 (Series 는 계산마다 새로 만든다). 앞 단계 결과를 받은 계열 · 시점이 없는 자료는 건드리지 않는다"""
+    if s.errors or s.carried is not None or not s.points or not all(TIME_COL in p.key for p in s.points):
+        return []
+    by: dict[tuple, list[Point]] = {}
+    for p in s.points:
+        by.setdefault((_no_time(p), str(p.key.get(TIME_COL))), []).append(p)
+    drop: set[int] = set()
+    notes: list[str] = []
+    for (gk, t), pts in by.items():
+        vals = [p.value for p in pts]
+        if len(vals) < 3 or len(set(vals)) < 2:
+            continue
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0 for v in vals):
+            continue
+        top = max(vals)
+        rest = list(vals)
+        rest.remove(top)
+        if top in rest:                    # 같은 '계' 행이 두 번 들어온 경우 — 나머지 합에서 뺀다
+            rest = [v for v in rest if v != top]
+        if len(rest) < 2 or top <= 0 or abs(sum(rest) - top) > 1e-9 * max(1.0, abs(top)):
+            continue
+        keep = next(p for p in pts if p.value == top)
+        drop |= {id(p) for p in pts if p is not keep}
+        who = f"[{' '.join(str(v) for _, v in gk)}]" if gk else ""
+        notes.append(f"{t}{who}: 같은 시점의 값 {len(vals)}개 중 나머지의 합과 같은 값({_show(top)})을 {TOTAL_PICK}")
+    if drop:
+        s.points = [p for p in s.points if id(p) not in drop]
+    return notes
+
+
 def _first_per_time(pts: list["Point"]) -> list["Point"]:
     out, seen = [], set()
     for p in pts:
@@ -397,7 +436,9 @@ def _gap_between(dropped: list[dict], group: tuple, a: Point, b: Point) -> str |
 def _between(fn):
     def run(ctx: _Ctx) -> Calc:
         st, s = ctx.step, ctx.series("value")
+        picked = _pick_totals(s)                       # [NEW 12-03] '계' 행과 구성 행이 겹친 시점 → 합계 값만
         out = ctx.calc(s, unit=result_unit(st.op, s.unit))
+        out.notes += picked
         if _failed(s):
             return out
         used: list[Point] = []
@@ -476,7 +517,9 @@ def _between(fn):
 # ── 한 피연산자, 점마다 (raw · index · rank · extreme · aggregate) ─
 def _raw(ctx: _Ctx) -> Calc:
     s = ctx.series("value")
+    picked = _pick_totals(s)                # [NEW 12-03] '계' 행과 구성 행이 겹친 시점 → 합계 값만 (아래 충돌 검사 전에)
     out = ctx.calc(s, unit=s.unit)
+    out.notes += picked
     if _failed(s):
         return out
     # [NEW 11-17] 같은 묶음 · 같은 시점에 서로 다른 값이 둘 이상이면 어느 값인지 알 수 없다 → 빈 값 한 점 + 사유 (검수 10).
@@ -542,7 +585,9 @@ def _scaled_index(ctx: _Ctx, s: Series, out: Calc, scale: str) -> Calc:
 
 def _index(ctx: _Ctx) -> Calc:
     s = ctx.series("value")
+    picked = _pick_totals(s)                # [NEW 12-03] '계' 행과 구성 행이 겹친 시점 → 합계 값만
     out = ctx.calc(s, unit=result_unit("index", s.unit))
+    out.notes += picked
     if _failed(s):
         return out
     if (scale := ctx.arg("scale")) in ("minmax", "mean"):     # [NEW 11-27] 0~100 · 평균=100 환산 (planner 가 원 질문에서 정한다)

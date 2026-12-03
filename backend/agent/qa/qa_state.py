@@ -55,6 +55,7 @@ class QAState(QAInput, QAResult, total=False):
     note_mode: bool                     # True = 지금 모듈 3 실행은 메모 재시도
     note_hits: list
     note_why: str
+    review_dropped: list                # [NEW 12-03] 결과 판정(answer_compose/review.py)이 무관으로 뺀 step_id — 모듈 6 에 넘기지 않는다
     # 모듈 5 · 6 (병렬)
     drawn: list
     render_error: str | None            # 모듈 5 예외 요약 (KOS-41: failed/exception)
@@ -89,6 +90,7 @@ class AnswerInput(TypedDict, total=False):
     role_links: list                    # 모듈 6 이 보조 · 대체 결과를 가려내는 데 쓴다 (KOS-38)
     role_unit_ids: list                 # M6-in id 짝 검사용
     req3: Any                           # M6-in id 짝 검사용 (모듈 3 이 받은 차트 id)
+    review_dropped: list                # [NEW 12-03] 결과 판정이 무관으로 뺀 step_id (build_m6 가 뺀다)
 
 
 class AnswerOutput(TypedDict, total=False):

@@ -290,6 +290,8 @@ def direction_problems(template: str, f: Facts) -> list[str]:
 
 # 답변에는 나오지 않고 프롬프트 · 검사 문구에만 나오는 말 (사용자용 문장에 쓸 일이 없다)
 _META_WORDS = ("자리표시자", "절댓값", "미리보기", "[계산 결과]", "[주의사항]")
+# [NEW 12-03] 사용자에게 보이면 안 되는 내부 용어. 프롬프트가 금지해도 '조회값은 …' 이 답변에 나왔다 (12-03 시험 답변)
+_INTERNAL_WORDS = ("조회값",)
 _RANK_WORD = re.compile(r"(\d+)\s*위")
 _BINDS_BEFORE = re.compile(r"\s*(?:으로|로|이|가|은|는|에서)?\s*")     # '{a1.r0}으로 1위' · '{a1.r0.key}가 1위'
 _BINDS_AFTER = re.compile(r"\s*[:：]?\s*")                           # '1위 {a1.r0.key}' · '1위: {a1.r0.key}'
@@ -495,6 +497,8 @@ def check(template: str, filled: Filled, f: Facts, caveats: list[Caveat]) -> lis
     if meta := sorted({w for w in _META_WORDS if w in _BRACE.sub(" ", template)}):
         # [NEW 11-17] 재시도에서 HCX 가 답변 대신 고칠 점을 옮겨 적었고 다른 검사는 모두 통과했다 (보고서 11.3 H8, 실제 HCX)
         problems.append(f"답변이 아니라 지시문을 옮겨 적음 ({', '.join(meta)}) — 질문에 대한 답변 문장만 쓴다")
+    if inner := sorted({w for w in _INTERNAL_WORDS if w in _BRACE.sub(" ", template)}):
+        problems.append(f"내부 용어를 씀 ({', '.join(inner)}) — 표의 항목 이름이나 질문의 말로 쓴다")
     problems += direction_problems(template, f)
     problems += name_problems(template, f)
     problems += vs_key_problems(template, f)
@@ -504,7 +508,8 @@ def check(template: str, filled: Filled, f: Facts, caveats: list[Caveat]) -> lis
         problems.append("시점·이름 자리표시자 뒤에 %를 붙임 — 수치는 결과 값 자리표시자({a1} 등)로 쓴다")
     # [NEW 11-20] 참고 결과(보류된 요청을 대신 보여 주는 값)를 인용했는데 답변에 '참고' 가 없으면 그 값이 질문의 답처럼 읽힌다 (M6-2)
     problems += reference_problems(template, f)
-    missing = [r.step_id for r in f.ok_results if r.step_id not in filled.value_used]
+    # [CHANGED 12-03] 앞 결과와 같은 값(중복)은 인용하지 않아도 된다 (프롬프트에도 보이지 않는다)
+    missing = [r.step_id for r in f.ok_results if r.step_id not in filled.value_used and not f.is_duplicate(r)]
     if missing:
         problems.append(f"인용하지 않은 계산 결과: {', '.join(missing)} — 입력값·시점이 아니라 **결과 값**({{{missing[0]}}} 등)을 한 번은 인용한다")
     return problems

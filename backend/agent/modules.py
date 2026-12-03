@@ -190,12 +190,17 @@ def run_modules(vs: dict[str, Any], use_llm_chart: bool = True, draw: bool = Tru
                 c.view_ids = list(dict.fromkeys([*c.view_ids, *extra_ids]))
         notes.append(f"역할 단위(분모·조건)의 View 를 세트에 붙임: {extra_ids}")
     m3 = run_module3(Module3Request(records=records, query_bundle=bundle, charts=charts, role_links=role_links), decision=decision, chat=chat)
+    # [NEW 12-03] 결과 판정 (answer_compose/review.py): 같은 자료인데 '찾지 못했어요' 로 표시된 참고 표시를 풀고,
+    #   질문과 무관한 결과는 답변에서 뺀다. 차트 제목 '(참고)' 도 고쳐야 해서 모듈 5 앞에서 한다
+    from backend.agent.answer_compose.review import answer_results, run_review
+    m3, review = run_review(bundle, m3, charts=charts, chat=chat, records=records)
+    notes += review.notes
     draw_errors: list[str] = []
     drawn = _draw(d["chart_plan"], m3, notes, draw_errors) if draw and m3.chart_contents else []
     # [NEW 11-20 KOS-41] 차트 지정 요청의 최종 결과와 안내 (QA 경로와 같은 함수). 모듈 6 은 차트 상태를 말하지 않는다
     from backend.agent.chart_notice import finalize_chart_request
     chart_status = finalize_chart_request(charts, m3, drawn, draw=draw, error=draw_errors[0] if draw_errors else None)
-    m6 = run_module6(Module6Request(query_bundle=bundle, records=records, calc_results=m3.calc_results,
+    m6 = run_module6(Module6Request(query_bundle=bundle, records=records, calc_results=answer_results(m3.calc_results, review),
                                     displays=m3.displays, answer_steps=m3.chart_plan.answer_steps,
                                     plan_warnings=m3.chart_plan.warnings, withheld=m3.chart_plan.withheld, role_links=role_links,
                                     max_rows=max_rows), chat=chat)

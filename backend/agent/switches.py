@@ -4,6 +4,7 @@
   ① USE_HCX                대화 모델          True = HCX  /  False = configs/llm.yaml 의 chat_model
   ② USE_HCX_PROMPT         프롬프트           True = HCX용  /  False = 다른 모델용 (backend/agent/prompts_other.py)
   ③ TRUST_VIEW_INDICATOR   모듈 3 'View 신뢰' 켬 / 끔 (권장 1 + 비어 있는 차트 · 계산을 View 값 그대로)
+  ④ USE_RESULT_JUDGE       [NEW 12-03] 결과 판정 LLM 켬 / 끔 (모듈 3 결과가 질문의 답 · 참고 · 무관인지, answer_compose/review.py)
 
 적용 범위: 모듈 2 (measure 판단) · 모듈 3 (계산 계획 · 막는 규칙) · 모듈 6 (답변 문장) · 기본 답변 (answer.py).
 질의 분석 · 검색(backend/rag)은 이 파일을 따르지 않는다 — 그쪽 대화 모델은 configs/llm.yaml 의 chat_model 그대로.
@@ -35,10 +36,17 @@ USE_HCX_PROMPT = False
 #   False: 지금처럼 보류한다 (②·③ 은 차트도 답변 숫자도 없다)
 TRUST_VIEW_INDICATOR = True
 
+# ④ [NEW 12-03] 결과 판정 LLM (backend/agent/answer_compose/review.py) — 모듈 3 다음, 차트 · 답변 전에 한 번
+#   True : 규칙으로 풀리지 않은 '참고' 결과가 있거나 결과가 둘 이상의 하위 질문에 걸쳐 있으면 대화 모델을 1번 더 부른다
+#          (같은 자료면 '찾지 못했어요' · '(참고)' 를 풀고, 질문과 무관한 결과는 답변에서 뺀다)
+#   False: 규칙 판정만 ('-계' · '(계)' · 단위 괄호만 다른 이름) — LLM 을 더 부르지 않는다
+USE_RESULT_JUDGE = True
+
 # [NEW 12-02] 테스트는 내 PC 의 분기 값(위에서 바꾼 True/False)을 따라가지 않고 기본값으로 돈다 — tests/conftest.py 가 AGENT_SWITCHES=default 를 둔다
 #   (configs/llm.yaml 의 LLM_CONFIG=none 과 같은 이유: 별도 프로세스로 도는 시나리오 테스트도 같은 값을 받는다). 평소 실행에는 영향 없음
+#   [NEW 12-03] 테스트에서는 결과 판정 LLM 을 끈다 (가짜 chat 의 응답 순서가 밀리지 않게 · 실제 LLM 을 부르지 않게). 켜서 보는 테스트는 직접 켠다
 if os.getenv("AGENT_SWITCHES", "").strip().lower() == "default":
-    USE_HCX, USE_HCX_PROMPT, TRUST_VIEW_INDICATOR = True, True, True
+    USE_HCX, USE_HCX_PROMPT, TRUST_VIEW_INDICATOR, USE_RESULT_JUDGE = True, True, True, False
 
 
 def chat_model() -> str | None:
@@ -87,3 +95,5 @@ def summary() -> str:
             model = "configs/llm.yaml"
     return (f"분기: 모델 {model} · 프롬프트 {'HCX용' if USE_HCX_PROMPT else '다른 모델용'} · "
             f"View 신뢰 {'켬' if TRUST_VIEW_INDICATOR else '끔'}")
+    # [NEW 12-03] ④ 결과 판정 LLM 의 켬 · 끔은 이 줄에 넣지 않는다 (tests/test_agent_switches.py 가 이 줄을 그대로 비교한다).
+    #   꺼져 있어 LLM 판정을 건너뛰면 review.py 가 '[결과 판정] … 꺼짐' 메모를 남긴다

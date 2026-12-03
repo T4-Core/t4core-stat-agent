@@ -21,6 +21,17 @@ OP_LABEL = {"raw": "조회값", "change": "증감", "growth_rate": "증감률", 
             "combine": "합산"}
 BETWEEN_OPS = {"change", "growth_rate", "cagr", "index"}      # 두 시점(처음 → 끝)을 잇는 연산
 
+# [NEW 12-03] 표 항목 이름 → 문장에 쓸 이름. 총계 꼬리('이혼건수-계')는 떼고, 분류를 이은 밑줄('다문화가구_외국인(기타)')은 ' 중 ' 으로.
+#   답변 · 표 제목에 '이혼건수-계' · '주택 이외의 거처_오피스텔' 이 그대로 나왔다 (12-03 시험 답변)
+_TOTAL_TAIL = re.compile(r"(?:[\s\-_·]+(?:계|합계|소계|총계)|\((?:계|합계|소계|총계)\))$")
+
+
+def display_name(name: str | None) -> str:
+    t = str(name or "").strip()
+    while (s := _TOTAL_TAIL.sub("", t).strip()) != t and s:
+        t = s
+    return re.sub(r"\s*_\s*", " 중 ", t)
+
 def key_label(key: dict[str, Any] | None) -> str:
     """{'시점': '2021'} → '2021', {'행정구역별': '서울', '시점': '2021'} → '서울 2021'"""
     return " ".join(str(v) for v in (key or {}).values())
@@ -79,11 +90,38 @@ class Facts:
         self.records: dict[str, Record] = {rec.id: rec for rec in req.records}
         self._coords: dict[int, dict[str, Any]] = {}
         self._owner: dict[int, CalcResult] = {id(i): r for r in req.calc_results for i in r.inputs}
+        self._dups = self._duplicates()
 
     # ── 계산이 있는가 ──
     @property
     def ok_results(self) -> list[CalcResult]:
         return [r for r in self.req.calc_results if has_value(r)]
+
+    @property
+    def answer_results(self) -> list[CalcResult]:
+        """[NEW 12-03] 답변 문장에 쓸 결과: 앞의 결과와 같은 값(중복)은 뺀다"""
+        return [r for r in self.req.calc_results if not self.is_duplicate(r)]
+
+    def _duplicates(self) -> dict[str, str]:
+        """[NEW 12-03] 앞의 결과와 항목 · 단위 · 값 · 시점이 모두 같은 원래 값(raw) 결과 → 그 앞 결과의 step_id.
+        같은 값을 두 번 인용하게 해 '…2,965,170가구이며, 조회값은 2,965,170가구입니다' 가 됐다 (12-03 시험 답변)"""
+        seen: dict[tuple, str] = {}
+        out: dict[str, str] = {}
+        for r in self.req.calc_results:
+            if r.op != "raw" or not has_value(r):
+                continue
+            pts = tuple((tuple(sorted((str(c), str(v)) for c, v in (p.get("key") or {}).items())), p.get("value")) for p in points(r))
+            ins = tuple(sorted({(display_name(strip_unit(i.item or "")), tuple(sorted((str(c), str(v)) for c, v in (i.key or {}).items())))
+                                for i in r.inputs}))
+            sig = (r.unit, pts, ins)
+            if sig in seen:
+                out[r.step_id] = seen[sig]
+            else:
+                seen[sig] = r.step_id
+        return out
+
+    def is_duplicate(self, r: CalcResult) -> bool:
+        return r.step_id in self._dups
 
     # ── 결과의 역할 (KOS-26 · KOS-38: 보류된 요청을 대신 보여 주는 값만 '참고로' 로 낮춘다) ──
     @property
@@ -190,7 +228,7 @@ class Facts:
         name = self.item(r)
         fixed = {c: v for c, v in per[0].items()
                  if c not in in_key and c != "시점" and v not in TOTAL_LABELS and all(p.get(c) == v for p in per)
-                 and strip_unit(str(v)) != name}
+                 and display_name(strip_unit(str(v))) != name}
         return key_text(fixed)
 
     # ── 이름 ──
@@ -199,21 +237,26 @@ class Facts:
         [CHANGED 11-25 6-5] 항목 값이 표 묶음 이름('출생사망혼인이혼')이면 같은 행의 지표 열 값('조혼인율(천명당)')을 쓴다
           (display.indicator_name — 차트의 축 · 범례와 같은 규칙). 이전: 답변 프롬프트가 'a2 | 출생사망혼인이혼 조회값',
           계산 표 제목이 '조혼인율(천명당) 출생사망혼인이혼 조회값 결과' 였다 (15유형 T1-scatter)"""
+        # [CHANGED 12-03] 문장에 쓸 이름 (display_name: '이혼건수-계' → '이혼건수', '다문화가구_외국인(기타)' → '다문화가구 중 외국인(기타)')
         for i in r.inputs:
             if i.item:
-                return strip_unit(indicator_name(i.item, self.coords(i)) or i.item)
+                return display_name(strip_unit(indicator_name(i.item, self.coords(i)) or i.item))
         st = self.steps.get(r.step_id)           # [NEW 11-16] 입력이 없는 실패 계산은 계산 계획의 피연산자 항목에서 (검수 M6-08)
         for o in (st.operands or []) if st else []:
             if o.item:
-                return strip_unit(o.item)
+                return display_name(strip_unit(o.item))
         return OP_LABEL.get(r.op, r.op)
 
     def label(self, r: CalcResult) -> str:
-        """표의 '계산' 칸: '혼인건수 증감률'"""
+        """표의 '계산' 칸: '혼인건수 증감률'.
+        [CHANGED 12-03] 원래 값(raw)은 항목 이름만 ('혼인건수'). 이전: '혼인건수 조회값' — 답변에 '조회값은 …' 이 그대로 나왔다 (12-03 시험 답변)"""
         name = OP_LABEL.get(r.op, r.op)
         if r.op == "extreme" and r.step_id in self.steps:      # [NEW 11-17] '극값' 대신 방향: '혼인건수 최솟값' (보고서 12.3)
             name = {"max": "최댓값", "min": "최솟값"}.get(self.extreme_kind(r) or "", name)
-        return f"{self.item(r)} {name}" if self.item(r) != name else name
+        item = self.item(r)
+        if r.op == "raw" and item != name:
+            return item
+        return f"{item} {name}" if item != name else name
 
     def denominator(self, r: CalcResult) -> str | None:
         """share 의 분모 설명: '전국 대비 — 인구수 2025년 51,325,329명'. 계산할 때 쓴 분모(scope_label + role=total 입력)를 그대로 쓴다"""

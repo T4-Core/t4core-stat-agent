@@ -1,7 +1,8 @@
 // 모듈별 에러 통계 화면 (Figma 07). 팀원 전체의 실행 결과를 함께 봅니다.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MODULES, type ModuleKey } from '../adapters/issues';
-import { buildReport, type ReportFilters, type ReportGroup } from '../adapters/report';
+import { buildDaily, buildReport, type ReportFilters, type ReportGroup } from '../adapters/report';
+import { DailyBars } from '../components/DailyBars';
 import { IssueBrowser } from '../components/IssueBrowser';
 import { ModuleBars } from '../components/ModuleBars';
 import { useAuth } from '../supabase/auth';
@@ -54,6 +55,7 @@ export function ErrorReportPage() {
   }, [load]);
 
   const report = useMemo(() => (data ? buildReport(data, filters) : null), [data, filters]);
+  const daily = useMemo(() => (data ? buildDaily(data, filters) : []), [data, filters]);
   const firstProblem = report?.modules.find((item) => item.open > 0) ?? report?.modules.find((item) => item.total > 0) ?? report?.modules[0];
   const selected = report?.modules.some((item) => item.key === picked) ? picked : firstProblem?.key ?? null;
   const periodLabel = PERIODS.find((item) => item.value === period)?.label ?? '';
@@ -120,6 +122,7 @@ export function ErrorReportPage() {
         <div className="adm-report-loading" role="status">{loading ? '팀 리포트를 불러오는 중입니다.' : '표시할 자료가 없습니다.'}</div>
       ) : (
         <>
+          <DailyBars days={daily} filters={filters} />
           <div className="adm-report-summary">
             <div className="adm-big-tiles">
               <div className="adm-tile"><span>총 실행 쿼리</span><strong>{report.runs.toLocaleString()}</strong><small>팀원 {report.people}명 · {periodLabel}{report.executions > report.runs ? ` · 실행 ${report.executions.toLocaleString()}회` : ''}</small></div>

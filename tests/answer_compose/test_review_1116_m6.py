@@ -2,8 +2,9 @@
 import pytest
 
 from backend.agent.answer_compose import placeholder, template
-from backend.agent.answer_compose.caveats import build_caveats
+from backend.agent.answer_compose.caveats import build_caveats, split_caveats
 from backend.agent.answer_compose.facts import Facts
+from backend.agent.answer_compose.graph import LLM_FAILED
 from backend.agent.answer_compose.pipeline import run_module6
 from backend.agent.answer_compose.reasons import humanize
 from backend.agent.answer_compose.tables import build_tables
@@ -30,6 +31,12 @@ def operand(item, select=None, role="value"):
 def check(draft, f, caveats=()):
     filled = placeholder.fill(draft, f)
     return filled.text, placeholder.check(draft, filled, f, list(caveats))
+
+
+def _body(out) -> str:
+    """[12-03] 대화 모델 호출이 실패해 규칙 문장으로 답하면 맨 앞에 'AI 호출 실패' 안내가 붙는다 (HCX 도). 그 뒤의 규칙 문장"""
+    assert out.answer.startswith(LLM_FAILED + "\n")
+    return out.answer[len(LLM_FAILED) + 1:]
 
 
 # ── M6-01 연도·질문 속 숫자를 수치처럼 쓰는 문장 ──────────────────
@@ -70,9 +77,12 @@ def test_m6_02_mixed_signs_and_correct_words_pass():
 @pytest.mark.parametrize("name,kept", [("자연증가율", True), ("인구성장률", True), ("자연증가건수", True), ("순이동률", True),
                                        ("혼인건수 증감률", False), ("증감률", False), ("혼인건수 추이", False)])
 def test_m6_03_only_derived_indicator_notes_are_dropped(name, kept):
+    """[CHANGED 12-03] 지표 메모는 사용자에게 보이지 않는다 (지표 대응은 모듈 3 의 보류 · 대체 사유가 알린다).
+    실제 지표의 '없음' 은 숨긴 주의사항(Module6Output.notes)에 남고, 계산해서 만드는 값의 '없음' 은 그마저 남기지 않는다"""
     note = {"slot": "지표", "type": "missing", "requested": [name], "text": f"View 조건 지표 [{name}] 없음"}
-    f = Facts(request(records=[view(notes=[note])]))
-    assert bool([c for c in build_caveats(f) if c.source == "view_note"]) is kept
+    shown, hidden = split_caveats(Facts(request(records=[view(notes=[note])])))
+    assert not [c for c in shown if c.source == "view_note"]
+    assert bool([c for c in hidden if c.source == "view_note"]) is kept
 
 
 # ── M6-04 방향을 모르는 극값의 프롬프트 ──────────────────────────
@@ -155,7 +165,7 @@ def test_d2_fractional_values_are_shown_with_their_decimals_in_answer_and_tables
         raise RuntimeError("template")
     out = run_module6(Module6Request(query_bundle=BUNDLE, records=[v], calc_results=res, displays=displays, answer_steps=cp.answer_steps), chat=no_hcx)
     assert out.method == "template"
-    assert out.answer.startswith("전국 합계출산율은 2023년 0.721명에서 2024년 0.748명으로 0.027명 증가했습니다.")
+    assert _body(out).startswith("전국 합계출산율은 2023년 0.721명에서 2024년 0.748명으로 0.027명 증가했습니다.")
     view_table = next(t for t in out.tables if t.kind == "view")
     assert [row[-1] for row in view_table.rows] == ["0.721명", "0.748명"]
 
@@ -195,7 +205,7 @@ def test_recheck1_requested_unit_does_not_survive_into_display_answer_or_chart_a
     cp, displays, res, out = _plan_and_answer([v], dec, [ch])
     assert res[0].unit == "천명" and displays[res[0].display_ref].display_unit == "만 명"      # [11-18] 천명은 만 명으로 환산해 표시
     assert cp.answer_steps[0].operands[0].item == "인구(천명)" and cp.answer_steps[0].operands[0].unit == "천명"
-    assert out.answer.startswith("전국 인구는 2025년 5.0만 명입니다.") and "50명" not in out.answer
+    assert _body(out).startswith("전국 인구는 2025년 5.0만 명입니다.") and "50명" not in out.answer
     contents, validation = build_charts(cp, [v], displays=displays)
     assert validation["c1"].content_built
     axis_ref = contents[0].axis["y"].display_ref
@@ -226,7 +236,7 @@ def test_recheck3_value_column_is_found_by_name_not_by_position():
         {"role": "value", "record_id": VID, "item": "합계출산율(명)", "select": {**NAT, "시점": ["2024"]}}]}]}
     cp, displays, res, out = _plan_and_answer([v], dec)
     assert displays[res[0].display_ref].digits == 3
-    assert out.answer.startswith("전국 합계출산율은 2024년 0.748명입니다.")
+    assert _body(out).startswith("전국 합계출산율은 2024년 0.748명입니다.")
     assert next(t for t in out.tables if t.table_id == "t_calc").rows[0][3] == "0.748명"
     assert next(t for t in out.tables if t.kind == "view").rows[1][2] == "0.748명"
 
@@ -294,7 +304,7 @@ def test_recheck6_mean_of_integers_keeps_its_fraction_in_answer_table_and_chart_
                {"role": "value", "record_id": VID, "item": "인구(천명)", "select": sel}]}]}
     ch = ChartRequest(chart_id="c1", sub_question_ids=["q-1"], chart_type="bar", measure="aggregate", fallback_chart="line")
     cp, displays, res, out = _plan_and_answer([v], dec, [ch])
-    assert res[0].value == 50.5 and out.answer.startswith("2025년 서울·부산 인구의 평균은 5.1만 명입니다.")
+    assert res[0].value == 50.5 and _body(out).startswith("2025년 서울·부산 인구의 평균은 5.1만 명입니다.")
     assert next(t for t in out.tables if t.table_id == "t_calc").rows[0][3] == "5.1만 명"
     contents, validation = build_charts(cp, [v], displays=displays)
     assert validation["c1"].content_built
@@ -381,9 +391,15 @@ def test_recheck8_irregular_interval_note_names_the_region_and_what_was_skipped(
 
 
 def test_recheck9_conflicting_values_are_explained_in_the_answer_not_shown_as_a_change():
+    """[CHANGED 12-03] 답변에는 값 목록 없이 한 줄('같은 조건의 값이 여러 개라 …')로 쓰고, 시점 · 값 목록은 숨긴 주의사항(notes)에 남긴다.
+    이전: '2024년은 같은 시점의 값이 둘 이상(100, 125)이라 …' 이 답변에 그대로 나갔다 (12-03 시험: '185, 219, 224, 628')"""
+    from backend.agent.answer_compose.caveats import HIDDEN_TAG, MULTI_REASON
     r = lambda y, v: [y, "전국", "혼인건수(건)", v]  # noqa: E731
     out = _prev_answer([r("2024", 100.0), r("2024", 125.0), r("2025", 150.0)])
-    assert out.insufficient and "2025년은 직전 시점(2024년)의 값이 둘 이상이라 계산하지 못했습니다" in out.answer
+    assert out.insufficient and MULTI_REASON in out.answer
     assert "25.0%" not in out.answer and "20.0%" not in out.answer
+    assert any(n.startswith(HIDDEN_TAG) and "2025년은 직전 시점(2024년)의 값이 둘 이상이라 계산하지 못했습니다" in n for n in out.notes)
     out = _prev_answer([r("2020", 90.0), r("2024", 100.0), r("2024", 125.0), r("2025", 150.0)])
-    assert "2024년은 같은 시점의 값이 둘 이상(100, 125)이라 계산하지 못했습니다" in out.answer
+    assert MULTI_REASON in out.answer and "(100, 125)" not in out.answer
+    assert "간격이 일정하지 않아(1년, 4년)" in out.answer                 # 다른 사유는 그대로 보인다
+    assert any("2024년은 같은 시점의 값이 둘 이상(100, 125)이라 계산하지 못했습니다" in n for n in out.notes)

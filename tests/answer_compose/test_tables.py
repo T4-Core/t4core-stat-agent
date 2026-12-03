@@ -1,5 +1,5 @@
 """[NEW] tables.py · caveats.py — 계산 요약 · 목록 · 원본 View 표, 강조 행, 행 제한, 주의사항"""
-from backend.agent.answer_compose.caveats import build_caveats
+from backend.agent.answer_compose.caveats import build_caveats, split_caveats
 from backend.agent.answer_compose.facts import Facts
 from backend.agent.answer_compose.tables import build_tables
 from backend.schemas.chart import CalcResult
@@ -65,10 +65,12 @@ def test_caveats_from_view_notes_deduplicated_and_missing_view():
     f = Facts(request(records=[view(notes=[note, note])]))
     assert [c.text for c in build_caveats(f)] == ["2026년 자료가 없어 2025년으로 대체"]
     gone = Facts(request(records=[]))
-    assert [c.source for c in build_caveats(gone)] == ["view_missing"]
+    # [CHANGED 12-03] 자료 ID 를 찾지 못한 것은 내부 사정 → 숨긴 주의사항으로 (이전: 사용자에게 '계산에 쓴 자료(view::…)를 찾을 수 없습니다')
+    assert build_caveats(gone) == [] and [c.source for c in split_caveats(gone)[1]] == ["view_missing"]
     assert [t.kind for t in build_tables(gone)] == ["calc_summary"]                 # View 가 없으면 원본 표만 빠진다
 
 
-def test_truncated_view_note_is_a_caveat():
-    f = Facts(request(records=[view(notes=[TRUNCATED])]))
-    assert "행이 2000개를 넘어" in build_caveats(f)[0].text
+def test_truncated_view_note_is_hidden():
+    """[CHANGED 12-03] 행 수 제한은 내부 처리 → 숨긴 주의사항 (이전: 사용자에게 보였다)"""
+    shown, hidden = split_caveats(Facts(request(records=[view(notes=[TRUNCATED])])))
+    assert not shown and "행이 2000개를 넘어" in hidden[0].text
