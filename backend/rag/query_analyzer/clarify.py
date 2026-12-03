@@ -14,7 +14,7 @@
 
   누락이 있으면 검색을 멈추고 Clarification 목록 반환. 후보는 CSV 값 사전에서:
     지역 : 접지된 대상의 표들이 가진 지역 (전국 → 시도 → 그 밖, 표 수 순)
-    시점 : 그 표들에 실제로 있는 연도 (최신 순) + '최근 N년' 범위
+    시점 : 그 표들에 실제로 있는 연도 모두 — 실측 연도(최신 순) 먼저, 장래추계 미래 연도는 뒤, 질문의 출생연도는 항상 + '최근 N년' 범위(실측)
     대상 : 질문 속 대상 표현과 비슷한 CSV 이름 (포함 → 유사도), 없으면 많이 쓰이는 항목
   사용자가 고른 값은 apply_selections 로 슬롯에 넣고 다시 접지 (HCX 다시 안 부름)
 """
@@ -133,6 +133,15 @@ def _region_order(v):
     return (0 if n == "전국" else 1 if n in SIDO_CANON else 2, -v["n_tables"], n)
 
 
+def asked_years(raw_slots):
+    """질문에 나온 해 중 시점이 아닌 것 — 출생연도 조건 ('출생연도=1985년생' → [1985])"""
+    out = []
+    for c in (raw_slots or {}).get("조건") or []:
+        if m := COHORT_SLOT_RE.match(str(c).strip()):
+            out += range(int(m.group(1)), int(m.group(2) or m.group(1)) + 1)
+    return list(dict.fromkeys(out))
+
+
 def options_for(slot, grounded, raw_slots, lex, s):
     tbls = target_tables(grounded)
     tbl_ids = sorted(tbls) if tbls else None
@@ -141,16 +150,20 @@ def options_for(slot, grounded, raw_slots, lex, s):
         return [{"option_id": f"지역-{i}", "value": v["value"], "label": v["value"], "n_tables": v["n_tables"],
                  "example_tables": v["example_tables"]} for i, v in enumerate(vals[:s.n_options], 1)], True
     if slot == "시점":
+        # 표에 있는 연도 모두 (n_options 제한 없음 — 화면이 스크롤로 보여 줌). 실측 연도(기준 연도까지) 먼저,
+        # 장래추계의 미래 연도는 뒤 (추계 표가 섞이면 앞 20개가 2054~2072년으로 차던 문제). 질문의 해('1985년생') 맨 앞
         yc = lex.idx.years(set(tbl_ids) if tbl_ids else None, scope=lex.scope)
-        years = sorted(yc, reverse=True)
+        real = sorted((y for y in yc if y <= s.base_year), reverse=True)
+        future = sorted(y for y in yc if y > s.base_year)
+        asked = [y for y in asked_years(raw_slots) if y in yc]
+        span = (real if len(real) >= 2 else sorted(yc, reverse=True))[:s.trend_years]
         opts = []
-        if len(years) >= 2:
-            span = years[:s.trend_years]
+        if len(span) >= 2:
             opts.append({"option_id": "시점-range", "value": f"{span[-1]}~{span[0]}년",
                          "label": f"최근 {len(span)}개 연도 ({span[-1]}~{span[0]}년)", "n_tables": min(yc[y] for y in span),
                          "example_tables": []})
         opts += [{"option_id": f"시점-{y}", "value": f"{y}년", "label": f"{y}년", "n_tables": yc[y], "example_tables": []}
-                 for y in years[:s.n_options - len(opts)]]
+                 for y in dict.fromkeys(asked + real + future)]
         return opts, True
     if slot == "대상":
         raw = [v for k in ("지표", "대상") for v in raw_slots.get(k) or []]
