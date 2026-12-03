@@ -293,3 +293,31 @@ def test_kure_registered():
     from backend.rag.search.index import dense_names
     assert LOCAL_MODELS["kure"]["model"] == "nlpai-lab/KURE-v1" and "kure" in dense_names()
     assert "kure" not in DEFAULT_WARM
+
+
+def test_prefer_full_period_moves_complete_view_first():
+    """1순위가 요청 연도 일부를 못 담고 아래 View 가 다 담으면 그 View 를 앞으로 (답변 모듈은 첫 Record 로 계산).
+    겹치는 값이 다르거나(충돌) 아래 View 에 대신 채운 조건 메모가 있으면 그대로"""
+    from backend.rag.view.viewset import prefer_full_period
+
+    def view(tid, years, notes=(), rank=1):
+        rec = {"id": f"view::{tid}", "notes": list(notes),
+               "table": {"columns": ["시점", "행정구역별", "값"], "rows": [[str(y), "인천광역시", 1.0] for y in years]}}
+        return {"tbl_id": tid, "record": rec, "rank": rank}
+
+    def unit(*views):
+        return {"filters": {"시점": [2010, 2024]}, "views": list(views), "notes": []}
+
+    u = unit(view("TOTAL", [2024], [{"type": "missing", "slot": "시점"}]), view("STUDENT", [2010, 2024], rank=3))
+    prefer_full_period(u, {"differing_points": []})
+    assert [v["tbl_id"] for v in u["views"]] == ["STUDENT", "TOTAL"] and "앞으로" in u["notes"][0]
+    assert [v["rank"] for v in u["views"]] == [1, 3]                                  # 답변 쪽은 rank 1 을 고름
+    u = unit(view("TOTAL", [2024]), view("STUDENT", [2010, 2024]))
+    prefer_full_period(u, {"differing_points": [{"key": "x"}]})                       # 값이 다름 → 비교·선택의 몫
+    assert [v["tbl_id"] for v in u["views"]] == ["TOTAL", "STUDENT"]
+    u = unit(view("TOTAL", [2024]), view("OTHER", [2010, 2024], [{"type": "default", "slot": "지표"}]))
+    prefer_full_period(u, {"differing_points": []})                                   # 대신 채운 조건이 있는 View
+    assert [v["tbl_id"] for v in u["views"]] == ["TOTAL", "OTHER"]
+    u = unit(view("A", [2010, 2024]), view("B", [2010, 2024]))
+    prefer_full_period(u, {"differing_points": []})                                   # 1순위가 다 담음
+    assert [v["tbl_id"] for v in u["views"]] == ["A", "B"] and u["notes"] == []

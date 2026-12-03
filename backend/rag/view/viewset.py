@@ -272,6 +272,38 @@ def add_stitched(u, label, build=None, years_of=None):
 
 
 # ── 선택지 설명 ─────────────────────────────────────────────────
+_SUBSTITUTED = {"missing", "default", "latest_shift", "empty"}
+
+
+def _years_in(rec):
+    ti = _time_col(rec)
+    return {str(r[ti])[:4] for r in (rec.get("table") or {}).get("rows") or [] if r and r[ti] is not None}
+
+
+def prefer_full_period(u, conf):
+    """1순위 View 가 요청 연도 일부를 못 담고, 아래 View 가 요청 연도를 다 담으면(이어붙인 View 포함) 그 View 를 앞으로.
+    답변 모듈은 단위의 rank 가 가장 작은 View 로 계산함 → 2010 이 없는 총괄표가 1순위면 2010·2024 를 다 가진 유학생 표가
+    뒤에 있어도 '2010년 자료 없음' 으로 답함. 두 View 의 겹치는 값이 다르면(충돌) 순서를 바꾸지 않음 (선택·비교의 몫).
+    앞으로 올 View 는 대신 채운 조건(missing·default 메모)이 없어야 함. 순서와 함께 rank 도 다시 매김
+    (검색 순위는 record.match.rank 에 그대로 남음)"""
+    want = {str(y)[:4] for y in (u["filters"].get("시점") or [])}
+    if len(u["views"]) < 2 or not want or conf.get("differing_points"):
+        return
+    if want <= _years_in(u["views"][0]["record"]):
+        return
+    clean = lambda v: not any(n.get("type") in _SUBSTITUTED for n in v["record"].get("notes") or [])
+    best = next((v for v in u["views"][1:] if want <= _years_in(v["record"]) and clean(v)
+                 and not indicator_missing(v["record"])), None)
+    if best is None:
+        return
+    ranks = sorted((v.get("rank") for v in u["views"]), key=lambda r: (r is None, r))
+    u["views"] = [best] + [v for v in u["views"] if v is not best]
+    for v, r in zip(u["views"], ranks):  # 답변 쪽은 순서가 아니라 rank 가 가장 작은 View 를 고름
+        v["rank"] = r
+    u["notes"].append(f"{best['tbl_id']} 가 요청 연도 {_yr(sorted(int(y) for y in want))} 를 모두 담아 앞으로 "
+                      f"(1순위 {u['views'][1]['tbl_id']} 는 일부 연도 없음, 겹치는 값은 같음)")
+
+
 def _csv_table(tbl_id):
     try:
         from backend.rag.csv_index import load_index
@@ -416,6 +448,7 @@ def build_viewset(source, *, today=None, top_k=None, n_views=None, overrides=Non
                 conf["notes"].append(f"2순위 표 {conf['views'][1]['tbl_id']} 와 겹치는 교차점 값이 모두 같아 1순위만 넘김")
             if s.view_stitch:  # 비교가 끝난 뒤 → 이어붙인 View 는 선택 대상이 아님
                 add_stitched(u, vb["query_id"] if uid == "main" else uid)
+            prefer_full_period(u, conf)
             views_by_id = {v["record"]["id"]: v for v in u["views"]}
             if conf["status"] == "ambiguous":
                 conf["options"] = build_options(conf, views_by_id, s)
