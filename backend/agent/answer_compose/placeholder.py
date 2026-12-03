@@ -439,14 +439,24 @@ def chart_claim_problems(template: str) -> list[str]:
 
 _SENTENCE_END = re.compile(r"(?<=[.!?。])\s+|\n+")
 _REASON = re.compile(r"하지\s*못|수\s*없|없어|없습니다|않았|불가")
+# [NEW 12-02] 다른 LLM · 다른 모델용 프롬프트의 참고 흐름 (switches.reference_flow):
+#   '요청한 ○○ 자료를 찾지 못했어요.' (계산이면 '…을 구하지 못했어요.') → '대신, 요청하신 질문과 관련된 △△ 자료가 있어 보여드릴게요.' → 수치 문장
+_REASON_FLOW = re.compile(r"지\s*못|수\s*없|없어|없습니다|않았|불가")          # '찾지 못했어요' · '구하지 못했어요' 도 사유
+_INSTEAD = re.compile(r"대신.{0,80}?보여\s*드")                                  # '대신, … 자료가 있어 보여드릴게요'
 
 
 def reference_problems(template: str, f: Facts) -> list[str]:
     """[NEW 11-20] 참고 결과(보류된 요청을 대신 보여 주는 값)는 **그 값을 쓰는 문장마다** '참고로' 로 시작해야 하고, 그 앞에 계산하지 못한 사유 문장이 있어야 한다.
-    답변 어딘가에 '참고' 라는 말이 있다는 것만 보면 '참고 자료는 아래 표에 있습니다. 비율은 1,404가구입니다' 가 통과한다 (M6-2)"""
+    답변 어딘가에 '참고' 라는 말이 있다는 것만 보면 '참고 자료는 아래 표에 있습니다. 비율은 1,404가구입니다' 가 통과한다 (M6-2)
+    [NEW 12-02] 다른 LLM 을 부르거나 다른 모델용 프롬프트를 쓰면(switches.reference_flow) 새 흐름도 통과한다:
+      사유 문장('…찾지 못했어요' · '…구하지 못했어요') 뒤에 '대신, … 보여드릴게요' 안내 문장이 있으면 그 뒤 수치 문장은 '참고로' 로 시작하지 않아도 된다.
+      M6-2 의 나쁜 예는 사유 · 안내 문장이 없어 그대로 걸린다"""
     subs = [r.step_id for r in f.ok_results if f.role_of(r) == "대체"]
     if not subs:
         return []
+    from backend.agent import switches
+    flow = switches.reference_flow()
+    reason = _REASON_FLOW if flow else _REASON
     sentences = [x.strip() for x in _SENTENCE_END.split(template) if x.strip()]
     out = []
     for sid in subs:
@@ -454,9 +464,12 @@ def reference_problems(template: str, f: Facts) -> list[str]:
         at = [i for i, x in enumerate(sentences) if mark.search(x)]
         if not at:
             continue
+        intro = next((i for i, x in enumerate(sentences[:at[0]]) if _INSTEAD.search(x)), None) if flow else None
+        if intro is not None and any(reason.search(x) for x in sentences[:intro + 1]):
+            continue                                   # 새 흐름: 사유 → '대신, … 보여드릴게요' → 수치 (사유와 안내가 한 문장이어도 된다)
         if any(not re.match(r"참고로", sentences[i]) for i in at):
             out.append(f"참고 결과({sid})를 쓰는 문장이 '참고로'로 시작하지 않음 — 질문의 답처럼 읽힌다. 그 값은 '참고로 …' 문장에만 쓴다")
-        elif not any(_REASON.search(x) for x in sentences[:at[0]]):
+        elif not any(reason.search(x) for x in sentences[:at[0]]):
             out.append(f"참고 결과({sid}) 앞에 요청한 계산을 하지 못한 사유가 없음 — 먼저 계산하지 못한 사유를 밝히고, 그 값은 '참고로 …' 문장에 쓴다")
     return out
 

@@ -29,7 +29,8 @@ export const CHECK_GROUPS: CheckGroup[] = [
     key: 'search',
     label: '검색 · View',
     items: [
-      { code: 'search.wrong_view', label: 'View를 잘못 찾아옴' },
+      { code: 'search.wrong_view', label: '통계표를 잘못 찾아옴' },
+      { code: 'search.view_build', label: '통계표는 맞으나 View를 잘못 만듦' },
       { code: 'search.rerank', label: 'View 리랭킹 순위가 적절하지 않음' },
       { code: 'search.missing_table', label: '정답 표가 검색 후보에 없음' },
       { code: 'search.selection', label: '표 선택(값 충돌) 판단이 이상함' },

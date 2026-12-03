@@ -53,13 +53,13 @@ DuckDB + Parquet 로 남기는 길도 열려 있다. `STAT_BACKEND=parquet` 이�
 
 | 항목 | 내용 |
 |---|---|
-| 키 | `t4:session:<session_id>` (hash). session_id 는 프론트엔드의 질문 id(UUID) |
+| 키 | `t4:session:<chat_id>` (hash). chat_id 는 프론트엔드의 질문 id(UUID) |
 | 값 | `status`(running · ok · needs_clarification · needs_selection · out_of_scope · error) · `question` · `response`(마지막 응답 JSON = 다음 요청의 previous) · `turns` · 시각 |
 | 저장 시점 | `/chat` 을 받자마자 `running`, 끝나면 응답과 상태 |
 | 만료 | `SESSION_TTL_SECONDS` (기본 24시간). 쓸 때마다 다시 늘어남. 선택 토큰 유효 시간(`selection_ttl_hours` 168)보다 짧아도 이어가기에는 충분 |
 | 새로고침 | 프론트엔드가 시작할 때 "새로고침으로 끊긴" 질문의 세션을 조회해, 서버가 끝낸 응답이 있으면 그대로 붙인다 (HCX 다시 안 부름). 아직 `running` 이면 5초마다 다시 확인 |
 | 재배포 | Redis 는 AOF(`appendonly yes`)로 `/srv/t4core/redis` 에 남아 컨테이너 재시작·EC2 중지/시작 뒤에도 남는다 |
-| 세션 유실 | 프론트엔드는 지금처럼 `previous` 도 함께 보내므로 그대로 이어진다. `previous` 없이 `session_id` 만 보냈는데 세션이 없으면 409 "세션이 만료되었습니다. 질문을 처음부터 다시 보내 주세요" |
+| 세션 유실 | 프론트엔드는 지금처럼 `previous` 도 함께 보내므로 그대로 이어진다. `previous` 없이 `chat_id` 만 보냈는데 세션이 없으면 409 "세션이 만료되었습니다. 질문을 처음부터 다시 보내 주세요" |
 | 메모리 | `maxmemory 512mb` · `volatile-lru`. 응답 하나가 수백 KB 라 수백~수천 세션까지 여유 |
 
 ## 3. 스키마
@@ -84,8 +84,8 @@ stat_value   table_id · prd_se · prd_de · year · itm_id · c1 … c8 · unit
 ### backend PostgreSQL — `app`
 
 ```
-chat_session  session_id PK · created_at · updated_at · first_question · n_turns · last_status
-chat_turn     turn_id PK · session_id FK · turn_no · kind(ask·clarify·select) · question · status · answer · tables text[]
+chat_session  chat_id PK · created_at · updated_at · first_question · n_turns · last_status
+chat_turn     turn_id PK · chat_id FK · turn_no · kind(ask·clarify·select) · question · status · answer · tables text[]
               request jsonb(previous 제외) · response jsonb · timings jsonb · error · elapsed_ms · created_at
 ```
 

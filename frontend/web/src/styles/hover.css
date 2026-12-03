@@ -1,0 +1,48 @@
+/* 마우스를 올렸을 때의 반응 (모든 화면 공통). 고른 상태보다 한 단계 연하게, 고른 칸·못 누르는 칸은 그대로 */
+
+/* 색이 서서히 바뀌게 */
+:is(.filter-chip, .opt, .year, .target-chip, .panel-button, .time-toggle button, .recent-row, .recent-head a, .recommend-row,
+  .nav-tab a, .chip, .history-row, .history-icon, .filter-reset, .chip-clear, .chip-main,
+  .tool-button, .csv-button, .kosis-button, .back-button, .chart-tab, .table-link, .thumb-card, .view-item, .mini-chart-card,
+  .icon-button, .close-button, .stat-button, .stop-button, .empty-button, .notice-button, .confirm-dialog button,
+  .clarify-opt, .clarify-chip, .clarify-quick-chip, .clarify-button, .clarify-back, .clarify-toggle button, .composer-input button,
+  .segment button, .pager button, .card-foot a, .suggestions button, .followup button, .preview-actions a, .preview-actions button) {
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, filter 0.15s ease;
+}
+
+/* 흰 바탕 버튼·칸: 테두리 초록 + 아주 연한 초록 배경 */
+:is(.filter-chip:not(.active), .opt:not(.selected, .soft), .year:not(.selected, .between), .target-chip:not(.selected),
+  .panel-button:not(.primary), .chip:not(.on, .selected), .tool-button, .csv-button, .back-button, .chart-tab:not(.on),
+  .table-link, .thumb-card:not(.on), .view-item:not(.on), .mini-chart-card, .stat-button:not(.primary), .stop-button,
+  .notice-button:not(.primary), .confirm-dialog button:not(.primary), .clarify-opt:not(.on, .soft), .clarify-chip:not(.on),
+  .clarify-quick-chip, .clarify-button:not(.primary), .clarify-back, .suggestions button, .preview-actions a:not(.primary), .recommend-row):hover:not(:disabled) {
+  border-color: var(--primary-500);
+  background-color: var(--surface-120);
+}
+.filter-chip.active:hover, .chip.selected:hover, .opt.soft:hover:not(:disabled), .clarify-opt.soft:hover:not(:disabled) { border-color: var(--primary-500); }
+
+/* 진한 초록 버튼: 한 단계 진하게 */
+:is(.panel-button.primary, .stat-button.primary, .kosis-button, .empty-button, .notice-button.primary,
+  .confirm-dialog button.primary, .clarify-button.primary, .preview-actions a.primary):hover:not(:disabled) {
+  border-color: var(--primary-700);
+  background-color: var(--primary-700);
+}
+:is(.composer-input button, .followup button):hover:not(:disabled) { filter: brightness(0.92); }
+
+/* 고른 칸 옆 토글: 글자만 진하게 */
+:is(.time-toggle button, .clarify-toggle button, .segment button):not(.on):hover { color: var(--text-900); }
+
+/* 줄·카드 */
+.recent-row:hover { background-color: var(--surface-100); color: var(--primary-900); }
+.recent-row:hover .row-arrow { color: var(--primary-700); }
+.history-row:not(.selected):hover { border-color: var(--line-200); background-color: #fff; }
+
+/* 위쪽 탭 */
+/* 글자 폭이 바뀌면 옆 탭이 밀려서, 굵기 대신 획을 두껍게 그립니다 */
+.nav-tab a:not([aria-current='page']):hover { -webkit-text-stroke: 0.45px currentColor; }
+
+/* 글자 링크·작은 아이콘 */
+:is(.recent-head a, .card-foot a, .filter-reset, .chip-clear, .chip-main):hover { color: var(--primary-900); }
+:is(.recent-head a, .card-foot a):hover { text-decoration: underline; text-underline-offset: 3px; }
+:is(.history-icon, .close-button, .pager button):hover:not(:disabled) { border-radius: 8px; background-color: var(--surface-120); }
+:is(.icon-button, .preview-actions button):hover:not(:disabled) { filter: brightness(0.95); }

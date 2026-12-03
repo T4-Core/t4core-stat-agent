@@ -112,6 +112,8 @@ class ModulesResult(BaseModel):
     render_status: dict[str, RenderState] = Field(default_factory=dict)
     request_outcomes: list[ChartRequestOutcome] = Field(default_factory=list)
     chart_notices: list[str] = Field(default_factory=list)
+    filtered_views: list[dict[str, Any]] = Field(default_factory=list, description=(
+        "[NEW 12-01] 모듈 2 가 하위 질문마다 거른 View 요약 (관리자 화면 확인용 · 모듈 3 은 쓰지 않음)"))
 
 
 # ── 지점 → 기준 스키마 ───────────────────────────────────────────

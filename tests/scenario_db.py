@@ -4,7 +4,7 @@ phase1  (parquet, 원본 있음)   준비 → 모든 표 정규화 → 질문들
 phase2  (postgres, 원본·parquet 없음 = EC2)
         같은 질문들 → phase1 결과와 같아야 함 · 좌표 재조회 · 시리즈 값 비교
         + pgvector: sqlite 임베딩 가져오기 · dense 묶음 · DB 점수 = 메모리 점수
-        + Redis 세션: session_id 만으로 이어가기 · GET /sessions · 만료 세션 409
+        + Redis 세션: chat_id 만으로 이어가기 · GET /sessions · 만료 세션 409
         + 대화 이력: app.chat_turn
 """
 import json
@@ -154,27 +154,27 @@ else:
     vs = vectors.status()
     assert vs["doc_sets"] >= 1, vs
 
-    # Redis 세션: 선택 대기 → session_id 만으로 이어가기
+    # Redis 세션: 선택 대기 → chat_id 만으로 이어가기
     sid = "test-session-0001"
     tq = "최근 5년간 대전의 인구 변화 추이"
-    p = ok(c.post("/api/v1/chat", json={"question": tq, "today": TODAY, "auto_select": False, "session_id": sid}))
-    assert p["status"] == "needs_selection" and p["session_id"] == sid, p["status"]
+    p = ok(c.post("/api/v1/chat", json={"question": tq, "today": TODAY, "auto_select": False, "chat_id": sid}))
+    assert p["status"] == "needs_selection" and p["chat_id"] == sid, p["status"]
     sess = ok(c.get(f"/api/v1/sessions/{sid}"))
     assert sess["status"] == "needs_selection" and sess["response"]["views"]["pending"] and sess["turns"] == 1, sess["status"]
     pend = p["views"]["pending"][0]
     pick = next(o for o in pend["options"] if "DT_1B040A3" in o["tbl_ids"])
-    s2 = ok(c.post("/api/v1/chat", json={"question": tq, "session_id": sid, "view_selections": [
+    s2 = ok(c.post("/api/v1/chat", json={"question": tq, "chat_id": sid, "view_selections": [
         {"selection_token": pend["selection_token"], "option_id": pick["option_id"]}]}))
     assert s2["status"] == "ok" and "select" in s2["timings"], s2["status"]
     assert ok(c.get(f"/api/v1/sessions/{sid}"))["status"] == "ok"
-    gone = c.post("/api/v1/chat", json={"question": tq, "session_id": "no-such-session-1", "view_selections": [
+    gone = c.post("/api/v1/chat", json={"question": tq, "chat_id": "no-such-session-1", "view_selections": [
         {"selection_token": pend["selection_token"], "option_id": pick["option_id"]}]})
     assert gone.status_code == 409, gone.text
     assert c.get("/api/v1/sessions/no-such-session-1").status_code == 404
     print("[phase2] 세션 이어가기 ok")
 
     # 대화 이력
-    hist = ok(c.get("/api/v1/history", params={"session_id": sid}))
+    hist = ok(c.get("/api/v1/history", params={"chat_id": sid}))
     assert [t["kind"] for t in hist] == ["select", "ask"] and hist[0]["status"] == "ok", hist
     one = ok(c.get(f"/api/v1/history/{hist[0]['turn_id']}"))
     assert one["response"]["status"] == "ok" and "previous" not in one["request"], one["request"]

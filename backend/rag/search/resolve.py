@@ -18,7 +18,14 @@ import re
 
 from backend.rag.ingestion.meta_profile import load_meta_profiles
 from backend.rag.ingestion.normalize import SIDO, SIDO_ALIAS
-from backend.rag.view.build import SEX_ALIAS, full_names, has_sex, note, squash, years_text
+from backend.rag.view.build import (
+    SEX_ALIAS,
+    asked_sex,
+    full_names,
+    note,
+    squash,
+    years_text,
+)
 
 LATEST_FROM = 2025  # 연도를 안 물었을 때 "최신 표" = 이 해 이후 자료가 있는 표 (configs/pipeline.yaml current_year 와 같게)
                          # 정답이 조건 단계에서 11~20위로 밀리면 dense 가 볼 기회가 없던 문제 (144문항 중 29건)
@@ -175,7 +182,7 @@ def unmet(p, f):
 
     sexes = {SEX_ALIAS.get(s, s) for s in (f.get("성별") or [])}
     if sexes and not any(l["kind"] == "sex" for l in p.get("levels") or []) \
-            and not all(any(has_sex(n, s) for n in names) for s in sexes):
+            and not all(any(asked_sex(n, s) for n in names) for s in sexes):  # 남편·아내 항목도 성별 (혼인·이혼 표)
         note(out, "성별", "missing", f"성별 {sorted(sexes)} 구분 없음", requested=sorted(sexes))
     if f.get("연령") and not any(l["kind"] == "ages" for l in p.get("levels") or []) \
             and not any(AGE_NAME_RE.search(str(n)) for n in names):

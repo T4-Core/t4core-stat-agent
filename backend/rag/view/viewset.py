@@ -235,7 +235,8 @@ def build_viewset(source, *, today=None, top_k=None, n_views=None, overrides=Non
     n_views = n_views or per_unit or s.view_n_views
     with maybe_step(tracer, "검색 + View", top_k=top_k or s.view_top_k, n_views=n_views, fill=bool(per_unit)) as st:
         res = run_query(vb, top_k or s.view_top_k, n_views, progress=progress, search_fn=search_fn,
-                        skip_main=not s.view_main_with_subs, fill=bool(per_unit))
+                        skip_main=not s.view_main_with_subs, fill=bool(per_unit),
+                        text_match=bool(getattr(s, "view_text_match", False)))
         st.output = {u["unit_id"]: [v["tbl_id"] for v in u["views"]] for u in res["units"]}
     units, records, pending = [], [], []
     for u in res["units"]:

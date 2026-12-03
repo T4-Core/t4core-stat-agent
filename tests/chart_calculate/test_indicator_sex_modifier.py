@@ -77,6 +77,7 @@ def test_chart_with_sex_words_in_the_indicator_slot_is_planned():
     assert cp.plans and not cp.withheld
 
 
+@pytest.mark.usefixtures("trust_view_off")      # [NEW 12-01] 'View 신뢰' 끔일 때의 동작 (켬이면 보류 대신 대체 표시로 계산)
 def test_chart_with_sex_items_is_still_withheld_when_the_question_asks_for_the_total():
     cp = _chart_plan({"지표": ["인구수"], "시점": [2024]})
     assert cp.plans == [] and cp.withheld and cp.withheld[0].chart_id == "c1"
