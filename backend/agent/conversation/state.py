@@ -21,6 +21,19 @@ def _merge(old, ch: SlotChange):
     return list(dict.fromkeys(old + new)) if ch.op == "add" else list(dict.fromkeys(new))
 
 
+def _apply(slot: str, old, ch: SlotChange, base: dict | None = None) -> tuple[list[str] | None, str | None]:
+    """한 슬롯에 연산 하나 적용 → (새 값 목록, 오류 코드). remove 는 정규화한 값의 차집합이고 기존 순서를 유지한다"""
+    if ch.op != "remove":
+        return _merge(old, ch), None
+    from backend.agent.conversation.validate import check_remove
+    code = check_remove(slot, ch, {slot: old})
+    if code:
+        return None, code
+    from backend.agent.conversation.values import normalize_value
+    gone = {normalize_value(slot, v) for v in ch.values}
+    return [str(v) for v in old if normalize_value(slot, v) not in gone], None
+
+
 def _intent(intent, slots_before, slots_after):
     """의도 갱신표: 조건 값 개수가 바뀐 경우만. 순위·구성비·증감은 그대로"""
     if intent not in (None, "값 조회", "비교", "추이"):
@@ -59,13 +72,20 @@ def refilter_state(prev_state: dict, changes: dict[str, SlotChange]) -> tuple[di
     subs0 = st.get("sub_slots") or []
     subs = [dict(s or {}) for s in subs0]
     for slot, ch in changes.items():
-        raw[slot] = _merge(raw.get(slot), ch)
+        merged, code = _apply(slot, raw.get(slot), ch)
+        if code:                           # 제거 기준 없음 · 제거 대상 없음 · 빈 결과 · 지원하지 않는 슬롯
+            return prev_state, [code]
+        raw[slot] = merged
         have = [s.get(slot) for s in subs if s.get(slot)]
         distinct = {tuple(map(str, v)) for v in have}
-        if have and len(distinct) > 1 and ch.op == "replace":
+        if have and len(distinct) > 1 and ch.op in ("replace", "remove"):
             return prev_state, ["AMBIGUOUS_UNIT"]
         for s in subs:                     # 같은 값 · 짝지어 나뉜 add · 조건 추가 모두 모든 하위 슬롯에
-            s[slot] = _merge(s.get(slot), ch)
+            if ch.op == "remove" and not s.get(slot):
+                continue                   # 그 슬롯이 없는 하위 단위는 뺄 것이 없다
+            s[slot], code = _apply(slot, s.get(slot), ch)
+            if code:
+                return prev_state, [code]
     intents = list(st.get("intents") or [])
     first = intents[0] if intents else (st.get("bundle") or {}).get("intent")
     new_first = _intent(first, raw0, raw)

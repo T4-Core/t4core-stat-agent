@@ -14,6 +14,7 @@ from backend.agent.conversation.compose import compose_question, verify
 from backend.agent.conversation.pipeline import run_turn_pipeline
 from backend.agent.conversation.plan_llm import compose_llm
 from backend.agent.conversation.state import refilter_state
+from backend.agent.conversation.validate import check_pending_change, explain_codes
 from backend.schemas.conversation import ClarifyInfo, TurnPlan
 
 
@@ -252,9 +253,8 @@ def refilter(ctx: Ctx, plan: TurnPlan, question: str) -> TurnResult:
     new_state, codes = refilter_state(lo["analysis_state"], plan.changed_slots)
     if codes:
         return clarify(ctx, plan.model_copy(update={"action": "CLARIFY", "clarify": ClarifyInfo(
-            kind="choice", question="바꿀 조건이 질문의 여러 부분에 다르게 들어 있어요. 어느 쪽을 바꿀까요?",
-            reason=",".join(codes))}), question)
-    completed = _compose_or_none(ctx, plan)
+            kind="choice", question=explain_codes(codes), reason=",".join(codes))}), question)
+    completed = _compose_or_none(ctx, plan, final=_final_of(new_state, plan))
     if completed is None:
         return clarify(ctx, plan.model_copy(update={"action": "CLARIFY", "clarify": ClarifyInfo(
             kind="choice", question="바꾼 조건을 질문에 반영하지 못했어요. 새 질문으로 다시 물어봐 주세요.")}), question)
@@ -284,11 +284,53 @@ def refilter(ctx: Ctx, plan: TurnPlan, question: str) -> TurnResult:
                       pending=pend, chart_request=lo.get("chart_request"))
 
 
-def _compose_or_none(ctx, plan):
+def _final_of(new_state: dict, plan: TurnPlan) -> dict[str, list[str]]:
+    """상태 갱신 뒤 확정한 슬롯별 남은 값 — 완성 질문은 이 값으로 구성한다 (KOS-65)"""
+    raw = new_state.get("raw_slots") or {}
+    return {slot: [str(v) for v in raw.get(slot) or []] for slot in plan.changed_slots}
+
+
+def _compose_or_none(ctx, plan, final: dict | None = None):
     lo = ctx.last_ok
     raw = (lo.get("analysis_state") or {}).get("raw_slots") or {}
-    q = compose_question(lo["completed_question"], plan.changed_slots, raw)
-    return q or compose_llm(lo["completed_question"], plan.changed_slots, ctx.budget, ctx.chat_fn)
+    q = compose_question(lo["completed_question"], plan.changed_slots, raw, final)
+    return q or compose_llm(lo["completed_question"], plan.changed_slots, ctx.budget, ctx.chat_fn, final)
+
+
+def hold_pending(ctx: Ctx, plan: TurnPlan, message: str) -> TurnResult:
+    """같은 확인 대기(같은 pending_id)를 유지한 채 이유를 알린다 — 분석 상태·대기 질문은 바꾸지 않는다"""
+    p = ctx.pending
+    out = {"question": p["question"], "status": "needs_clarification", "analysis": copy.deepcopy(p["resume"]["analysis"]),
+           "views": None, "records": [], "result": None, "notes": [f"[대화] {message}"], "timings": {}, "saved": None}
+    return TurnResult(out, plan.model_copy(update={"by": "pending"}), p["completed_question"], pending=p,
+                      skipped=["all"], notes=[message])
+
+
+def continue_pending_removal(ctx: Ctx, plan: TurnPlan, parsed) -> TurnResult:
+    """확인 대기(slot) 중 제외 표현 — 대기 질문의 분석 상태에서만 값을 뺀다 (P1, KOS-65).
+    규칙과 모델 경로가 모두 이 함수를 지난다: 대기 상태를 바꾸기 직전에 사용자 입력의 제외 표현·계획의 제거 대상·
+    대기 질문의 기준값을 서버에서 대조하고, 근거가 부족하면 대기 상태를 유지한 채 확인한다"""
+    p = ctx.pending
+    analysis = copy.deepcopy(p["resume"]["analysis"])
+    state = analysis.get("state") or {}
+    plan = plan.model_copy(update={"by": "pending"})
+    if errs := check_pending_change(plan, parsed, state):
+        return hold_pending(ctx, plan, explain_codes(errs))
+    if state.get("raw_slots") is None or not state.get("bundle"):
+        return hold_pending(ctx, plan, explain_codes([f"REMOVE_NO_BASE:{next(iter(plan.changed_slots), '')}"]))
+    new_state, codes = refilter_state(state, plan.changed_slots)
+    if codes:
+        return hold_pending(ctx, plan, explain_codes(codes))
+    completed = compose_question(p["completed_question"], plan.changed_slots, state.get("raw_slots") or {},
+                                 _final_of(new_state, plan))
+    if completed is None:
+        return hold_pending(ctx, plan, explain_codes(["COMPOSE_FAILED"]))
+    rec, cap = restore.Recorder(), Capture()
+    out = run_turn_pipeline(completed, **ctx.opts(), analysis_state=new_state, search_fn=rec, mods=_mods(ctx, cap),
+                            query_id=analysis.get("query_id"))
+    pend = pending_from(out, plan, p["question"], completed, p["base_turn_no"], rec.calls)
+    return TurnResult(out, plan, completed, rec.calls, cap.adopted((out.get("modules") or {}).get("module3")),
+                      rerun=["analyze(state)", "search", "modules"], skipped=["rewrite"], pending=pend)
 
 
 # ── RECHART ──────────────────────────────────────────────────────

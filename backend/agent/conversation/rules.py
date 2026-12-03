@@ -8,7 +8,14 @@
   R1  차트 표현 + 슬롯 값 없음 + 잔여 토큰 없음               → RECHART
   R2  슬롯 값 1~2개 + 잔여 토큰 없음 + 이어짐 표지            → REFILTER
   R3  슬롯·차트 없음 + 잔여 토큰이 모두 측정 사전에 접지        → NEW (조각 질문 그대로)
+  P1  pending(slot) + 제외 표현                              → 대기 질문의 분석 상태에서 제외 (KOS-65)
   그 외 → None (HCX)
+
+제외 표현 (KOS-65): 값 표면 바로 뒤의 `빼고`·`제외하고`(pure) · `말고`·`대신`(swap) 을 그 값에 붙인다.
+  부산 빼고                → remove [부산]
+  부산은 빼고 인천만       → replace [인천]      (남길 값 K 에 `만`)
+  부산 말고 / 대신 인천    → replace [인천]      (swap + K)
+  부산 빼고 대구도 · 부산 말고 → 규칙이 정하지 않고 확인 질문 (한 슬롯에 제거와 추가를 함께 표현할 수 없다)
 """
 from __future__ import annotations
 
@@ -16,7 +23,7 @@ import re
 from dataclasses import dataclass, field
 
 from backend.agent.conversation.chart_norm import chart_spans_re, normalize
-from backend.schemas.conversation import SlotChange, TurnPlan
+from backend.schemas.conversation import ClarifyInfo, SlotChange, TurnPlan
 
 SLOTS = ("시점", "지역", "성별", "연령")
 ADD_MARKS = ("도", "랑", "이랑", "과", "와", "까지", "하고")
@@ -29,6 +36,16 @@ STOP = {"보여줘", "알려줘", "보여", "알려", "줘", "주세요", "해�
         "어떄", "궁금해", "다시", "한번", "좀", "것", "거", "건", "경우", "기준", "때", "말이야", "해", "해봐", "보면", "볼래",
         "줄래", "대신", "아니고", *LEADS}
 PARTICLES = r"(?:이랑|에서|까지|으로|하고|이고|는요|은요|도요|만요|이요|은|는|이|가|을|를|도|만|로|랑|과|와|의|에|요)$"
+# [NEW KOS-65] 제외 표현: 값 표면 바로 뒤에서만 인식한다. 사이에 허용하는 것은 조사와 제한된 연결 표현(쪽은 좀 …)뿐이라
+# 새 슬롯 표면을 가로질러 연결하지 않는다
+_PURE = r"제외하고서?|제외해(?:줘|주세요)?|제외한|제외|빼고서?|빼(?:줘|주세요|봐)?"
+_SWAP = r"말고|대신에?"
+_FILLER = r"(?:\s*(?:쪽(?:은|이|을|도)?|부분(?:은|이|을)?|것(?:은|이|을)?|좀|그냥|전부|모두))*"
+EXCL_RE = re.compile(rf"^(?:은|는|을|를|이|가|도)?{_FILLER}\s*(?P<word>{_PURE}|{_SWAP})(?![가-힣])")
+SWAP_WORDS = ("말고", "대신", "대신에")
+# 같은 슬롯의 값 목록(쉼표·와/과·랑·및·그리고로만 이어진 표면)에는 제외어가 목록 전체에 걸린다. 그 밖의 말이 끼면 끊는다
+_JOIN_ONLY = re.compile(r"^\s*(?:,|·|와|과|랑|이랑|및|그리고)\s*$")
+_OBJ = {"지역": "지역을", "시점": "연도를", "성별": "성별을", "연령": "연령을"}
 
 
 @dataclass
@@ -39,6 +56,18 @@ class Surface:
     start: int
     end: int
     mark: str = ""
+    excl: str = ""            # "" | "pure"(빼고·제외하고) | "swap"(말고·대신) — 이 표면이 제외 대상인지
+
+
+@dataclass
+class Exclusion:
+    """확인된 제외 표현: 대상 슬롯·값·종류와 표현 구간(조사·연결 표현 포함). 서버 검증(validate)이 HCX 계획과 대조한다"""
+    slot: str
+    value: str
+    kind: str                 # pure | swap
+    word: str
+    start: int
+    end: int
 
 
 @dataclass
@@ -48,6 +77,7 @@ class Parsed:
     residual: list[str] = field(default_factory=list)
     chart: object = None
     lead: bool = False
+    exclusions: list[Exclusion] = field(default_factory=list)
 
     def slots(self) -> dict[str, list[str]]:
         out: dict[str, list[str]] = {}
@@ -110,6 +140,24 @@ def parse(question: str) -> Parsed:
                 continue                     # '여자인구'의 일부가 아닌 독립 표현만 — 앞 글자가 붙어 있으면 건너뜀
             take(slot, value, m.start(), m.end())
     surfaces.sort(key=lambda s: s.start)
+    exclusions: list[Exclusion] = []
+    for idx, sf in enumerate(surfaces):
+        m = EXCL_RE.match(q[sf.end:])
+        if not m or any(taken[sf.end:sf.end + m.end()]):
+            continue
+        word = m.group("word")
+        kind = "swap" if word in SWAP_WORDS else "pure"
+        group = [sf]                          # `부산, 인천 빼고` — 앞의 같은 슬롯 값도 접속어만으로 이어져 있으면 함께 제외
+        for j in range(idx - 1, -1, -1):
+            prev = surfaces[j]
+            if prev.slot != sf.slot or prev.excl or not _JOIN_ONLY.match(q[prev.end:group[0].start]):
+                break
+            group.insert(0, prev)
+        for g in group:
+            g.excl = kind
+            exclusions.append(Exclusion(g.slot, g.value, kind, word, g.start, sf.end + m.end()))
+        for i in range(sf.end, sf.end + m.end()):
+            taken[i] = True                   # 제외 표현은 잔여 토큰이 아니다
     rest = "".join(" " if taken[i] else ch for i, ch in enumerate(q))
     residual = []
     for tok in re.split(r"[\s,.?!·~]+", rest):
@@ -124,7 +172,7 @@ def parse(question: str) -> Parsed:
         if re.fullmatch(r"[가-힣]{2,}|[A-Za-z]{2,}", t):
             residual.append(t)
     lead = any(re.search(rf"(?<![가-힣]){w}(?![가-힣])", q) for w in LEADS)
-    return Parsed(q, surfaces, residual, chart, lead)
+    return Parsed(q, surfaces, residual, chart, lead, exclusions)
 
 
 def op_of(surfaces: list[Surface]) -> str:
@@ -132,12 +180,59 @@ def op_of(surfaces: list[Surface]) -> str:
     return "add" if marks & set(ADD_MARKS) else "replace"
 
 
+def _values(ss: list[Surface]) -> list[str]:
+    return list(dict.fromkeys(s.value for s in ss))
+
+
+def slot_change(ss: list[Surface]) -> SlotChange | None:
+    """한 슬롯의 표면들 → 연산. E = 제외 표현이 붙은 표면, K = 나머지(남길 값). 정할 수 없으면 None (확인 질문)
+
+      E 없음                         기존 동작 (add · replace)
+      pure,  K 없음                  remove E
+      pure,  K 에 `만` (add 표지 없음) replace K          부산은 빼고 인천만
+      swap,  K 있고 add 표지 없음      replace K          부산 말고 인천 · 부산 대신 인천
+      그 밖                          None
+    """
+    e = [s for s in ss if s.excl]
+    k = [s for s in ss if not s.excl]
+    if not e:
+        return SlotChange(op=op_of(ss), values=_values(ss), surfaces=[s.text for s in ss])
+    kinds = {s.excl for s in e}
+    has_add = any(s.mark in ADD_MARKS for s in k)
+    if kinds == {"pure"}:
+        if not k:
+            return SlotChange(op="remove", values=_values(e), surfaces=[s.text for s in e])
+        if not has_add and any(s.mark == "만" for s in k):
+            return SlotChange(op="replace", values=_values(k), surfaces=[s.text for s in k])
+        return None
+    if kinds == {"swap"} and k and not has_add:
+        return SlotChange(op="replace", values=_values(k), surfaces=[s.text for s in k])
+    return None
+
+
 def changes_of(p: Parsed) -> dict[str, SlotChange]:
+    """결정할 수 있는 슬롯만 담는다. 제외 표현 때문에 정하지 못한 슬롯은 undecided_slots 가 알려 준다"""
     out = {}
-    for slot, vals in p.slots().items():
-        ss = [s for s in p.surfaces if s.slot == slot]
-        out[slot] = SlotChange(op=op_of(ss), values=vals, surfaces=[s.text for s in ss])
+    for slot in p.slots():
+        ch = slot_change([s for s in p.surfaces if s.slot == slot])
+        if ch is not None:
+            out[slot] = ch
     return out
+
+
+def undecided_slots(p: Parsed) -> list[str]:
+    return [slot for slot in p.slots() if slot not in changes_of(p)]
+
+
+def undecided_question(p: Parsed) -> str:
+    """제거와 추가를 함께 말했거나(`부산 빼고 대구도`) 대체 값이 없는(`부산 말고`) 경우의 확인 문구"""
+    slot = (undecided_slots(p) or [""])[0]
+    obj = _OBJ.get(slot, "조건을")
+    ss = [s for s in p.surfaces if s.slot == slot]
+    if any(s.excl == "swap" for s in ss) and not [s for s in ss if not s.excl]:
+        gone = ", ".join(s.text for s in ss if s.excl)
+        return f"{gone} 대신 볼 {obj} 알려 주세요."
+    return f"{obj} 빼면서 다른 값을 더하는 요청은 한 번에 처리하지 못해요. 남길 {obj} 알려 주세요."
 
 
 def grounded_measure(tokens: list[str]) -> bool:
@@ -158,13 +253,24 @@ def grounded_measure(tokens: list[str]) -> bool:
 
 def supplement(p: Parsed, pending: dict | None) -> dict[str, list[str]] | None:
     """pending(kind=slot) 의 보충 답변이면 {슬롯: [값]} (묻던 슬롯과 맞는 값만, 잔여 토큰 없음)"""
-    if not pending or pending.get("kind") != "slot" or p.residual or p.chart:
-        return None
+    if not pending or pending.get("kind") != "slot" or p.residual or p.chart or p.exclusions:
+        return None                          # 제외 표현은 값을 채우는 답이 아니다 (KOS-65: 부산을 채우던 P0 오동작 차단)
     asked = set((pending.get("resume") or {}).get("asked_slots") or [])
     got = p.slots()
     if not got or not asked or not set(got) <= asked | {"시점", "지역"}:
         return None
     return {k: [v.removesuffix("년") if k == "시점" else v for v in vals] for k, vals in got.items()}
+
+
+def _exclusion_plan(p: Parsed, rule: str, by: str, reason: str) -> TurnPlan:
+    """슬롯 변경 계획. 제외 표현 때문에 연산을 정할 수 없으면 추측하지 않고 확인 질문 (조회하지 않는다)"""
+    changes = changes_of(p)
+    if len(changes) == len(p.slots()):
+        action = "NEW" if rule == "P1" else "REFILTER"
+        return TurnPlan(action=action, by=by, rule=rule, changed_slots=changes, answers_pending=rule == "P1",
+                        reason=reason)
+    return TurnPlan(action="CLARIFY", by="rule", rule=rule, reason="제외 표현의 연산을 정할 수 없음",
+                    clarify=ClarifyInfo(kind="choice", question=undecided_question(p)))
 
 
 def classify(question: str, last_ok: dict | None, pending: dict | None = None,
@@ -176,6 +282,11 @@ def classify(question: str, last_ok: dict | None, pending: dict | None = None,
         reference = date.fromisoformat(today) if isinstance(today, str) else today
         normalized, _ = resolve_relative_time(question, reference)
     p = parse(normalized)
+    if p.exclusions and pending and pending.get("kind") == "slot" and not p.chart:
+        if p.residual:
+            # 새 지표 등 설명되지 않은 표현이 함께 있다 — 대기 상태를 바꾸거나(P1) 새 질문(R0)으로 흘리지 않고 판별기에 맡긴다
+            return None, p
+        return _exclusion_plan(p, "P1", "pending", "확인 대기 중인 질문에서 제외"), p
     if pending and (sup := supplement(p, pending)) is not None:
         return TurnPlan(action="NEW", by="pending", rule="P0", answers_pending=True,
                         changed_slots={k: SlotChange(op="replace", values=v) for k, v in sup.items()},
@@ -185,10 +296,9 @@ def classify(question: str, last_ok: dict | None, pending: dict | None = None,
     slots = p.slots()
     if p.chart and not slots and not p.residual:
         return TurnPlan(action="RECHART", by="rule", rule="R1", chart=p.chart, reason="차트 표현만 있음"), p
-    has_mark = normalized != question or p.lead or any(s.mark for s in p.surfaces)
+    has_mark = normalized != question or p.lead or any(s.mark for s in p.surfaces) or bool(p.exclusions)
     if not p.chart and 1 <= len(slots) <= 2 and not p.residual and has_mark:
-        return TurnPlan(action="REFILTER", by="rule", rule="R2", changed_slots=changes_of(p),
-                        reason="조건만 바뀜"), p
+        return _exclusion_plan(p, "R2", "rule", "조건만 바뀜"), p
     axis_only = bool(p.residual) and set(p.residual) <= GROUPING_WORDS | CALCULATION_WORDS
     if not slots and not p.chart and p.residual and not axis_only and grounded(p.residual):
         return TurnPlan(action="NEW", by="rule", rule="R3", reason=f"측정어 변경: {p.residual}"), p

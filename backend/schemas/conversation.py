@@ -16,7 +16,7 @@ ID_PATTERN = r"^[A-Za-z0-9_.:-]{8,100}$"
 
 
 class SlotChange(BaseModel):
-    op: Literal["add", "replace"]
+    op: Literal["add", "replace", "remove"]   # [NEW KOS-65] remove = 제외 (빼고·제외하고)
     values: list[str]
     surfaces: list[str] = Field(default_factory=list, description="사용자 입력에서 찾은 값의 표면 (완성 질문 치환용)")
 
