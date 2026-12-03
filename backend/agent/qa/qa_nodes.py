@@ -488,13 +488,25 @@ def chart_status(state: QAState, m3, drawn: list, stopped: str | None) -> tuple[
     return out, issues
 
 
+def _filtered_views(state: QAState) -> list:
+    """[NEW 12-01] 모듈 2 가 하위 질문마다 거른 View (관리자 화면 '모듈 2 중간 결과' 용). 모듈 2 입력까지 못 왔으면 빈 목록"""
+    if state.get("bundle") is None or state.get("view_input") is None:
+        return []
+    from backend.agent.modules import filtered_views_summary
+    return filtered_views_summary(state["bundle"], state["view_input"], (state.get("out2") or {}).get("filtered_views"))
+
+
 def finalize(state: QAState) -> dict:
-    """run_modules 와 같은 11개 키 + qa. 중단하지 않았으면 A9(최종 결과) 검사 (경고만)"""
+    """run_modules 와 같은 키 (11개 + [NEW 12-01] filtered_views) + qa. 중단하지 않았으면 A9(최종 결과) 검사 (경고만)"""
+    from backend.agent import switches
     m3, m6 = state.get("m3"), state.get("m6")
     result = {"charts": state.get("charts_dump") or [], "chart_errors": state.get("chart_errors") or [],
               "chart_plan": state.get("plan"), "records": [r.model_dump(mode="json") for r in state.get("records") or []],
               "module3": m3.model_dump(mode="json") if m3 is not None else None, "drawn": state.get("drawn") or [],
-              "answer": m6.model_dump(mode="json") if m6 is not None else None, "notes": list(state.get("notes") or [])}
+              "answer": m6.model_dump(mode="json") if m6 is not None else None,
+              # [NEW 12-01] notes 첫 줄: 어느 분기(모델 · 프롬프트 · View 신뢰)로 돌린 결과인지 (backend/agent/switches.py)
+              "notes": [switches.summary(), *list(state.get("notes") or [])],
+              "filtered_views": _filtered_views(state)}
     issues, checked = list(state.get("issues") or []), list(state.get("checked") or [])
     stopped = state.get("stopped_at")
     status, status_issues = chart_status(state, m3, result["drawn"], stopped)

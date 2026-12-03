@@ -64,7 +64,8 @@ backend/agent/draw_chart/
     ├── draw_chart_format.py      # 표시 헬퍼 (format_value, 축 이름, 축 범위, y 기준선 …)
     ├── draw_chart_save.py        # ④ 모아서 저장: json · PNG 일괄 · 질문 HTML
     ├── draw_chart_schema.py      # 상태 코드 · 15종 · 유형별 약속 · DrawJob · DrawResult · 경로
-    └── draw_chart_samples.py     # 15종 예시 데이터 + run_samples()
+    ├── draw_chart_samples.py     # 15종 예시 데이터 + run_samples()
+    └── geo/                      # [NEW 12-02] 지도 차트용 시도 경계 sido.geojson + 만드는 스크립트 build_sido.py (geo/README.md)
 ```
 
 ## 2. 준비
@@ -198,7 +199,7 @@ START → load → prepare ─┬─ Send(draw) × 차트 수 ─┬→ save →
 | pie / donut | 이름+비율 표시. donut은 가운데 `options.center_text` | options.display_ref |
 | treemap | parent 아래 label, 부모 크기 = 자식 합계 | options.display_ref |
 | radar | 계열별 닫힌 다각형 | options.display_ref |
-| map | **시도 타일 지도**(17칸, 칸 색이 값). 타일에 없는 지역(전국, 시군구)은 빼고 경고 | options.display_ref |
+| map | **시도 지도**: 시도 경계 위에 값만큼 초록 색칠 + 이름 · 값, 울릉도 · 독도는 작은 지도. 지도에 없는 지역(전국, 시군구)은 빼고 경고 (아래 '지도') | options.display_ref |
 | heatmap | x×y 칸 색이 값, 80칸 이하면 칸 안에 값 | (없음 → 원값) |
 | combo | `options.series_axis`로 지표별 축(y 왼쪽 / y2 오른쪽), `options.marks`로 막대/선 | axis.y, axis.y2 |
 | scatter | x·y 점, 20개 이하면 이름 표시 | axis.x, axis.y |
@@ -206,6 +207,32 @@ START → load → prepare ─┬─ Send(draw) × 차트 수 ─┬→ save →
 | dumbbell | 범주마다 start·end 두 점을 선으로 연결 | axis.x |
 
 새 유형을 추가할 때는 렌더러 함수 `(df, content, displays) → (traces, layout, warnings)`를 만들어 `RENDERERS`에 등록하고, `draw_chart_schema.NUMERIC_ROLES`에 숫자 역할을 적는다.
+
+### 지도 (map) — [CHANGED 12-02] 칸 지도 → 실제 시도 지도
+
+- 경계: `geo/sido.geojson` — 국토교통부 센서스 시군구경계(2025-06-30 기준)를 시도 17곳으로 합치고 줄인 것 (190KB).
+  출처 · 만드는 법 · 점검 결과는 [geo/README.md](geo/README.md). 처음 그릴 때 한 번만 읽는다.
+- 그림: 본 지도(백령도 ~ 동해안, 제주) + 오른쪽 위 작은 지도(울릉도 · 독도, 독도는 점). 시도마다 이름 · 값 글씨 (좁은 인천은 바다 쪽 글씨 + 선).
+- 색: 옅은 초록 `#dce9e6` → 사용자 화면 차트 색 `#7ba39d` → 진한 초록 `#3f6661` (`MAP_COLOR_SCALE`, 세 색 모두 사용자 화면 색표의 색).
+  값 차이가 잘 보이게 밝기 범위를 넓게 잡았다. 값이 하나뿐이면 가운데 색 · 색 막대 없음.
+- 글씨: 칸 색이 진하면 흰 글씨, 옅으면 진한 글씨 (대비가 큰 쪽) + 글자 테두리 (서울처럼 작은 시도의 글씨가 색이 다른 이웃 시도에 걸쳐도 읽히게).
+  사용자 화면은 모든 글씨 색을 한 색으로 덮어쓰므로 색 · 테두리는 글씨 안(`<span style>`)에 적는다. 바다 쪽 글씨(인천)는 진한 글씨.
+- 표의 지역 이름은 약칭으로 맞춘다 (`충청북도` · `충북` → 충북, `강원도` · `강원특별자치도` → 강원).
+
+  | 경우 | 그림 | 경고 |
+  | --- | --- | --- |
+  | 전국 · 시군구처럼 지도에 없는 지역 | 빼고 그림 | `지도에 없는 지역 1개 제외: 전국` |
+  | 값이 없는 시도 | 회색(`#eef1f0`), 마우스를 올리면 '자료 없음' | `값이 없는 시도 2곳은 회색(자료 없음)으로 그림: …` |
+  | 표에 없는 시도 (예: 수도권 3곳만) | 회색 | 없음 |
+  | 같은 시도의 행이 여럿 | 마지막 행 | `같은 시도의 행이 여럿 → 마지막 행으로 그림: …` |
+  | `options.geo_level` 이 시도가 아님 | 시도 지도 | `geo_level=시군구: 시도 지도로 그림` |
+  | 칠할 수 있는 시도가 없음 | 그리지 않음 (failed) | 이유 `지도에 칠할 수 있는 시도가 없음 (시군구 지도는 아직 없음)` |
+
+- figure: `data[0]` = 색칠한 시도 (`locations` = 약칭, `z` = 값). 그 뒤에 회색 시도 · 이름 글씨 · 작은 지도 trace.
+  경계는 trace 마다 그 trace 의 시도만 넣는다 → figure 하나가 약 230KB (예전 칸 지도 약 9KB).
+- 경계 파일을 읽지 못하면 예전 칸 지도(`SIDO_TILES`, 같은 초록)로 그리고 경고 `지도 경계 파일을 읽지 못해 칸 지도로 그림 (sido.geojson: …)`.
+- plotly.js 는 지도를 그릴 때 세계 지도 파일(`world_110m.json`)을 cdn.plot.ly 에서 받는다 (바다 · 나라 경계를 숨겨도 받는다).
+  사용자 화면 · 저장한 HTML · PNG 저장(kaleido) 모두 같다 → 인터넷이 막힌 곳에서는 파일을 따로 두고 `topojsonURL` 을 지정해야 지도가 나온다.
 
 ### 공통 표시 규칙
 - 숫자 표시는 3번의 `format_value`를 쓴다 → 차트 숫자와 답변(6번) 숫자 모양이 같다.
@@ -297,7 +324,8 @@ out = run_samples(out_dir="원하는/폴더")   # 기본: backend/agent/draw_cha
 | 저장 위치 | 기본 저장 위치 `backend/agent/draw_chart/output/`은 .gitignore에 없다 → 결과 파일이 git에 섞이지 않게 `out_dir`을 지정하거나 .gitignore에 추가한다 |
 | PNG | kaleido + Chrome 필요. 리눅스 서버에서는 한글 폰트가 없으면 PNG의 한글이 깨질 수 있다 (HTML은 괜찮음) |
 | 노트북 표시 | `fig.show()`는 `nbformat` 패키지가 필요하다. 없으면 `display(HTML(fig.to_html(full_html=False, include_plotlyjs="cdn")))`로 표시한다 |
-| 지도 | 지역 경계(GeoJSON)가 저장소에 없어 시도 타일 지도로 그린다. 시군구는 경계 파일이 생기면 추가 |
+| 지도 | 시도까지만 그린다 (시군구 지도는 아직 없음). 증감 · 증감률처럼 음수가 섞인 값도 한 가지 색 계열(옅은 → 진한 초록)로 칠한다. 세계 지도 파일을 cdn.plot.ly 에서 받는다 (위 '지도') |
+| 지도 평가 | `eval/generator/chart_extract.py` 는 지도를 칸 지도(Heatmap `z` 격자, `SIDO_TILES` 위치)로 읽는다 → 실제 지도(`data[0]` Choropleth `locations` · `z`)는 아직 읽지 못한다 |
 | 표시 설정이 없는 유형 | 3번이 pyramid · heatmap에 display_ref를 넣지 않아 단위 없이 원값으로 표시된다 |
 | 3번 표시 자릿수 | 3번 displays 의 자릿수가 값에 비해 적으면(합계출산율 digits 0) 5번이 차트에서만 늘린다. 답변(6번) 숫자는 3번 displays 그대로라 차트와 자릿수가 다를 수 있다 |
 | 여러 계열의 축 이름 | 계열이 여럿이면 3번이 축 label을 `값`으로 준다 → `값(건)`처럼 나온다 |

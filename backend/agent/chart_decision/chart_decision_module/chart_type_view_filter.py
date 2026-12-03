@@ -47,12 +47,13 @@ def filter_view(view, sub_filter, filters, slot_keys=SLOT_KEYS):
     columns, rows = table["columns"], table["rows"]
 
     used_cols = {"값"}            # 값 열은 비교하지 않음, 한 열은 한 슬롯만
-    slot_cols, unmatched = {}, []
+    slot_cols, unmatched, slot_values = {}, [], {}
 
     for key in slot_keys:
         values = as_list(sub_filter.get(key)) or as_list(filters.get(key))
         if not values:
             continue
+        slot_values[key] = values                # [NEW 12-01] 거를 때 쓴 값 (관리자 화면 확인용, 거르는 동작은 같다)
         clean = clean_period if key == "시점" else clean_label
         targets = {clean(v) for v in values} - {""}
         col, ci = find_col(columns, rows, targets, clean, skip=used_cols)
@@ -77,5 +78,6 @@ def filter_view(view, sub_filter, filters, slot_keys=SLOT_KEYS):
         "unit": units[0] if len(units) == 1 else (units or None),
         "slot_cols": slot_cols,          # 슬롯 → 값이 든 열
         "unmatched_slots": unmatched,    # 값은 있지만 맞는 열이 없어 거르지 않은 슬롯
+        "slot_values": slot_values,      # [NEW 12-01] 슬롯 → 거를 때 쓴 값 (하위질문 값, 없으면 전체 질문 값)
     }
     return view

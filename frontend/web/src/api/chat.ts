@@ -4,8 +4,8 @@ import type { ChatRequest, ChatResponse, JudgeResult, SelectionItem } from './ty
 
 export type ChatInput = {
   question: string;
-  /** 서버(Redis)에 진행 상태를 두는 세션 id. 질문 기록 id 를 그대로 씁니다. */
-  sessionId?: string;
+  /** 서버(Redis)에 진행 상태를 두는 채팅 id. 지금은 질문 기록 id 를 그대로 씁니다. */
+  chatId?: string;
   previous?: ChatResponse;
   selections?: Record<string, string[]>;
   view_selections?: SelectionItem[];
@@ -24,7 +24,7 @@ export function setClarifyMode(mode: ClarifyMode) {
 export function sendChat(input: ChatInput, signal?: AbortSignal): Promise<ChatResponse> {
   const body: ChatRequest = {
     question: input.question,
-    session_id: input.sessionId,
+    chat_id: input.chatId,
     previous: input.previous as ChatRequest['previous'],
     selections: input.selections,
     view_selections: input.view_selections,
@@ -41,8 +41,8 @@ export function judgeChat(response: ChatResponse): Promise<JudgeResult> {
   return postJson<JudgeResult>('/rag/judge/from-chat', response);
 }
 
-export type SessionState = {
-  session_id: string;
+export type ChatState = {
+  chat_id: string;
   status: string;
   question?: string;
   response?: ChatResponse | null;
@@ -50,6 +50,6 @@ export type SessionState = {
 };
 
 /** 새로고침으로 응답을 놓쳤을 때 서버에 남은 결과를 다시 받습니다. HCX 를 다시 부르지 않습니다. */
-export function getSession(id: string, signal?: AbortSignal): Promise<SessionState> {
-  return getJson<SessionState>(`/sessions/${encodeURIComponent(id)}`, signal);
+export function getChat(id: string, signal?: AbortSignal): Promise<ChatState> {
+  return getJson<ChatState>(`/sessions/${encodeURIComponent(id)}`, signal);
 }

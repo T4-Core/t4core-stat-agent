@@ -6,6 +6,8 @@
   A-4  같은 View 의 전체 행을 분모로 (나머지 좌표가 모두 같을 때만)
   A-5  계산 단계의 소속 하위 질문 (Step · CalcResult.sub_question_id)
 """
+import pytest
+
 from backend.agent.chart_calculate.calculate import run_answer_steps
 from backend.agent.chart_calculate.indicator import correspondence, is_count_indicator, measure_compatible
 from backend.agent.chart_calculate.planner import ChartDecision, Decision, fixed_conditions, make_plan
@@ -66,6 +68,7 @@ def test_average_household_size_is_not_a_count_indicator_so_an_alias_cannot_stan
     assert cp.answer_steps == [] and cp.warnings
 
 
+@pytest.mark.usefixtures("trust_view_off")      # [NEW 12-01] 'View 신뢰' 끔일 때의 동작 (켬이면 보류 대신 대체 표시로 계산)
 def test_target_name_does_not_approve_a_household_item_for_a_person_indicator():
     """지표 가구원수 · 대상 가구 · 항목 가구수(가구) — 가구원 수와 가구 수는 다른 측정값"""
     assert measure_compatible("가구원수", "가구") is False and measure_compatible("가구수", "가구") is True
@@ -178,6 +181,7 @@ def chart_plan(rec, f, select=None):
     return make_plan([CHART], [rec], dec, bundle(f))[0]
 
 
+@pytest.mark.usefixtures("trust_view_off")      # [NEW 12-01] 'View 신뢰' 끔일 때의 동작 (켬이면 보류 대신 대체 표시로 계산)
 def test_chart_with_only_a_time_select_is_checked_against_every_selected_item():
     rec = view([["2023", "서울특별시", "총출생성비", 105.0], ["2023", "부산광역시", "총출생성비", 104.0]], ["시점", "시도별", "항목", "값"])
     cp = chart_plan(rec, {"지표": ["인구수"], "시점": [2023]})
