@@ -565,13 +565,25 @@ def age_by_subject(prof, f, notes):
     return {k: v for k, v in f.items() if k not in ("연령", "연령요청")}
 
 
-def match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False):
+def match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False, used_extra=()):
     """항목 고르기 + 순서로만 묶인 항목이면 묶음 하나로 (pick_block)"""
-    return pick_block(_match_items(prof, f, stems, sex_done, notes, miss, level_hit), prof["items"], f, stems, notes)
+    return pick_block(_match_items(prof, f, stems, sex_done, notes, miss, level_hit, used_extra),
+                      prof["items"], f, stems, notes)
 
 
-def _match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False):
-    """level_hit: 다른 분류에서 지표·대상을 이미 맞춤 (그러면 항목은 단위·종류만 나누는 것)"""
+def group_total(sel, words):
+    """말이 이름 앞부분(묶음 머리)에 있고 그 묶음의 '계' 가 있으면 계 하나만
+    예) '단독주택' → ['단독주택_계', '단독주택_일반', '단독주택_다가구'] → ['단독주택_계'] · '주택_단독주택' 은 그대로"""
+    def split(i):
+        head, _, tail = str(i["name"]).partition("_")
+        return squash(head), squash(tail)
+    heads = {h for h, t in map(split, sel) if t in ("계", "합계", "소계") and any(w in h for w in words)}
+    return [i for i in sel if split(i)[0] not in heads or split(i)[1] in ("계", "합계", "소계")]
+
+
+def _match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False, used_extra=()):
+    """level_hit: 다른 분류에서 지표·대상을 이미 맞춤 (그러면 항목은 단위·종류만 나누는 것)
+    used_extra: 분류에서 이미 쓴 보조 단어 (항목에서 다시 쓰지 않음)"""
     items = prof["items"]
     names = [i["name"] for i in items]
     direct = narrow_stems(names, stems)
@@ -579,6 +591,10 @@ def _match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False):
     if not ({s for s in direct if any(s in squash(n) for n in names)} - GENERIC_STEMS):
         # 구체적인 단어가 이름에 직접 맞지 않았음 ('가구' 만 '일반가구_계' 에 걸림) → 이름 + 단위로 맞는 항목이 있으면 그쪽
         ctx = [i for i in items if unit_ctx_match(i, stems)]
+        # 그것도 없으면 조건·원문표현의 구체적인 말 ('4인 가구' 의 '4인' · '단독주택') — 일반 단어가 먼저 골라 보조 단어를 보지 않던 문제
+        ex = extra_stems(f) - set(stems) - set(used_extra) - GENERIC_STEMS
+        if not ctx and ex and any(match_name(n, ex) for n in names):
+            ctx = group_total([i for i in items if match_name(i["name"], specific_stems(names, ex))], ex)
         if ctx:
             sel = ctx
     if not sel:  # 보조 단어(조건·국적·원문표현)
@@ -671,7 +687,10 @@ def build_view(tbl_id, f, num, con=None):
         level_hit = bool(stems) and any(l["kind"] in ("other", "nationality") and l["obj_nm"] not in miss
                                         and any(not c["is_total"] and match_name(c["name"], stems) for c in sel)
                                         for l, sel in dims.values())
-        items = match_items(prof, f, stems, sex_done, notes, miss, level_hit)
+        # 분류에서 이미 고른 보조 단어 (조건 '단독주택' 을 거처 분류에서 썼으면 항목에서 다시 쓰지 않음)
+        used_extra = {s for s in extra_stems(f) for l, sel in dims.values()
+                      if l["kind"] in ("other", "nationality") and any(not c["is_total"] and s in squash(c["name"]) for c in sel)}
+        items = match_items(prof, f, stems, sex_done, notes, miss, level_hit, used_extra)
         labels = block_labels(items, prof["items"])  # 같은 이름이 여러 묶음에서 남으면 '65~69세_계 > …'
         itm_label = ("CASE itm_id " + " ".join(f"WHEN {sql_str(k)} THEN {sql_str(v)}" for k, v in labels.items())
                      + " ELSE itm_nm END") if labels else "itm_nm"
