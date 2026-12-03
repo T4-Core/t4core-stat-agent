@@ -2,6 +2,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { checkHealth, USE_MOCK } from '../api/client';
+import { CONVERSATION_API } from '../api/conversation'; // [NEW] 멀티턴 바로가기 (KOS-63)
 import bars from '../assets/figma/bars.svg';
 import bubble from '../assets/figma/bubble.svg';
 import calendarActive from '../assets/figma/calendar-active.svg';
@@ -134,6 +135,8 @@ export function MainPage() {
         <p>안녕하세요!<br />무엇을 도와드릴까요?</p>
       </div>
 
+      {/* [NEW] 멀티턴 대화 페이지 바로가기 — VITE_CONVERSATION_API=true 일 때만 (KOS-63) */}
+      {CONVERSATION_API && <Link className="chat-shortcut" to="/chat">대화형으로 묻기 ›</Link>}
       {backendDown && <p className="backend-alert" role="alert">백엔드에 연결하지 못했어요. FastAPI 서버가 켜져 있는지 확인해 주세요.</p>}
       <div className="main-content">
         <h1 className="main-title">어떤 통계가 궁금하세요?</h1>

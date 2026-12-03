@@ -4,6 +4,8 @@ interface ImportMetaEnv {
   readonly VITE_API_BASE_PATH?: string;
   readonly VITE_USE_MOCK?: string;
   readonly VITE_ADMIN_URL?: string;
+  // [NEW] 'true' 면 메인 화면에 멀티턴 대화 페이지 바로가기 버튼 표시. 백엔드는 backend.app_conversation:app (KOS-63)
+  readonly VITE_CONVERSATION_API?: string;
 }
 
 interface ImportMeta {

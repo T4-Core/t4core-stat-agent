@@ -30,13 +30,14 @@ function friendlyMessage(status: number, detail: string | null) {
   return detail ?? `요청에 실패했습니다. (${status})`;
 }
 
-export async function postJson<TResponse>(path: string, body: unknown, signal?: AbortSignal): Promise<TResponse> {
+// [CHANGED] 이전: postJson(path, body, signal) — 멀티턴 대화의 X-Conversation-Token 헤더를 넣으려고 headers 추가 (KOS-63)
+export async function postJson<TResponse>(path: string, body: unknown, signal?: AbortSignal, headers?: Record<string, string>): Promise<TResponse> {
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   let response: Response;
   try {
     response = await fetch(`${API_BASE_PATH}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...headers },
       body: JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
@@ -52,10 +53,11 @@ export async function postJson<TResponse>(path: string, body: unknown, signal?: 
 }
 
 /** GET 요청 (세션 복구처럼 짧은 조회). 실패하면 ApiError */
-export async function getJson<TResponse>(path: string, signal?: AbortSignal): Promise<TResponse> {
+// [CHANGED] 이전: getJson(path, signal) — headers 추가 (KOS-63)
+export async function getJson<TResponse>(path: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<TResponse> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_PATH}${path}`, { signal: signal ?? AbortSignal.timeout(10_000) });
+    response = await fetch(`${API_BASE_PATH}${path}`, { signal: signal ?? AbortSignal.timeout(10_000), headers });
   } catch {
     throw new ApiError('백엔드에 연결하지 못했습니다.', undefined, signal?.aborted ?? false);
   }
