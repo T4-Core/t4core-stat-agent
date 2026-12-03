@@ -132,30 +132,121 @@ def _unit():
             "views": [_view("NEW", 1), _view("MID", 2), _view("X", 3)]}
 
 
-def test_merge_same_group_and_add_stitched():
-    from backend.rag.view.viewset import add_stitched, merge_same_group, unit_records
+COLS = ["시점", "행정구역별", "국적별", "항목", "값"]
+
+
+def _rec(tid, rows, num="q-1", cols=COLS):
+    return {"id": f"view::{tid}::Y::{num}::value", "source": {"tbl_id": tid}, "notes": [], "metadata": {},
+            "table": {"columns": cols, "rows": rows}}
+
+
+def _missing(years, span):
+    text = f"시점 {years} 은(는) 이 표에 없음 (수록 {span})"
+    return {"slot": "시점", "dim": None, "type": "missing", "requested": [int(y) for y in str(years).split(",")],
+            "applied": None, "text": text}
+
+
+def _stitch_unit(parent_rows, part_rows_by_year, want, plan_tables, span="2015~2024"):
+    """부모(NEW, 2015~2024) + 옛 표(OLD) — 실제 View 와 같은 모양의 Record 로"""
+    miss = [y for y in want if y < 2015]
+    n = _missing(",".join(map(str, miss)), span)
+    rec = _rec("NEW", parent_rows)
+    rec["notes"] = [dict(n)]
+    rec["match"] = {"rank": 1, "unmet": [dict(n, text=f"시점 {miss[0]} 없음 (수록 {span})")]}
+    plan = {"group": "G1", "tables": plan_tables, "years_have": sorted({y for t in plan_tables for y in t["years"]}),
+            "years_missing": [], "mixed_cycle": False}
+    view = {"record": rec, "notes": [n["text"]], "rank": 1, "tbl_id": "NEW"}
+
+    def build(tid, f, num, con=None):
+        if tid == "NEW":                          # 부모 표를 겹치는 해로 다시 만들 때만 불림
+            return _rec("NEW", part_rows_by_year["NEW"](f["시점"]), num), []
+        return _rec(tid, part_rows_by_year[tid](f["시점"]), num), []
+    u = {"filters": {"시점": want, "지역": ["인천"]}, "notes": [], "views": [view],
+         "candidates": [{"tbl_id": "NEW", "stitch": plan}]}
+    return u, build
+
+
+def test_add_stitched_merges_same_series_into_one_record():
+    """인천 외국인 유학생 2010 · 2024 — 옛 표(~2015) 2010 행을 새 표 Record 에 합치고 '2010 없음' 메모를 지움"""
+    from backend.rag.view.viewset import add_stitched, unit_records
+    rows = {"NEW": lambda ys: [[str(y), "인천광역시", "합계", "유학생", {2015: 2423.0}[y]] for y in ys],
+            "OLD": lambda ys: [[str(y), "인천광역시", "계", "유학생", {2010: 1954.0, 2015: 2428.0}[y]] for y in ys]}
+    u, build = _stitch_unit([["2024", "인천광역시", "합계", "유학생", 7397.0]], rows, [2010, 2024],
+                            [{"tbl_id": "OLD", "title": "", "years": [2010]}, {"tbl_id": "NEW", "title": "", "years": [2024]}])
+    years = {"NEW": range(2015, 2025), "OLD": range(2008, 2016)}
+    add_stitched(u, "q", build=build, years_of=lambda t: list(years[t]))
+    v = u["views"][0]
+    rec = v["record"]
+    assert rec["table"]["rows"] == [["2010", "인천광역시", "합계", "유학생", 1954.0],   # 부모 표기('합계')로
+                                    ["2024", "인천광역시", "합계", "유학생", 7397.0]]
+    assert v["notes"] == []                                            # 답변 모듈이 '답하지 말 것' 으로 읽던 메모
+    assert not [n for n in rec["notes"] if n["type"] == "missing"] and rec["match"]["unmet"] == []
+    assert rec["notes"][-1]["type"] == "stitched" and rec["notes"][-1]["applied"] == [2010, 2024]
+    assert rec["metadata"]["stitched_from"][0]["tbl_id"] == "OLD" and rec["metadata"]["prd_from"] == "2010"
+    assert v["stitch"]["years_missing"] == [] and any("이어붙임" in n for n in u["notes"])
+    import json
+    json.dumps(u, ensure_ascii=False)                                  # 응답(JSON)으로 나가는 모양 그대로
+    unit = {"conflict": {"status": "ok", "views": []}, "views": u["views"], "stitched": u["stitched"], "selected": None}
+    assert [r["source"]["tbl_id"] for r in unit_records(unit)] == ["NEW"]   # 조각을 따로 붙이지 않음
+
+
+def test_add_stitched_rejects_different_series():
+    """같은 묶음 총괄표: 새 표는 '총인구', 옛 표는 '주민등록인구' 가 골림 — 겹치는 2015 값이 0.42% 달라 합치지 않음"""
+    from backend.rag.view.viewset import add_stitched, unit_records
+    rows = {"NEW": lambda ys: [[str(y), "인천광역시", "총인구", "합계", 2890451.0] for y in ys],
+            "OLD": lambda ys: [[str(y), "인천광역시", "주민등록인구", "합계", {2010: 2710579.0, 2015: 2902608.0}[y]]
+                               for y in ys]}
+    u, build = _stitch_unit([["2024", "인천광역시", "총인구", "합계", 3058033.0]], rows, [2010, 2024],
+                            [{"tbl_id": "OLD", "title": "", "years": [2010]}, {"tbl_id": "NEW", "title": "", "years": [2024]}])
+    years = {"NEW": range(2015, 2025), "OLD": range(2007, 2016)}
+    add_stitched(u, "q", build=build, years_of=lambda t: list(years[t]))
+    v = u["views"][0]
+    assert len(v["record"]["table"]["rows"]) == 1 and "stitched_from" not in v["record"]["metadata"]
+    assert v["notes"] and "2010" in v["notes"][0]                       # 2010 이 없다는 사실은 그대로
+    assert any("이어붙이지 않음" in n and "2015" in n for n in u["notes"])
+    assert "stitch" not in v and u["stitched"] == {}
+    unit = {"conflict": {"status": "ok", "views": []}, "views": u["views"], "stitched": u["stitched"], "selected": None}
+    assert [r["source"]["tbl_id"] for r in unit_records(unit)] == ["NEW"]
+
+
+def test_add_stitched_partial_keeps_unfilled_years():
+    """2006·2010·2024 요청: 2006 을 맡은 표는 실패, 2010 만 채움 → 2006 메모는 남기고 2010 메모만 지움"""
+    from backend.rag.view.viewset import add_stitched
+    rows = {"NEW": lambda ys: [[str(y), "인천광역시", "합계", "유학생", 2423.0] for y in ys],
+            "MID": lambda ys: [[str(y), "인천광역시", "계", "유학생", {2010: 1954.0, 2015: 2428.0}[y]] for y in ys]}
+
+    def years_of(t):
+        return list({"NEW": range(2015, 2025), "MID": range(2008, 2016), "OLD": [2006]}[t])
+    u, build = _stitch_unit([["2024", "인천광역시", "합계", "유학생", 7397.0]], rows, [2006, 2010, 2024],
+                            [{"tbl_id": "OLD", "title": "", "years": [2006]}, {"tbl_id": "MID", "title": "", "years": [2010]},
+                             {"tbl_id": "NEW", "title": "", "years": [2024]}])
+
+    def build2(tid, f, num, con=None):
+        if tid == "OLD":
+            raise FileNotFoundError("원본 CSV 없음")
+        return build(tid, f, num)
+    add_stitched(u, "q", build=build2, years_of=years_of)
+    v = u["views"][0]
+    assert any("OLD View 생성 실패" in n for n in u["notes"])           # 하나 실패해도 계속
+    assert [r[0] for r in v["record"]["table"]["rows"]] == ["2010", "2024"]
+    assert v["stitch"]["years_missing"] == [2006]
+    assert v["notes"] == ["시점 2006 은(는) 이어붙인 표에도 없음"]
+    assert [n["requested"] for n in v["record"]["notes"] if n["type"] == "missing"] == [[2006]]
+
+
+def test_merge_same_group_and_unit_records_fallback():
+    from backend.rag.view.viewset import merge_same_group, unit_records
     u = _unit()
     merge_same_group(u)
     assert [v["tbl_id"] for v in u["views"]] == ["NEW", "X"]  # 같은 묶음의 2순위는 경쟁 표가 아님
-    built = []
-
-    def fake_build(tbl_id, f, num, con=None):
-        built.append((tbl_id, f["시점"], num))
-        if tbl_id == "OLD":
-            raise FileNotFoundError("원본 CSV 없음")
-        return {"id": f"view::{tbl_id}::Y::{num}::value", "source": {"tbl_id": tbl_id}, "notes": []}, []
-
-    add_stitched(u, "q", build=fake_build)
-    assert built == [("OLD", [2006], "q-1s1"), ("MID", [2010], "q-1s2")]  # 맡은 연도만으로
-    assert any("OLD View 생성 실패" in n for n in u["notes"])  # 하나 실패해도 계속
-    assert [p["tbl_id"] for p in u["stitched"]["NEW"]] == ["MID"]
-    parent = u["views"][0]
-    assert parent["stitch"]["tables"] == ["NEW", "MID"] and "2030" in parent["notes"][0]
-    assert parent["record"]["notes"][-1]["type"] == "stitched"
-    # 답변으로 넘길 때: 부모 바로 뒤에 이어붙인 Record
-    unit = {"conflict": {"status": "ok", "views": []}, "views": u["views"], "stitched": u["stitched"], "selected": None}
-    ids = [r["source"]["tbl_id"] for r in unit_records(unit)]
-    assert ids == ["NEW", "MID", "X"]
+    u2 = _unit()
+    u2["candidates"][1]["years_missing"] = []                # MID 하나로 요청 연도를 다 담음 → 경쟁 표로 남김
+    merge_same_group(u2)
+    assert [v["tbl_id"] for v in u2["views"]] == ["NEW", "MID", "X"]
+    # 선택으로 부모 Record 가 다시 만들어져 합친 행이 없으면: 조각을 부모 바로 뒤에 따로
+    part = {"record": {"id": "view::MID::Y::q-1s2::value", "source": {"tbl_id": "MID"}}, "tbl_id": "MID", "years": [2010]}
+    unit = {"conflict": {"status": "ok", "views": []}, "views": u["views"], "stitched": {"NEW": [part]}, "selected": None}
+    assert [r["source"]["tbl_id"] for r in unit_records(unit)] == ["NEW", "MID", "X"]
 
 
 def test_unit_records_unchanged_without_stitch():
