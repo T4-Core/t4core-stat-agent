@@ -267,13 +267,13 @@ def test_share_with_a_question_denominator_is_left_alone(other):
 
 
 # ── 모듈 6 ──────────────────────────────────────────────────────────
-def test_llm_call_failure_is_announced_only_for_other_llm(monkeypatch):
+def test_llm_call_failure_is_announced_for_hcx_and_other_llm(monkeypatch):
+    # [CHANGED 12-03] 이전: 다른 LLM 일 때만 안내. 이제 HCX 도
     hcx = run_module6(m6_request(), chat=fake(RuntimeError("HTTP 500 / boom")))
-    assert hcx.method == "template" and not hcx.answer.startswith(LLM_FAILED)
+    assert hcx.method == "template" and hcx.answer.startswith(LLM_FAILED + "\n")
     monkeypatch.setattr(switches, "other_llm", lambda: True)
     out = run_module6(m6_request(), chat=fake(RuntimeError("HTTP 500 / boom")))
-    assert out.method == "template" and out.answer.startswith(LLM_FAILED + "\n")
-    assert out.answer[len(LLM_FAILED) + 1:] == hcx.answer                     # 그 뒤는 기존 규칙 문장 그대로
+    assert out.method == "template" and out.answer == hcx.answer              # 안내 + 규칙 문장 모두 같다
 
 
 def test_check_failures_are_not_called_a_call_failure(other):
