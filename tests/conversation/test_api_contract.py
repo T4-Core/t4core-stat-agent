@@ -199,6 +199,9 @@ def dialog(monkeypatch):
     monkeypatch.setattr(lexicon, "get_lexicon", lambda *args, **kwargs: SimpleNamespace(
         idx=idx, scope="selected", resolve=resolve
     ))
+    # 규칙 판별(rules.grounded_measure)은 사전보다 실제 CSV 색인을 먼저 읽는다. 색인이 없는 CI 에서는 그 예외로
+    # 규칙이 빠지고 HCX 판별로 넘어가므로, load_index 도 픽스처의 스텁 색인(idx)을 반환하도록 패치한다 (환경 독립성)
+    monkeypatch.setattr("backend.rag.csv_index.store.load_index", lambda *args, **kwargs: idx)
     monkeypatch.setattr(analyzer, "analyze", analyze_question)
     monkeypatch.setattr(search, "search_fn", lambda *args, **kwargs: candidates)
     monkeypatch.setattr(viewset, "build_viewset", build_views)
