@@ -7,11 +7,13 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import slothImage from '../assets/figma/sloth.png';
 
 const DEFAULT_MODEL = 'sloth-optimized.glb'; // public/character 안의 파일 이름
 const modelUrl = (file: string) => `${import.meta.env.BASE_URL}character/${file}`;
-// 모델이 Draco 로 압축되어 있어 해제 도구를 CDN 에서 받습니다. (three 버전과 맞춰야 함)
-const DRACO_DECODER = 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/draco/gltf/';
+// 모델이 Draco 로 압축되어 있어 해제 도구가 필요합니다. 바깥 인터넷이 막혀도 되도록 앱 안(public/draco)에 둡니다.
+// three 를 올리면 node_modules/three/examples/jsm/libs/draco/gltf/ 의 decoder 파일로 다시 복사해야 합니다.
+const DRACO_DECODER = `${import.meta.env.BASE_URL}draco/`;
 
 // ── 뼈대 위치(모델 원본 좌표, 정면 = +Z) ────────────────
 // GLB 에 뼈대가 없어서, 불러온 뒤 코드에서 뼈를 만들고 정점마다 따라갈 뼈를 위치로 계산합니다.
@@ -163,12 +165,30 @@ function buildSkin(mesh: THREE.Mesh, elbowBlend: number, spec: RigSpec): Rig {
 }
 
 // stage(빈 상자) 안에 3D 나무늘보를 그리고, 정리 함수를 돌려줍니다.
+// 3D 를 못 그릴 때(WebGL 없음·모델 불러오기 실패) 같은 상자에 멈춘 그림을 대신 넣습니다.
+function showStill(stage: HTMLElement) {
+  if (stage.querySelector('img')) return;
+  const img = document.createElement('img');
+  img.src = slothImage;
+  img.alt = '';
+  img.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain';
+  stage.appendChild(img);
+}
+
 function mountSloth(stage: HTMLElement, motion: SlothMotion) {
   let disposed = false; // 화면을 떠난 뒤 모델 로딩이 끝나도 아무것도 하지 않게 막습니다.
   let rig: Rig | null = null;
 
   // ── 렌더러 · 장면 · 카메라 ─────────────────────────
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  // WebGL 을 못 쓰는 환경에서는 여기서 오류가 납니다. 밖으로 던지면 화면 전체가 지워지므로 그림으로 대신합니다.
+  let renderer: THREE.WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  } catch (error) {
+    console.error('3D 를 그릴 수 없어 나무늘보 그림으로 대신합니다.', error);
+    showStill(stage);
+    return () => stage.querySelector('img')?.remove();
+  }
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.domElement.style.cssText = 'display:block;width:100%;height:100%;visibility:hidden';
@@ -212,7 +232,13 @@ function mountSloth(stage: HTMLElement, motion: SlothMotion) {
       sloth.add(body);
       renderer.domElement.style.visibility = 'visible';
     })
-    .catch((error) => console.error('나무늘보 캐릭터를 불러오지 못했어요.', error))
+    .catch((error) => {
+      console.error('나무늘보 캐릭터를 불러오지 못해 그림으로 대신합니다.', error);
+      if (disposed) return;
+      cancelAnimationFrame(frameId); // 빈 장면을 계속 그리지 않게 멈춤
+      renderer.domElement.style.display = 'none';
+      showStill(stage);
+    })
     .finally(() => draco.dispose()); // 해제가 끝나면 작업 스레드 정리
 
   // ── 크기 맞추기 · 그리기 반복 ───────────────────────
@@ -263,6 +289,7 @@ function mountSloth(stage: HTMLElement, motion: SlothMotion) {
     });
     renderer.dispose();
     renderer.domElement.remove();
+    stage.querySelector('img')?.remove();
   };
 }
 
