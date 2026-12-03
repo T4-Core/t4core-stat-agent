@@ -29,6 +29,41 @@ EXPLICIT_TIME_RE = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)|\d+\s*(?:년|개년)
                               r"(?:일|이|삼|사|오|육|칠|팔|구|십)\s*년\s*(?:간|전|동안)")
 
 
+# 출생 사건을 묻는가 — 슬롯의 출생아수·출생건수, 또는 질문의 '태어났'·'태어난 아이'.
+# '1983년에 태어난 사람' 의 '태어난' · '1983년생의 누적 출산 비율' 의 '출산'(그 무리가 낳음) 은 아님
+COHORT_SLOT_RE = re.compile(r"^출생연도\s*=\s*((?:19|20)\d{2})(?:\s*~\s*((?:19|20)\d{2}))?")
+BIRTH_SLOT_RE = re.compile(r"출생(?!\s*(?:연도|년도|년|지))")
+BIRTH_TEXT_RE = re.compile(r"태어났|태어나요|태어나나|태어난\s*(?:아이|아기|애|신생아|수)|출생아|출생\s*(?:건수|수)")
+
+
+def born_event(slots, question):
+    """출생 사건(그 해에 태어난 수)을 묻는가 — 슬롯(지표·대상) 또는 질문 문장. 검색(search/query.py)도 같이 씀"""
+    words = [str(v) for k in ("지표", "대상") for v in (slots or {}).get(k) or []]
+    return any(BIRTH_SLOT_RE.search(w) for w in words) or bool(BIRTH_TEXT_RE.search(question or ""))
+
+
+def cohort_as_time(raw_slots, question):
+    """'2005년생인데 몇 명 태어났어' → 출생 사건을 묻는데 시점이 없으면 출생연도 = 시점 (그 해에 태어난 수)
+    → (raw_slots, 적용한 규칙). 출생 사건이 아니거나 시점이 따로 있으면 그대로 (출생연도는 분류 조건)"""
+    if raw_slots.get("시점"):
+        return raw_slots, []
+    conds = raw_slots.get("조건") or []
+    hits = [(c, m) for c in conds if (m := COHORT_SLOT_RE.match(str(c).strip()))]
+    if not hits:
+        return raw_slots, []
+    if not born_event(raw_slots, question):
+        return raw_slots, []
+    years = []
+    for _, m in hits:
+        a = int(m.group(1))
+        years += range(a, int(m.group(2) or a) + 1)
+    years = sorted(set(years))
+    rest = [c for c in conds if c not in {c for c, _ in hits}]
+    out = {**raw_slots, "시점": [f"{y}년" for y in years], "조건": rest}
+    span = f"{years[0]}년" if len(years) == 1 else f"{years[0]}~{years[-1]}년"
+    return out, [f"출생 수를 묻는 출생연도 {[c for c, _ in hits]} → 시점 {span} (그 해에 태어난 수)"]
+
+
 def _current_word(q, s):
     """'현재·지금' (띄어쓰기 뺀 질문). '지금까지' 는 기간이라 아님"""
     return next((w for w in s.current_words if re.search(re.escape(w) + r"(?!까지)", q)), None)
@@ -36,6 +71,9 @@ def _current_word(q, s):
 
 def apply_time_rules(raw_slots, question, intents, s):
     """시점 규칙 → (raw_slots, 적용한 규칙 목록). 질문에 시점이 명시돼 있으면 그대로"""
+    raw_slots, born = cohort_as_time(raw_slots, question)   # '2005년생 … 몇 명 태어났어' → 시점 2005년
+    if born:
+        return raw_slots, born
     if EXPLICIT_TIME_RE.search(question or ""):
         return raw_slots, []
     q = re.sub(r"\s+", "", question or "")
