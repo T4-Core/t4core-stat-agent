@@ -158,3 +158,42 @@ def test_match_items_name_plus_unit():
     direct = [{"itm_id": "A", "name": "1인가구", "unit": "가구", "is_total": False},
               {"itm_id": "B", "name": "1인", "unit": "명", "is_total": False}]
     assert [i["name"] for i in match_items({"items": direct}, {"대상": ["1인가구"]}, term_stems(["1인가구"]), False, [])] == ["1인가구"]
+
+
+def _target_level():
+    names = ["총인구", "합계", "한국국적을 가지지 않은 자", "외국인근로자", "결혼이민자", "유학생", "외국국적동포"]
+    codes = [{"code": f"C{i}", "name": n, "std": n, "is_total": n == "합계"} for i, n in enumerate(names)]
+    return {"level": 2, "obj_nm": "거주외국인별", "kind": "other", "codes": codes, "default_code": "C1",
+            "default_reason": "합계"}
+
+
+def test_target_tail_picks_code():
+    """대상의 끝이 코드 이름이면 그 코드 ('외국인 유학생' → '유학생'). 일반 단어 '인구' 가 '총인구' 에 걸려
+    인구 전체 값이 유학생 값으로 나가던 문제. 가운데에 걸리는 말('불법체류외국인' 의 '체류')은 고르지 않음"""
+    from backend.rag.view.build import contained_names, match_level, term_stems
+    f = {"대상": ["외국인 유학생"], "지표": ["인구수"]}
+    loose = []
+    sel = match_level(_target_level(), f, term_stems(f["지표"] + f["대상"]), [], [], loose=loose)
+    assert [c["name"] for c in sel] == ["유학생"] and loose == []
+    assert contained_names(["체류", "자가", "자녀"], {"불법체류외국인", "고령자가구", "형제자매자녀배우자수"}) == set()
+    assert contained_names(["재혼", "초혼"], {"이혼후재혼"}) == {"재혼"}
+    assert contained_names(["외국인", "남자"], {"베트남외국인", "미혼가구주남자"}) == set()   # 일반 단어 · 성별은 빼고
+
+
+def test_target_missing_note_only_on_generic_pick():
+    """일반 단어로만 코드를 고른 분류('인구' → '총인구')가 있고 대상이 표 어디에도 없으면 메모 → 답변이 이 값을 대상 값으로 쓰지 않음.
+    대상 단어가 표 이름에 있거나, 분류를 일반 단어로 고르지 않았으면 메모 없음 (대상 슬롯의 '일반가구' 같은 말이 잡음이 되지 않게)"""
+    from backend.rag.view.build import match_level, target_missing, term_stems
+    prof = {"tbl_nm": "시도별 외국인주민 현황", "items": [{"name": "시도별 외국인주민 현황"}], "levels": [_target_level()]}
+
+    def notes_for(f):
+        loose, notes = [], []
+        match_level(prof["levels"][0], f, term_stems((f.get("지표") or []) + (f.get("대상") or [])), notes, [], loose=loose)
+        target_missing(prof, f, notes, loose)
+        return [n for n in notes if "맞는 분류" in n["text"]]
+
+    hit = notes_for({"대상": ["사할린동포"], "지표": ["인구수"]})              # '인구' → '총인구' 로만 고름
+    assert len(hit) == 1 and hit[0]["slot"] == "지표" and hit[0]["requested"] == ["사할린동포"]
+    assert notes_for({"대상": ["외국인 유학생"], "지표": ["인구수"]}) == []    # 코드를 찾음
+    assert notes_for({"대상": ["외국인주민"], "지표": ["인구수"]}) == []       # 표 이름에 있음
+    assert notes_for({"대상": ["사할린동포"]}) == []                           # 분류를 일반 단어로 고르지 않음 (합계)
