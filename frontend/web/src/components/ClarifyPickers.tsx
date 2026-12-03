@@ -1,8 +1,8 @@
 // 되묻기 화면의 지역·시점·대상 고르기 칸입니다. (피그마 5-1 ~ 5-5)
 // 빠진 조건이 하나면 넓게(one), 둘·셋이면 나란히 칸을 나눠(two·three) 그립니다.
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { DISTRICT_FIRST_COUNT, DISTRICTS } from '../data/districts';
-import { SIDO, TARGET_GROUPS, YEARS } from '../data/examples';
+import { SIDO, TARGET_GROUPS } from '../data/examples';
 
 export type ClarifyLayout = 'one' | 'two' | 'three';
 export type RegionPick = { regions: string[]; district: string };
@@ -20,9 +20,9 @@ const COLUMNS = {
 
 const cls = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(' ');
 
-function Opt({ on, soft, off, onClick, children }: { on?: boolean; soft?: boolean; off?: boolean; onClick: () => void; children: ReactNode }) {
+function Opt({ on, soft, off, year, onClick, children }: { on?: boolean; soft?: boolean; off?: boolean; year?: number; onClick: () => void; children: ReactNode }) {
   return (
-    <button type="button" className={cls('clarify-opt', on && 'on', soft && 'soft')} aria-pressed={on || soft} disabled={off} onClick={onClick}>
+    <button type="button" className={cls('clarify-opt', on && 'on', soft && 'soft')} aria-pressed={on || soft} disabled={off} data-year={year} onClick={onClick}>
       {children}
     </button>
   );
@@ -154,9 +154,10 @@ export function RegionPicker({ layout, value, onChange, canPick, question }: Reg
   );
 }
 
-type TimeProps = { layout: ClarifyLayout; value: TimePick; onChange: (next: TimePick) => void; canPick: CanPick<number>; latest: number; question?: boolean };
+// years = 고를 수 있는 해 (백엔드 후보), latest = 실측 최신 연도
+type TimeProps = { layout: ClarifyLayout; value: TimePick; onChange: (next: TimePick) => void; years: number[]; latest: number; question?: boolean };
 
-export function TimePicker({ layout, value, onChange, canPick, latest, question }: TimeProps) {
+export function TimePicker({ layout, value, onChange, years, latest, question }: TimeProps) {
   const sorted = [...value.years].sort((a, b) => a - b);
   const start = sorted[0];
   const end = sorted.at(-1);
@@ -167,12 +168,21 @@ export function TimePicker({ layout, value, onChange, canPick, latest, question 
     onChange({ ...value, years });
   };
   const recent = (count: number) => onChange({ mode: 'range', years: [latest - count + 1, latest] });
+  // 연도가 많으면 칸 안에서 스크롤 — 처음엔 실측 최신 연도가 칸 아래쪽에 보이게 (뒤의 장래추계 연도가 아니라). 목록이 바뀔 때만
+  const gridRef = useRef<HTMLDivElement>(null);
+  const yearKey = `${years.join(',')}|${latest}`;
+  useEffect(() => {
+    const el = gridRef.current;
+    const target = el?.querySelector<HTMLElement>(`[data-year="${latest}"]`);
+    // 화면 전체가 transform 으로 축소돼 있어 화면 좌표(getBoundingClientRect) 대신 배치 좌표(offsetTop)로 계산
+    if (el && target) el.scrollTop = target.offsetTop - el.offsetTop + target.offsetHeight - el.clientHeight;
+  }, [yearKey]);
   const grid = (
-    <div className={`clarify-grid cols-${COLUMNS.time[layout]}`}>
-      {YEARS.map((year) => {
+    <div ref={gridRef} className={`clarify-grid cols-${COLUMNS.time[layout]} scroll`}>
+      {years.map((year) => {
         const edge = year === start || year === end;
         const between = start !== undefined && end !== undefined && year > start && year < end;
-        return <Opt key={year} on={edge} soft={between} off={canPick ? !canPick(year) : false} onClick={() => pick(year)}>{year}</Opt>;
+        return <Opt key={year} year={year} on={edge} soft={between} onClick={() => pick(year)}>{year}</Opt>;
       })}
     </div>
   );

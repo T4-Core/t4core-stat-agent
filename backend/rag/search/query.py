@@ -64,7 +64,8 @@ class QueryView:
     want_sex: bool = False
     axis: str | None = None  # '시군구별'·'읍면동 단위' → 그 수준의 지역 분류가 있는 표
     move: dict | None = None  # 인구 이동의 범위·방향 (movement.question_move)
-    latest: bool = False  # '요즘·최근' 처럼 연도 없이 최신을 원함 (쿼리 모듈 시점요청=최신, settings.recent_as_latest)
+    latest: bool = False  # '요즘·최근' 처럼 연도 없이 최신을 원함 (쿼리 모듈 시점요청=최신)
+    current: bool = False  # '현재·지금' = 요청 연도(current_year)만 — 그 해가 없는 표도 크게 깎지 않음 (쿼리 모듈 시점요청=현재)
 
 
 def _term_index():
@@ -120,6 +121,12 @@ def parse_question(question, filters=None, today=None, region_dict=None) -> Quer
     today = date.fromisoformat(str(today)) if today else date.today()
 
     v.cohort = sorted({int(y) for m in COHORT_RE.finditer(q) for y in m.groups() if y})
+    # 출생 사건을 묻고 분석기가 시점으로 넘긴 해 → 시점 ('2005년생인데 몇 명 태어났어' = 2005년의 출생).
+    # 출생 사건이 아니면 시점에 들어온 출생연도는 HCX 실수로 보고 예전처럼 뺌 ('1983년생 결혼 비율')
+    from backend.rag.query_analyzer.clarify import born_event
+    if v.cohort and not f.get("출생연도") and born_event(f, q):
+        as_time = {int(y) for y in f.get("시점") or [] if str(y).isdigit()}
+        v.cohort = [y for y in v.cohort if y not in as_time]
     body = COHORT_RE.sub(" ", q)
     try:  # '1995년부터 5년마다' → 1995·2000·…·기준 해 (쿼리 모듈과 같은 규칙)
         from backend.rag.query_analyzer.extract import expand_open_range
@@ -136,6 +143,7 @@ def parse_question(question, filters=None, today=None, region_dict=None) -> Quer
     years |= {int(y) for y in f.get("시점") or [] if str(y).isdigit()}
     v.years = sorted(y for y in years if y not in v.cohort)
     v.latest = not v.years and "최신" in (f.get("시점요청") or [])
+    v.current = bool(v.years) and "현재" in (f.get("시점요청") or [])
     if re.search(r"분기", q) or QUARTER_RE.search(q):
         v.cycle.add("Q")
     if re.search(r"상반기|하반기|반기", q):  # 반기 값은 월·분기 자료로 계산

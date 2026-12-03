@@ -47,7 +47,11 @@ class Filters(BaseModel):
     """슬롯 dict. 빈 슬롯은 None (View 생성 때 기본값 적용)"""
     model_config = ConfigDict(populate_by_name=True)
     시점: list[int] | None = Field(None, description="연도 목록. None 이면 값 조회=최신 연도, 추이=전체 기간")
+    시점요청: list[str] | None = Field(None, description="['최신'] = '요즘·최근' (시점 없이 표마다 최신, 2020년 전에 끝난 표는 없음) / "
+                                                    "['현재'] = '현재·지금' (시점의 그 해만, 없으면 없음)")
     지역: list[str] | None = Field(None, description="지역 표준명. None 이면 전국")
+    연령요청: list[str] | None = Field(None, description="['말'] = 연령을 숫자 없이 말로만 물음 ('고령자' → 65세 이상). "
+                                                    "표 자체가 그 연령대 표(…별 고령자)면 View 가 연령 조건 없이 표의 합계")
     대상: list[str] | None = Field(None, description="무엇에 대한 통계인가 (인구, 출생아, 가구 …)")
     성별: list[str] | None = Field(None, description="남자 / 여자")
     연령: AgeRange | None = Field(None, description="나이 범위 {from, to}")
@@ -87,6 +91,8 @@ class QueryBundle(BaseModel):
     sub_questions: list[str] = Field(default_factory=list, description="서브쿼리 자연어")
     sub_filters: list[Filters] | None = Field(None, description="서브쿼리 슬롯 dict (sub_questions 와 같은 순서)")
     search_text: str | None = Field(None, description="본 질의 검색 문장. 비우면 original")
+    selected_terms: list[str] | None = Field(None, description="되묻기에서 사용자가 고른 대상. 검색 때 원문 질문에도 붙임 "
+                                                              "(original 은 그대로)")
 
 
 # ── 분석 결과 ───────────────────────────────────────────────────

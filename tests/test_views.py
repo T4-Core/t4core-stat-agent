@@ -173,7 +173,7 @@ def test_target_tail_picks_code():
     from backend.rag.view.build import contained_names, match_level, term_stems
     f = {"대상": ["외국인 유학생"], "지표": ["인구수"]}
     loose = []
-    sel = match_level(_target_level(), f, term_stems(f["지표"] + f["대상"]), [], [], loose)
+    sel = match_level(_target_level(), f, term_stems(f["지표"] + f["대상"]), [], [], loose=loose)
     assert [c["name"] for c in sel] == ["유학생"] and loose == []
     assert contained_names(["체류", "자가", "자녀"], {"불법체류외국인", "고령자가구", "형제자매자녀배우자수"}) == set()
     assert contained_names(["재혼", "초혼"], {"이혼후재혼"}) == {"재혼"}
@@ -188,7 +188,7 @@ def test_target_missing_note_only_on_generic_pick():
 
     def notes_for(f):
         loose, notes = [], []
-        match_level(prof["levels"][0], f, term_stems((f.get("지표") or []) + (f.get("대상") or [])), notes, [], loose)
+        match_level(prof["levels"][0], f, term_stems((f.get("지표") or []) + (f.get("대상") or [])), notes, [], loose=loose)
         target_missing(prof, f, notes, loose)
         return [n for n in notes if "맞는 분류" in n["text"]]
 
