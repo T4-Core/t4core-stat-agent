@@ -9,6 +9,8 @@ services:
         VITE_SUPABASE_PUBLISHABLE_KEY: "${VITE_SUPABASE_PUBLISHABLE_KEY:-}"
         VITE_ADMIN_EMAIL_DOMAIN: "${VITE_ADMIN_EMAIL_DOMAIN:-team.local}"
         VITE_USER_URL: "${VITE_USER_URL:-/}"
+        # [NEW] KOS-63 멀티턴 대화 바로가기 버튼. 개발 서버 backend 가 backend.app_conversation:app 이므로 기본 켬 (.env 에서 false 로 끔)
+        VITE_CONVERSATION_API: "${VITE_CONVERSATION_API:-true}"
     volumes:
       # [NEW] KOS-58 certbot 이 호스트에 만드는 검증 파일
       - "${CERTBOT_WEBROOT:-/var/www/certbot}:/var/www/certbot:ro"
