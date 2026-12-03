@@ -5,6 +5,7 @@
   → 성별을 물었으면 남편 = 남자 · 아내 = 여자. 고른 항목이 모두 다른 성별이면 요청 성별 항목으로
   성별을 묻지 않았으면 그대로 (남편·아내 항목을 성별로 나뉜 것으로 보고 빼지 않음)
 """
+from backend.rag.search.resolve import unmet
 from backend.rag.view.build import _match_items, pick_sex, term_stems
 
 
@@ -25,7 +26,8 @@ def names(f, p=SPOUSE, notes=None):
 def test_male_asked_picks_husband_over_text_word():
     notes = []
     assert names({**BASE, "성별": ["남자"]}, notes=notes) == ["남편"]
-    assert any(n["slot"] == "성별" and "아내" in n["text"] for n in notes)     # 바꾼 이유를 남김
+    assert [n["text"] for n in notes if n["slot"] == "성별"] == \
+        ["질문의 성별(남자)에 맞춰 '아내' 대신 '남편' 값을 썼습니다"]       # 사용자에게 보이는 문장
 
 
 def test_female_asked_keeps_wife():
@@ -47,3 +49,20 @@ def test_plain_sex_items_unchanged():
     notes = []
     assert names({"지표": ["합계출산율"], "성별": ["남자"]}, p, notes) == ["합계출산율"]
     assert any(n["slot"] == "성별" and n["type"] == "missing" for n in notes)
+
+
+# ── 검색 쪽 조건 확인 (record.match.unmet → 답변 주의사항): 남편·아내 표를 '성별 구분 없음' 으로 적던 문제 ──
+def meta(items, levels=()):
+    return {"periods": [{"year_from": 2000, "year_to": 2025}], "levels": list(levels),
+            "items": [{"name": n} for n in items]}
+
+
+def sex_unmet(p, sex):
+    return [u["text"] for u in unmet(p, {"시점": [2025], "성별": [sex]}) if u["slot"] == "성별"]
+
+
+def test_unmet_reads_spouse_items_as_sex():
+    assert sex_unmet(meta(["남편", "아내"]), "남자") == []
+    assert sex_unmet(meta(["남편", "아내"]), "여자") == []
+    assert sex_unmet(meta(["혼인건수"]), "남자") == ["성별 ['남자'] 구분 없음"]                 # 성별이 정말 없는 표는 그대로
+    assert sex_unmet(meta(["남자인구수", "여자인구수"]), "남자") == []

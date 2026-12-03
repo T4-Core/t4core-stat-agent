@@ -644,9 +644,9 @@ def _match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False, us
         if not by_sex and sel and other and all(any(asked_sex(i["name"], o) for o in other) for i in sel) \
                 and (by_sex := pick_sex(items, sexes)):
             # 원문표현 등으로 고른 항목이 모두 다른 성별 → 요청 성별 항목으로 ('아내가 죽고 재혼한 남자' 의 '아내' → 남편)
-            note(notes, "성별", "sex", f"항목: {[i['name'] for i in sel]} 은 다른 성별 → 요청 성별 {sorted(sexes)} 의 "
-                                     f"{[i['name'] for i in by_sex]}", dim="항목", requested=sorted(sexes),
-                 applied=[i["name"] for i in by_sex])
+            old, new = "·".join(f"'{i['name']}'" for i in sel), "·".join(f"'{i['name']}'" for i in by_sex)
+            note(notes, "성별", "sex", f"질문의 성별({', '.join(sorted(sexes))})에 맞춰 {old} 대신 {new} 값을 썼습니다",
+                 dim="항목", requested=sorted(sexes), applied=[i["name"] for i in by_sex])
         if by_sex:
             sel = by_sex
         else:
@@ -695,7 +695,7 @@ def recent_cutoff(last, f, min_year, notes, unavailable):
 SHARE_KINDS = {"연령": "ages", "성별": "sex", "국적": "nationality", "조건": "other"}
 
 
-def share_totals(dims, share, notes):
+def share_totals(dims, share):
     """비율 질문('X 중 Y 의 비율')의 부분 Y 슬롯으로 좁힌 칸 → 그 칸의 계도 함께 (분모가 같은 표 안에 있게).
     share = 부분 슬롯 이름 ({'연령'}). 지역 칸은 건드리지 않음 (경기도 질문에 전국이 끼지 않게)"""
     kinds = {SHARE_KINDS[s] for s in share or () if s in SHARE_KINDS}
@@ -707,9 +707,7 @@ def share_totals(dims, share, notes):
             totals, key=lambda c: c.get("depth") or 0, default=None)
         if total is None:
             continue
-        dims[i] = (l, [total, *sel])
-        note(notes, next(s for s, k in SHARE_KINDS.items() if k == l["kind"]), "share",
-             f"{l['obj_nm']}: 비율의 분모로 '{total['name']}' 도 함께", dim=l["obj_nm"], applied=[total["name"]])
+        dims[i] = (l, [total, *sel])  # 사용자 주의사항이 아니라 메모는 남기지 않음
 
 
 def build_view(tbl_id, f, num, con=None, text=None, share=()):
@@ -735,7 +733,7 @@ def build_view(tbl_id, f, num, con=None, text=None, share=()):
             used = {w for n in notes if n["type"] == "text" for w in n["requested"] or []}  # 한 단어는 한 칸에서만
             sel = match_level(l, f, stems, notes, miss, [t for t in toks if t not in used])
             dims[l["level"]] = (l, sel)
-        share_totals(dims, share, notes)  # 'X 중 75세 이상의 비율' → 연령 칸에 계도
+        share_totals(dims, share)  # 'X 중 75세 이상의 비율' → 연령 칸에 계도
         # 지역을 물었는데 이 표에 지역 분류가 없으면 메모 (
         # → 답변이 전국 값을 요청 지역 값처럼 말함). 메모가 있으면 답변 문맥 정렬에서 뒤로 가고, LLM 에도 경고로 전달됨
         want_geo = [r for r in (f.get("지역") or []) if r not in ("전국", "전체")]

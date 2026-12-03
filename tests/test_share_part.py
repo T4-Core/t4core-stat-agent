@@ -48,20 +48,18 @@ def test_share_totals_adds_total_of_part_level():
     ages = lv("ages", ["계", "70 - 74세", "75세 이상"], "연령별")
     regions = lv("regions", ["전국", "경기도"], "시도별")
     dims = {"시도별": (regions, [regions["codes"][1]]), "연령별": (ages, [ages["codes"][2]])}
-    notes = []
-    share_totals(dims, {"연령"}, notes)
+    share_totals(dims, {"연령"})
     assert [c["name"] for c in dims["연령별"][1]] == ["계", "75세 이상"]
     assert [c["name"] for c in dims["시도별"][1]] == ["경기도"]                           # 지역 칸은 그대로
-    assert any(n["type"] == "share" for n in notes)
 
 
 def test_share_totals_noop():
     ages = lv("ages", ["계", "75세 이상"], "연령별")
     dims = {"연령별": (ages, [ages["codes"][1]])}
-    share_totals(dims, set(), [])                                                        # 비율 질문 아님
+    share_totals(dims, set())                                                        # 비율 질문 아님
     assert [c["name"] for c in dims["연령별"][1]] == ["75세 이상"]
     dims = {"연령별": (ages, [ages["codes"][0]])}
-    share_totals(dims, {"연령"}, [])                                                     # 이미 계
+    share_totals(dims, {"연령"})                                                     # 이미 계
     assert [c["name"] for c in dims["연령별"][1]] == ["계"]
 
 
