@@ -11,6 +11,8 @@ View 카드 만들기 — 검색으로 찾은 표 + 슬롯 dict → Record (doc_
   - 표에 없는 조건은 억지로 맞추지 않고 notes 에 남긴다 → 판단 모듈이 "조건을 못 맞춘 View" 를 알 수 있게
   - 지표를 나누는 분류('기본항목별: 출생아수(명)·사망자수(명)…')에 요청 지표가 없으면 첫 코드로 바꿔치기하지 않는다
     → notes 에 missing, metadata.indicator_missing 에 그 분류 이름. 이 View 는 답변으로 넘기지 않는다 (view/viewset.py)
+  - 대상의 끝이 코드 이름이면('외국인 유학생' → 코드 '유학생') 그 코드를 고른다 — 일반 단어('인구')가 '총인구' 에
+    걸려 다른 대상의 값을 메모 없이 내던 문제. 그래도 대상이 표 어디에도 없으면 notes 에 남긴다 (target_missing)
   - 숫자는 parquet 에서만 꺼낸다 (설명문·요약에 숫자를 지어 넣지 않음)
   - 슬롯 → 코드 매칭 규칙은 메타데이터 초안 기준이라 바뀔 수 있음 (규칙은 이 파일의 match_* 함수에만 둠)
 """
@@ -77,6 +79,17 @@ def narrow_stems(names, stems):
     hit = {s for s in sp if any(s in squash(n) for n in names)}
     concrete = hit - GENERIC_STEMS
     return concrete if concrete else sp
+
+
+def contained_names(names, stems):
+    """요청 단어의 끝(중심 말)과 같은 코드 이름 ('외국인유학생' → '유학생', '이혼후재혼' → '재혼').
+    끝만 봄: 가운데에 걸리는 것('고령자가구' 의 '자가', '불법체류외국인' 의 '체류')은 다른 뜻.
+    일반 단어·성별·한 글자는 빼고, 더 긴 이름에 포함되는 짧은 이름도 뺌 (가장 구체적인 것만)"""
+    words = {s for s in stems if s not in GENERIC_STEMS}
+    hit = {squash(n) for n in names}
+    hit = {n for n in hit if len(n) >= 2 and n not in GENERIC_STEMS and sex_name(n) not in ("남자", "여자")
+           and any(n != w and w.endswith(n) for w in words)}
+    return {n for n in hit if not any(n != h and n in h for h in hit)}
 
 
 def extra_stems(f):
@@ -351,8 +364,10 @@ def age_codes(codes, rng, notes, what):
     return sel
 
 
-def match_level(l, f, stems, notes, miss=None):
-    """miss: 요청 지표가 없는 '지표 분류' 이름을 담을 목록 (build_view 가 metadata.indicator_missing 으로)"""
+def match_level(l, f, stems, notes, miss=None, loose=None):
+    """miss: 요청 지표가 없는 '지표 분류' 이름을 담을 목록 (build_view 가 metadata.indicator_missing 으로)
+    loose: 구체적인 지표·대상 단어가 아니라 일반 단어로만 코드를 고른 분류('인구' → '총인구') 이름을 담을 목록
+           (합계로 빠진 분류는 담지 않음 — 질문이 그 분류를 묻지 않은 경우가 대부분)"""
     kind, codes = l["kind"], l["codes"]
     if kind == "ages" and not any(c.get("age_from") is not None for c in codes):
         kind = "other"
@@ -419,8 +434,17 @@ def match_level(l, f, stems, notes, miss=None):
             return sel
         note(notes, "지표", "missing", f"{name}: 출생연도 {sorted(ys)} 코드 없음", dim=name, requested=sorted(ys))
     full = full_names([c["name"] for c in codes])  # '-' 줄은 윗줄 이름 이어받기
-    sel = [c for c, n in zip(codes, full) if not c["is_total"] and match_name(n, narrow_stems(full, stems))]
+    direct = narrow_stems(full, stems)
+    if not ({s for s in direct if any(s in squash(n) for n in full)} - GENERIC_STEMS):
+        # 일반 단어로만 맞음 ('인구' → '총인구') → 요청 단어 안에 든 코드 이름이 있으면 그쪽 ('외국인유학생' → '유학생')
+        inside = contained_names([n for c, n in zip(codes, full) if not c["is_total"]], stems)
+        sel = [c for c, n in zip(codes, full) if not c["is_total"] and squash(n) in inside]
+        if sel:
+            return sel
+    sel = [c for c, n in zip(codes, full) if not c["is_total"] and match_name(n, direct)]
     if sel:
+        if loose is not None and not ({s for s in direct if any(match_name(n, {s}) for n in full)} - GENERIC_STEMS):
+            loose.append(name)
         return sel
     # 값 + 분류 이름 ('가구원수별' 의 '1인' = '1인가구')
     sel = [c for c, n in zip(codes, full) if not c["is_total"] and match_name_ctx(n, stems, name)]
@@ -523,6 +547,29 @@ def match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False):
     return tot
 
 
+def target_missing(prof, f, notes, loose):
+    """분류의 코드를 일반 단어로만 골랐는데(loose) 요청 대상(일반 단어 제외)이 표 이름·분류·코드·항목 어디에도 없으면
+    notes 에 남김 → 다른 대상('총인구')의 값을 그 대상의 값처럼 답하지 않게.
+    loose 가 없으면 보지 않음: 대상 슬롯에는 '일반가구'·'혼인' 처럼 표 전체를 말하는 단어가 많아 메모가 잡음이 됨"""
+    if not loose:
+        return
+    from backend.rag.search.resolve import indicator_core, indicator_stems
+    names = [prof.get("tbl_nm") or ""] + [i["name"] for i in prof["items"]]
+    for l in prof["levels"]:
+        names += [l["obj_nm"]] + [c["name"] for c in l["codes"]]
+    sq = [squash(n) for n in names]
+    for t in f.get("대상") or []:
+        w = squash(t)
+        if len(w) < 2 or w in GENERIC_STEMS:
+            continue
+        core = indicator_core(w)
+        stems = term_stems([w]) | (indicator_stems(core) if core else set())
+        if any(s in n for s in stems for n in sq) or contained_names(names, {w}):
+            continue
+        note(notes, "지표", "default", f"대상 '{t}' 에 맞는 분류·항목이 이 표에 없음 → 이 표의 값은 '{t}' 의 값이 아님",
+             requested=[t], applied=[])
+
+
 # ── View 만들기 ─────────────────────────────────────────────────
 def build_view(tbl_id, f, num, con=None):
     # f = 슬롯 dict (연령은 {"from","to"}), num = id 번호 자리 ('질문ID-순위', 예: '12-1')
@@ -538,9 +585,9 @@ def build_view(tbl_id, f, num, con=None):
         stems = term_stems((f.get("지표") or []) + (f.get("대상") or []))
         outside = {}
         se, years = match_period(prof, f, notes, outside)
-        dims, miss = {}, []
+        dims, miss, loose = {}, [], []
         for l in prof["levels"]:
-            sel = match_level(l, f, stems, notes, miss)
+            sel = match_level(l, f, stems, notes, miss, loose if l["kind"] == "other" else None)
             dims[l["level"]] = (l, sel)
         # 지역을 물었는데 이 표에 지역 분류가 없으면 메모 (
         # → 답변이 전국 값을 요청 지역 값처럼 말함). 메모가 있으면 답변 문맥 정렬에서 뒤로 가고, LLM 에도 경고로 전달됨
@@ -562,6 +609,7 @@ def build_view(tbl_id, f, num, con=None):
                                         and any(not c["is_total"] and match_name(c["name"], stems) for c in sel)
                                         for l, sel in dims.values())
         items = match_items(prof, f, stems, sex_done, notes, miss, level_hit)
+        target_missing(prof, f, notes, loose)
 
         where = [f"prd_se = {sql_str(se)}", f"itm_id IN ({', '.join(sql_str(i['itm_id']) for i in items)})"]
         for i, (l, sel) in dims.items():

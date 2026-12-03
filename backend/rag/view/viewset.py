@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 
@@ -43,16 +44,19 @@ def _stitch_of(candidates, tbl_id):
 
 
 def merge_same_group(u):
-    """2순위 이하가 1순위와 같은 묶음(같은 통계의 다른 연도 표)이면 경쟁 표가 아니라 이어붙일 조각 → 비교 전에 뺌"""
+    """2순위 이하가 1순위와 같은 묶음(같은 통계의 다른 연도 표)이면 경쟁 표가 아니라 이어붙일 조각 → 비교 전에 뺌
+    단, 그 표 하나로 요청 연도를 다 담으면(검색 결과 years_missing 이 빈 목록) 그대로 둠 — 이어붙이기가
+    같은 계열 확인에서 거절돼도 답이 되는 표가 남게 (예: 옛 표 1위 · 2015~ 새 표 2위, 2015·2018 요청)"""
     if len(u["views"]) < 2:
         return
     st = _stitch_of(u["candidates"], u["views"][0]["tbl_id"])
     parts = {t["tbl_id"] for t in (st or {}).get("tables") or []}
-    gone = [v for v in u["views"][1:] if v["tbl_id"] in parts]
+    full = {c["tbl_id"] for c in u["candidates"] if c.get("years_missing") == []}
+    gone = [v for v in u["views"][1:] if v["tbl_id"] in parts and v["tbl_id"] not in full]
     if gone:
         u["views"] = [v for v in u["views"] if v not in gone]
         u["notes"].append(f"{', '.join(v['tbl_id'] for v in gone)} 는 1순위 {u['views'][0]['tbl_id']} 와 같은 통계의 "
-                          f"다른 연도 표 → 비교하지 않고 이어붙임")
+                          f"다른 연도 표 → 경쟁 표에서 빼고 이어붙이기 후보로")
 
 
 def _yr(ys):
@@ -66,13 +70,152 @@ def _yr(ys):
     return ", ".join(out)
 
 
-def add_stitched(u, label, build=None):
-    """남은 View 마다 stitch 를 읽어 묶음의 다른 표로 '그 표가 맡은 연도' 의 View 를 만듦 → u["stitched"][부모 tbl_id]
-    부모 Record 에 이어붙인 표·없는 연도 메모를 붙임. 이어붙인 View 는 비교(선택) 대상이 아님
-    build = build_view 와 같은 모양 (테스트에서 바꿔 끼움)"""
+# 같은 계열 확인 — 두 표가 함께 가진 해의 값 차이 허용 폭
+#   이름이 같은 행끼리: 2% (외국인주민현황 유학생 인천 2015: 옛 표 2,428 ↔ 새 표 2,423, 수정치 0.2%)
+#   이름이 다른 한 행끼리: 0.1% (같은 묶음 총괄표의 '주민등록인구' 2,902,608 ↔ '총인구' 2,890,451 은 0.42% — 다른 항목)
+STITCH_TOL = 0.02
+STITCH_TOL_RENAMED = 0.001
+_TOTAL = {"계", "합계", "총계", "전체", "소계", "총"}
+
+
+def _norm_label(x):
+    s = re.sub(r"\s+", "", str(x))
+    return "계" if s in _TOTAL else s
+
+
+def _time_col(rec):
+    cols = (rec.get("table") or {}).get("columns") or []
+    return cols.index("시점") if "시점" in cols else 0
+
+
+def _rows_by_label(rec):
+    """Record 행 → {시점을 뺀 라벨 묶음(표기 정규화): [행, …]} (행이 없으면 None)"""
+    rows = (rec.get("table") or {}).get("rows") or []
+    if not rows:
+        return None
+    ti, out = _time_col(rec), {}
+    for r in rows:
+        out.setdefault(frozenset(_norm_label(x) for i, x in enumerate(r[:-1]) if i != ti), []).append(r)
+    return out
+
+
+def _rel(a, b):
+    try:
+        a, b = float(a), float(b)
+    except (TypeError, ValueError):
+        return None
+    return 0.0 if a == b else abs(a - b) / max(abs(a), abs(b))
+
+
+def same_series(parent, part, overlap=None):
+    """이어붙일 조각이 부모와 같은 계열인가 → (ok, 이유, 라벨 대응 {조각 라벨: 부모 라벨} | None)
+    overlap = (부모 View, 조각 View, 해) — 두 표가 함께 가진 해로 만든 View (없으면 None)
+    · 라벨(분류·항목 이름)이 같으면: 겹치는 해 값이 STITCH_TOL 안이면 같음 (겹치는 해가 없으면 라벨만으로)
+    · 라벨이 다르면(이름이 바뀐 표): 양쪽 한 행이고 겹치는 해 값이 STITCH_TOL_RENAMED 안일 때만 같음"""
+    pk, qk = _rows_by_label(parent), _rows_by_label(part)
+    if not pk or not qk:
+        return False, "값 행이 없어 같은 계열인지 확인 못 함", None
+    if len((parent.get("table") or {}).get("columns") or []) != len((part.get("table") or {}).get("columns") or []):
+        return False, "열 구성이 다름", None
+    p, q = set(pk), set(qk)
+    same = bool(p & q) and (q <= p or p <= q)
+    if same:
+        mapping = {k: k for k in p & q}
+    elif len(p) == 1 and len(q) == 1:
+        mapping = {next(iter(q)): next(iter(p))}
+    else:
+        return False, "분류·항목 이름이 다름", None
+    if overlap is None:
+        return (True, "", mapping) if same else (False, "분류·항목 이름이 다르고 겹치는 해가 없어 확인 못 함", None)
+    po, qo, year = overlap
+    po_rows, qo_rows = _rows_by_label(po) or {}, _rows_by_label(qo) or {}
+    diffs = []
+    for qkey, pkey in mapping.items():
+        a, b = po_rows.get(pkey), qo_rows.get(qkey)
+        if a and b and (d := _rel(a[0][-1], b[0][-1])) is not None:
+            diffs.append((d, a[0][-1], b[0][-1]))
+    if not diffs:
+        return (True, "", mapping) if same else (False, f"겹치는 {year}년 값을 비교하지 못함", None)
+    d, a, b = max(diffs)
+    if d > (STITCH_TOL if same else STITCH_TOL_RENAMED):
+        return False, f"겹치는 {year}년 값이 다름 ({b} ↔ {a})", None
+    return True, "", mapping
+
+
+def _merge_into(parent, parts):
+    """같은 계열로 확인된 조각의 행을 부모 Record 에 합침 — 라벨은 부모 표기로 (조각의 '계' → 부모의 '합계')
+    parts: [{record, tbl_id, years, map}] → 시점 순으로 정렬, 기간·점 수·출처 메타 갱신"""
+    t = parent["table"]
+    ti = _time_col(parent)
+    label_of = {k: rows[0] for k, rows in (_rows_by_label(parent) or {}).items()}
+    rows = list(t["rows"])
+    for p in parts:
+        pti = _time_col(p["record"])
+        for qkey, qrows in (_rows_by_label(p["record"]) or {}).items():
+            base = label_of.get(p["map"].get(qkey))
+            if base is None:
+                continue
+            for r in qrows:
+                new = list(base[:-1]) + [r[-1]]
+                new[ti] = r[pti]
+                rows.append(new)
+    rows.sort(key=lambda r: str(r[ti]))          # 안정 정렬 — 같은 시점 안의 분류 순서는 그대로
+    t["rows"] = rows
+    md = parent.setdefault("metadata", {})
+    times = [str(r[ti]) for r in rows]
+    md["prd_from"], md["prd_to"], md["n_points"] = min(times), max(times), len(rows)
+    md["stitched_from"] = [{"tbl_id": p["tbl_id"], "years": p["years"],
+                            "kosis_url": (p["record"].get("source") or {}).get("kosis_url")} for p in parts]
+
+
+def _drop_covered(v, covered):
+    """이어붙여 채운 연도의 '이 표에 없음' 메모를 Record 메모 · match.unmet · View 메모에서 지움 (남는 연도는 남김)
+    covered: 채운 연도 집합. View 메모(문장)는 답변 모듈이 '못 맞춘 조건' 으로 읽는다 (agent/answer.py record_context)"""
+    rec, texts = v["record"], {}
+    for holder in (rec.get("notes") or [], (rec.get("match") or {}).get("unmet") or []):
+        keep = []
+        for n in holder:
+            if not (isinstance(n, dict) and n.get("slot") == "시점" and n.get("type") in ("missing", "default")):
+                keep.append(n)
+                continue
+            req = n.get("requested") if isinstance(n.get("requested"), (list, tuple)) else [n.get("requested")]
+            rest = [y for y in req if y is not None and int(y) not in covered]
+            if rest == req:
+                keep.append(n)
+                continue
+            if n.get("type") == "missing" and rest:
+                new = {**n, "requested": rest, "text": f"시점 {_yr(sorted(int(y) for y in rest))} 은(는) 이어붙인 표에도 없음"}
+                texts[n.get("text")] = new["text"]
+                keep.append(new)
+            else:
+                texts[n.get("text")] = None
+        holder[:] = keep
+    v["notes"] = [texts.get(s, s) for s in v["notes"] if texts.get(s, s) is not None]
+
+
+def _drop_substituted_rows(parent, want):
+    """부모 View 에 요청하지 않은 '가장 가까운 해' 참고 행이 들어 있으면(요청 기간이 수록 기간 밖) 이어붙인 뒤에는 뺌"""
+    t, ti = parent["table"], _time_col(parent)
+    keep = [r for r in t["rows"] if any(str(r[ti]).startswith(str(y)) for y in want)]
+    if keep:
+        t["rows"] = keep
+        (parent.get("metadata") or {}).pop("period_outside", None)
+
+
+def add_stitched(u, label, build=None, years_of=None):
+    """남은 View 마다 stitch 를 읽어 묶음의 다른 표로 '그 표가 맡은 연도' 의 View 를 만들고,
+    부모와 같은 계열(same_series)이면 그 행을 부모 Record 에 합침 → 답변 모듈은 연도를 다 가진 Record 하나를 받음
+    · 채운 연도의 '이 표에 없음' 메모는 지움 (남으면 답변 모듈이 '이 값으로 답하지 말 것' 으로 읽어 답을 막음)
+    · 이어붙였다는 사실은 Record 메모(type stitched)와 단위 메모로만 — View 메모(못 맞춘 조건)에는 넣지 않음
+    · 같은 계열이 아니면(겹치는 해 값·항목 이름이 다름) 합치지 않고 단위 메모로 이유를 남김
+    u["stitched"][부모 tbl_id] = 합친 조각 목록 (기록용. 부모 Record 가 다시 만들어지면 unit_records 가 조각을 따로 붙임)
+    build = build_view 와 같은 모양, years_of = 표 → 수록 연도 (테스트에서 바꿔 끼움)"""
     from backend.rag.view.build import note
     if build is None:
         from backend.rag.view.build import build_view as build
+    if years_of is None:
+        def years_of(tid):
+            return (_csv_table(tid) or {}).get("years") or []
     u.setdefault("stitched", {})
     have = {v["tbl_id"] for v in u["views"]}
     for v in u["views"]:
@@ -83,29 +226,49 @@ def add_stitched(u, label, build=None):
         for j, t in enumerate(st["tables"], 1):
             if t["tbl_id"] == v["tbl_id"] or t["tbl_id"] in have:
                 continue
+            num = f"{label}-{v['rank']}s{j}"
             try:
-                rec, vnotes = build(t["tbl_id"], {**u["filters"], "시점": t["years"]}, f"{label}-{v['rank']}s{j}")
+                rec, vnotes = build(t["tbl_id"], {**u["filters"], "시점": t["years"]}, num)
+                both = sorted(set(map(int, years_of(v["tbl_id"]))) & set(map(int, years_of(t["tbl_id"]))))
+                overlap = None
+                if both:
+                    y = both[-1]
+                    overlap = (build(v["tbl_id"], {**u["filters"], "시점": [y]}, f"{num}o")[0],
+                               build(t["tbl_id"], {**u["filters"], "시점": [y]}, f"{num}p")[0], y)
             except Exception as e:  # noqa: BLE001  (이어붙일 표 하나 실패해도 계속)
                 u["notes"].append(f"이어붙일 표 {t['tbl_id']} View 생성 실패: {e.__class__.__name__}: {str(e)[:150]}")
                 continue
+            ok, why, mapping = same_series(v["record"], rec, overlap)
+            if not ok:
+                u["notes"].append(f"{t['tbl_id']} 는 {v['tbl_id']} 와 같은 묶음이지만 이어붙이지 않음: {why}")
+                continue
             rec["stitch"] = {"of": v["tbl_id"], "group": st["group"], "years": t["years"]}
-            parts.append({"record": rec, "tbl_id": t["tbl_id"], "years": t["years"], "notes": [n["text"] for n in vnotes]})
+            parts.append({"record": rec, "tbl_id": t["tbl_id"], "years": t["years"], "map": mapping,
+                          "notes": [n["text"] for n in vnotes]})
             have.add(t["tbl_id"])
         if not parts:
             continue
+        _merge_into(v["record"], parts)
+        for p in parts:
+            p.pop("map", None)                   # 라벨 대응(frozenset 키)은 합칠 때만 — 응답은 JSON 으로 나감
         u["stitched"][v["tbl_id"]] = parts
-        own = next((t["years"] for t in st["tables"] if t["tbl_id"] == v["tbl_id"]), [])
-        text = (f"같은 통계를 연도별로 나눈 표를 이어붙임: {v['tbl_id']}({_yr(own)}) + "
-                + " + ".join(f"{p['tbl_id']}({_yr(p['years'])})" for p in parts))
-        if st["years_missing"]:
-            text += f". 이어붙여도 없는 연도: {_yr(st['years_missing'])}"
+        covered = {int(y) for p in parts for y in p["years"]}
+        _drop_covered(v, covered)
+        _drop_substituted_rows(v["record"], st["years_have"] + st["years_missing"])
+        filled = sorted({*covered, *(int(y) for t in st["tables"] if t["tbl_id"] == v["tbl_id"] for y in t["years"])})
+        missing = sorted({int(y) for y in st["years_have"] + st["years_missing"]} - set(filled))  # 실패·거절한 조각의 해 포함
+        text = (f"같은 통계를 연도별로 나눈 표를 이어붙임: {v['tbl_id']}"
+                f"({_yr([int(y) for t in st['tables'] if t['tbl_id'] == v['tbl_id'] for y in t['years']])}) + "
+                + " + ".join(f"{p['tbl_id']}({_yr(sorted(int(y) for y in p['years']))})" for p in parts))
+        if missing:
+            text += f". 이어붙여도 없는 연도: {_yr(sorted(int(y) for y in missing))}"
         if st.get("mixed_cycle"):
             text += ". 표마다 주기(년·월 등)가 다름"
         note(v["record"].setdefault("notes", []), "시점", "stitched", text,
-             requested=st["years_have"] + st["years_missing"], applied=st["years_have"])
-        v["notes"].append(text)
+             requested=st["years_have"] + st["years_missing"], applied=filled)
+        u["notes"].append(text)
         v["stitch"] = {"group": st["group"], "tables": [v["tbl_id"]] + [p["tbl_id"] for p in parts],
-                       "years_have": st["years_have"], "years_missing": st["years_missing"]}
+                       "years_have": filled, "years_missing": missing}
 
 
 # ── 선택지 설명 ─────────────────────────────────────────────────
@@ -298,14 +461,16 @@ def unit_records(unit):
             for r in others:
                 r["match"] = {**(r.get("match") or {}), "selected": False}
             recs += others
-    # 넘기는 표에 이어붙인 View 가 있으면 바로 뒤에 같이 (부모 표가 빠지면 같이 빠짐)
+    # 이어붙인 조각은 add_stitched 가 부모 Record 에 합쳐 둠 (metadata.stitched_from).
+    # 선택으로 부모 Record 가 다시 만들어져 합친 행이 없으면 조각을 바로 뒤에 따로 (부모 표가 빠지면 같이 빠짐)
     stitched = unit.get("stitched") or {}
     if not stitched:
         return recs
     out = []
     for r in recs:
         out.append(r)
-        out += [p["record"] for p in stitched.get((r.get("source") or {}).get("tbl_id"), [])]
+        if not (r.get("metadata") or {}).get("stitched_from"):
+            out += [p["record"] for p in stitched.get((r.get("source") or {}).get("tbl_id"), [])]
     return out
 
 
