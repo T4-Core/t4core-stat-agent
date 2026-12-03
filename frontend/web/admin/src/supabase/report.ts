@@ -22,7 +22,8 @@ export type GroupRow = {
 
 export type IssueRow = { groupId: string; occurrences: number; runId: string; query: string; createdAt: string; owner: string };
 export type RunRow = { id: string; query: string; status: string; createdAt: string; owner: string };
-export type ReportData = { groups: GroupRow[]; issues: IssueRow[]; runs: RunRow[]; members: string[]; truncated: boolean };
+/** since: 불러온 기간의 시작 시각 (전체 기간이면 null) */
+export type ReportData = { groups: GroupRow[]; issues: IssueRow[]; runs: RunRow[]; members: string[]; truncated: boolean; since: string | null };
 
 type RawIssue = {
   group_id: string;
@@ -79,6 +80,7 @@ export async function fetchReport(since: string | null): Promise<ReportData> {
     runs: runs.rows.map((row) => ({ id: row.id, query: row.query, status: row.status, createdAt: row.created_at, owner: row.adm_test_batches.owner_login })),
     members: [...new Set(members.rows.map((row) => row.login_id))],
     truncated: groups.truncated || issues.truncated || runs.truncated,
+    since,
   };
 }
 
