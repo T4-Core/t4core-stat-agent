@@ -17,6 +17,7 @@ import time
 import uuid
 
 from backend.data_engine.duckdb_client import connect
+from backend.rag.query_analyzer.roles import share_part_slots
 from backend.rag.search.resolve import search_query
 from backend.rag.view.build import build_view, squash
 
@@ -98,6 +99,9 @@ def run_query(b, top_k=TOP_K, n_views=N_VIEWS, sub_ids=None, progress=None, sear
             label = b["query_id"] if uid == "main" else uid
             notes = []
             vtext = ((b.get("rewritten") or text) if uid == "main" else text) if text_match else None
+            # 비율 질문('X 중 Y 의 비율')의 부분 단위 → Y 를 정한 칸의 계도 함께 (분모가 같은 표 안에). 분모 단위는 아님
+            share = set() if (f or {}).get("역할") else share_part_slots(b.get("original") or "", f)
+            extra = {**({"text": vtext} if vtext else {}), **({"share": share} if share else {})}
             sq = search_query(text, f)                     # 지역·시점 단어를 빼고 지표·대상 단어를 더함
             cands = search_fn(sq, top_k, filters=f, question=question, unit="main" if i == copy else uid)
             views, good = [], 0
@@ -106,7 +110,7 @@ def run_query(b, top_k=TOP_K, n_views=N_VIEWS, sub_ids=None, progress=None, sear
                     break
                 t0 = time.time()
                 try:
-                    rec, vnotes = build_view(c["tbl_id"], f, f"{label}-{c['rank']}", con, **({"text": vtext} if vtext else {}))
+                    rec, vnotes = build_view(c["tbl_id"], f, f"{label}-{c['rank']}", con, **extra)
                 except Exception as e:  # noqa: BLE001  (View 하나 실패해도 나머지는 계속)
                     notes.append(f"{c['tbl_id']} View 생성 실패: {e.__class__.__name__}: {str(e)[:150]}")
                     continue

@@ -676,8 +676,29 @@ def recent_cutoff(last, f, min_year, notes, unavailable):
 
 
 # ── View 만들기 ─────────────────────────────────────────────────
-def build_view(tbl_id, f, num, con=None, text=None):
+SHARE_KINDS = {"연령": "ages", "성별": "sex", "국적": "nationality", "조건": "other"}
+
+
+def share_totals(dims, share, notes):
+    """비율 질문('X 중 Y 의 비율')의 부분 Y 슬롯으로 좁힌 칸 → 그 칸의 계도 함께 (분모가 같은 표 안에 있게).
+    share = 부분 슬롯 이름 ({'연령'}). 지역 칸은 건드리지 않음 (경기도 질문에 전국이 끼지 않게)"""
+    kinds = {SHARE_KINDS[s] for s in share or () if s in SHARE_KINDS}
+    for i, (l, sel) in dims.items():
+        if l["kind"] not in kinds or not sel or any(c["is_total"] for c in sel):
+            continue
+        totals = [c for c in l["codes"] if c["is_total"]]
+        total = next((c for c in totals if c["code"] == l.get("default_code")), None) or min(
+            totals, key=lambda c: c.get("depth") or 0, default=None)
+        if total is None:
+            continue
+        dims[i] = (l, [total, *sel])
+        note(notes, next(s for s, k in SHARE_KINDS.items() if k == l["kind"]), "share",
+             f"{l['obj_nm']}: 비율의 분모로 '{total['name']}' 도 함께", dim=l["obj_nm"], applied=[total["name"]])
+
+
+def build_view(tbl_id, f, num, con=None, text=None, share=()):
     # text = 재작성 문장 (주면 슬롯이 약할 때 그 단어로 값을 고름 — text_match. run.py 가 설정 view_text_match 일 때만 넘김)
+    # share = 비율 질문의 부분 슬롯 ({'연령'}) — 그 칸의 계도 함께 (share_totals. run.py 가 비율 질문일 때만 넘김)
     # f = 슬롯 dict (연령은 {"from","to"}), num = id 번호 자리 ('질문ID-순위', 예: '12-1')
     # 반환: (record dict = 카드, notes = 못 맞춘 조건 메모 dict 목록 — record["notes"] 와 같은 것)
     # id = view::표key::주기::번호::종류 (예: view::101_DT_1B040A3::Y::12-1::trend)
@@ -698,6 +719,7 @@ def build_view(tbl_id, f, num, con=None, text=None):
             used = {w for n in notes if n["type"] == "text" for w in n["requested"] or []}  # 한 단어는 한 칸에서만
             sel = match_level(l, f, stems, notes, miss, [t for t in toks if t not in used])
             dims[l["level"]] = (l, sel)
+        share_totals(dims, share, notes)  # 'X 중 75세 이상의 비율' → 연령 칸에 계도
         # 지역을 물었는데 이 표에 지역 분류가 없으면 메모 (
         # → 답변이 전국 값을 요청 지역 값처럼 말함). 메모가 있으면 답변 문맥 정렬에서 뒤로 가고, LLM 에도 경고로 전달됨
         want_geo = [r for r in (f.get("지역") or []) if r not in ("전국", "전체")]
