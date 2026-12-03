@@ -485,10 +485,19 @@ def is_sexed(name):
     return has_sex(name, "남자") or has_sex(name, "여자")
 
 
+SPOUSE_SEX = {"남편": "남자", "아내": "여자"}  # 성별을 물었을 때만 성별로 읽음 (묻지 않으면 보통 항목)
+
+
+def asked_sex(name, sex):
+    # 성별을 물었을 때의 성별 판정: '남자인구수' · '기대수명 - 남' + '남편'(남자) · '아내'(여자)
+    n = squash(name)
+    return has_sex(name, sex) or any(n.startswith(w) and s == sex for w, s in SPOUSE_SEX.items())
+
+
 def pick_sex(rows, sexes):
     # 성별을 물었으면 그 성별 이름이 붙은 것만, 묻지 않았으면 성별로 나뉜 것을 빼고 (남아 있으면) 합계 쪽만
     if sexes:
-        return [r for r in rows if any(has_sex(r["name"], s) for s in sexes)]
+        return [r for r in rows if any(asked_sex(r["name"], s) for s in sexes)]
     plain = [r for r in rows if not is_sexed(r["name"])]
     return plain or rows
 
@@ -631,6 +640,13 @@ def _match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False, us
     sexes = {SEX_ALIAS.get(s, s) for s in (f.get("성별") or [])}
     if sexes and not sex_done:  # 성별이 항목 이름에 있는 표 (남자인구수 …)
         by_sex = pick_sex(sel or items, sexes)
+        other = {"남자", "여자"} - sexes
+        if not by_sex and sel and other and all(any(asked_sex(i["name"], o) for o in other) for i in sel) \
+                and (by_sex := pick_sex(items, sexes)):
+            # 원문표현 등으로 고른 항목이 모두 다른 성별 → 요청 성별 항목으로 ('아내가 죽고 재혼한 남자' 의 '아내' → 남편)
+            note(notes, "성별", "sex", f"항목: {[i['name'] for i in sel]} 은 다른 성별 → 요청 성별 {sorted(sexes)} 의 "
+                                     f"{[i['name'] for i in by_sex]}", dim="항목", requested=sorted(sexes),
+                 applied=[i["name"] for i in by_sex])
         if by_sex:
             sel = by_sex
         else:
