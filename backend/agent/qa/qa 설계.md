@@ -38,6 +38,7 @@ ViewSet (backend/rag/view/viewset.build_viewset 결과, status="ok")
   │    ├─ 모듈 2  run_chart_decision(bundle dict, view_input)  → {chart_plan, filtered_views, errors}
   │    └─ 어댑터  to_chart_requests · records_of · unknown_view_ids · skipped_sets
   ├─ 모듈 3  run_module3(Module3Request, decision, chat)        → Module3Output
+  ├─ 판정    run_review(bundle, m3, charts, chat, records)      → Module3Output 사본 · Review   [2026-12-03, 18장]
   ├─ 모듈 5  run_module5(chart_plan, module3_output)           → {results[DrawResult], html, load_errors, …} → drawn[]
   └─ 모듈 6  run_module6(Module6Request, chat)                 → Module6Output
   반환 {charts, chart_errors, chart_plan, records, module3, drawn, answer, notes}
@@ -196,6 +197,7 @@ QA 가 새로 정의하는 스키마는 **팀 스키마가 없는 곳만** 쓴�
 | 모듈 2 | `chart_decision.run_chart_decision` |
 | 어댑터 | `from_module2.to_chart_request` · `records_of` · `unknown_view_ids` · `skipped_sets` (`decide_charts` 와 같은 순서) |
 | 모듈 3 | `chart_calculate.pipeline.run_module3` |
+| 결과 판정 (2026-12-03, 18장) | `answer_compose.review.run_review` |
 | 모듈 5 | `draw_chart.run_module5` (+ `modules._figure_json` 과 같은 변환) |
 | 모듈 6 | `answer_compose.pipeline.run_module6` |
 | 최종 | `modules.as_answer_result` |
@@ -218,8 +220,9 @@ flowchart TD
     C3 -->|retry| M3
     C3 -->|ok · 빼기| N{check_notes}
     N -->|'열 없음' · 'HCX 호출 실패'| M3
-    N -->|ok| D[draw · 모듈 5 + M5-out]
-    N -->|ok| ANS
+    N -->|ok| R[review · 결과 판정 · 18장]
+    R --> D[draw · 모듈 5 + M5-out]
+    R --> ANS
     subgraph ANS [answer · 모듈 6 갈래 서브그래프]
         B6[build_m6 · M6-in] --> M6[module6] --> C6{check_m6 · M6-out}
         C6 -->|retry| M6
@@ -230,6 +233,7 @@ flowchart TD
     F --> E([END])
 ```
 
+- **결과 판정 (2026-12-03)**: `check_notes` 와 두 갈래 사이의 `review` 는 검사가 아닌 처리 단계다 (LLM 최대 1번) → 18장.
 - **모듈 5 ∥ 6**: 서로를 읽지 않으므로 동시에 돈다 (모듈 코드는 그대로, QA 가 부르는 순서만 다름).
   - LangGraph 는 단계(superstep)마다 그 단계의 노드가 다 끝나야 다음으로 간다. 모듈 6 갈래를 노드 여러 개로 두면 `module6` 이 `draw` 를 기다린다 → **모듈 6 갈래를 서브그래프(노드 하나)로** 묶었다.
   - 서브그래프 입력은 필요한 값(`bundle` · `records` · `m3` · `max_rows`)만, 출력은 새 기록만 (`AnswerInput` · `AnswerOutput`) — 부모의 기록 목록을 넘겨받았다 돌려주면 합치기 규칙 때문에 두 번 쌓인다.
@@ -283,7 +287,7 @@ backend/agent/qa/            실제 실행 (패키지 backend.agent.qa, 안에�
   qa_rules.py      스키마 다음의 규칙: 허용값 · 빈 값 · id 짝 (5장)
   qa_policy.py     지점별 대응 표 (7장) + 단계 이름 · 안내 문구 · RETRY_NOTES
   qa_state.py      그래프 State (QAInput · QAResult · QAState · 모듈 6 갈래 AnswerState) · QA 기록 요약
-  qa_nodes.py      그래프 노드 (모듈 실행 · 검사 · 대응) · 분기 함수
+  qa_nodes.py      그래프 노드 (모듈 실행 · 검사 · 대응 · 결과 판정 review) · 분기 함수
   qa_graph.py      LangGraph 조립 → graph
   qa_runner.py     run_modules_with_qa(vs, …) (= graph.invoke) · run_chat(question, …)
 
@@ -436,7 +440,7 @@ QA 경로도 일반 경로와 같은 `chart_notice.finalize_chart_request()` 를
 
 ## 17. 내용 검사 · 답할 수 없는 질문 (2026-11-21)
 
-새 검사는 HCX 없이 규칙으로 판단한다. 내용 경고는 **기록만** 하고 답변을 막지 않으며 (`warned`), 사용자 화면에는 보이지 않는다. 기준값은 `qa_policy.py`, 판단은 `qa_semantic.py`.
+새 검사는 HCX 없이 규칙으로 판단한다 (18장의 결과 판정 `review` 는 검사가 아닌 처리 단계라 LLM 을 부를 수 있다). 내용 경고는 **기록만** 하고 답변을 막지 않으며 (`warned`), 사용자 화면에는 보이지 않는다. 기준값은 `qa_policy.py`, 판단은 `qa_semantic.py`.
 
 | 종류 (`Issue.kind`) | 지점 | 판단 기준 | 오탐 방지 |
 |---|---|---|---|
@@ -454,4 +458,61 @@ QA 경로도 일반 경로와 같은 `chart_notice.finalize_chart_request()` 를
 - `indicator_not_found`: 본 질문의 지표가 **① 질의 분석의 사전에 없고 ② 고른 표 어디에도 없음** → `요청한 지표(등록대수)를 찾지 못해 답변을 만들지 못했습니다.` 모듈 2~6 을 돌지 않는다
 
 ②만 보면 안 된다. `인구수` 를 물었는데 표의 항목이 `국제결혼 이주자` 인 질문은 표 안에 정답이 있다. ①을 보려고 `pipeline.py` 가 `run_modules_with_qa(vs, analysis=analysis, ...)` 로 질의 분석 결과를 넘긴다. `analysis` 가 없는 입구(`/agent/modules`)에서는 이 검사만 건너뛴다.
+
+## 18. 결과 판정 `review` — 검사가 아닌 처리 단계 (2026-12-03)
+
+모듈 3 이 끝난 뒤, 모듈 5 ∥ 6 으로 갈라지기 직전에 **결과 판정**을 한 번 한다. QA 검사(`check_*` · 내용 검사)가 아니라 모듈 실행과 같은 **처리 단계**다. QA 그래프가 실제 서비스에서 모듈 2→3→5→6 을 돌리는 실행기(2장 결정 4)라서 그 실행 순서에 끼웠다.
+
+- 코드: `backend/agent/answer_compose/review.py` (`run_review`), QA 그래프 노드 `qa_nodes.review`
+- QA 없는 경로도 같은 자리: `modules.run_modules` 가 `run_module3` → `run_review` → 모듈 5 → 모듈 6 순서로 부른다. 8장의 'QA 결과 == run_modules 결과' 비교는 그대로 성립한다
+- 계기 (12-03 시험 답변 8개): 같은 자료인데 이름만 달라 '요청한 ○○ 자료를 찾지 못했어요. 대신 …' 이 붙음 (이혼건수 ↔ 이혼건수-계, 가구수 ↔ 다문화가구_외국인(기타)) · 질문 분석이 만든 다른 묶음의 값이 답변에 섞임 (선원 수를 물었는데 전국 이동자수)
+
+```
+… module3 ⇄ check_m3 → check_notes → review ─┬→ draw (모듈 5 + M5-out)
+                                             └→ answer (build_m6 → module6 ⇄ check_m6)
+```
+
+### 하는 일
+
+| 단계 | 내용 |
+|---|---|
+| ① 규칙 (LLM 없음) | 모듈 3 의 대체 문장에서 요청 지표와 보여 준 항목을 꺼내, 총계 꼬리(`-계` · `(계)` · `합계`) · 단위 괄호만 다르면 같은 자료로 본다. 계산어가 붙은 이름(`증감률` · `추이`)은 규칙으로 보지 않는다 |
+| ② LLM 1회 | ① 로 풀리지 않은 참고 결과(보류된 하위 질문의 결과)가 있거나, 값이 있는 결과가 둘 이상의 하위 질문에 걸쳐 있을 때만. 결과마다 `답` · `참고` · `보조` · `무관` · `모름` 하나 |
+| 적용: 같은 자료 | ① 을 통과했거나 그 하위 질문의 결과가 모두 `답` 이고, 계산 종류가 요청과 맞으면 → 모듈 3 출력 **사본**에서 보류 기록(`withheld`) · 사유 문장(`warnings` · `chart_contents[].warnings`) · 차트 제목 끝 ` (참고)` 를 지운다. 모듈 5 · 6 이 정식 답으로 본다 |
+| 적용: `무관` | 모듈 6 입력의 `calc_results` 에서만 뺀다 (`review_dropped` → `build_m6`). 모듈 3 출력 · 차트는 그대로 |
+| 그 밖 | `참고` · `보조` · `모름` 은 바꾸지 않는다 |
+
+안전장치
+- 계산 종류가 요청과 다르면(증감률을 물었는데 원래 값) `답` 이어도 풀지 않는다
+- 답이 하나도 남지 않으면 무관을 빼지 않는다. 참고 결과는 무관이어도 빼지 않는다 (사유 문장과 어긋나지 않게)
+- 호출 오류 · 읽을 수 없는 응답 · 판정 중 예외 → 아무것도 바꾸지 않는다 (메모만 남김)
+
+### 자리를 여기로 정한 이유
+
+- 차트 제목 ` (참고)` 는 모듈 5 가 그리기 전에 고쳐야 한다
+- 모듈 5 · 6 은 동시에 돈다 → 갈라지기 전에 해야 두 갈래가 같은 판정을 본다
+- 모듈 3 의 검사 · 재시도(`check_m3` · `check_notes`)가 끝난 최종 결과를 판정한다 → 모듈 3 을 다시 돌려도 판정 LLM 은 질문당 최대 1번
+- 검토한 다른 자리 — **모듈 3 맨 끝**: QA 그래프를 '모듈 실행 + 규칙 검사' 로만 둘 수 있지만, 모듈 3 재시도마다 판정 LLM 도 다시 불리고(최대 2번), 모듈 3 단독 실행에도 LLM 이 끼고, 무관 결과를 모듈 3 출력에서 지워야 해서 택하지 않았다
+
+### QA 원칙과의 관계
+
+- 17장의 '새 검사는 HCX 없이 규칙으로 판단한다' 는 그대로다. review 는 `Issue` 를 만들지 않고, `qa.status` · 재시도 · 빼기 · 중단에 관여하지 않는다
+- QA 그래프 노드가 **직접** LLM 을 부르는 것은 review 가 처음이다 (그 밖의 LLM 호출은 모듈 2 · 3 · 6 안에서만)
+- review 의 출력은 따로 검사하지 않는다. 지우기만 하므로 M3-out 을 통과한 id 짝이 깨지지 않고, 모듈 6 입력은 M6-in 검사를 그대로 거친다
+- 내용 검사(`qa_semantic`)와 A9 는 판정 **후** 결과를 본다
+
+### LLM 호출
+
+| 항목 | 값 |
+|---|---|
+| 모델 | 모듈 3 · 6 과 같은 대화 모델: `config["configurable"]["chat"]`, 없으면 `switches.chat_model()` (USE_HCX 면 HCX) |
+| 횟수 | 질문당 최대 1번 (② 의 조건일 때만). 재시도 없음 |
+| 켜고 끄기 | `switches.USE_RESULT_JUDGE` (기본 켬). 끄면 ① 규칙만 하고 `[결과 판정] … 꺼짐` 메모를 남긴다 |
+| 테스트 | `AGENT_SWITCHES=default` (`tests/conftest.py`)에서 꺼진다 — 가짜 chat 의 응답 순서가 밀리지 않게. 켜서 보는 시험은 직접 켠다 (`tests/answer_compose/test_fix_1203_m6.py`) |
+
+### 기록
+
+- `[결과 판정] …` 메모: 결과 `notes` 와 `module3.chart_plan.notes` 끝. LLM 프롬프트 · 응답 원문은 남기지 않는다
+- 결과의 `module3` 은 판정 **후** 출력이다. 시험용 모듈 바꿔 끼우기(`config["configurable"]["mods"]`)로 중간 결과를 남기는 도구에는 판정 **전** 모듈 3 출력이 남는다
+- state: `QAState.review_dropped` · `AnswerInput.review_dropped` (무관으로 뺀 step_id)
 

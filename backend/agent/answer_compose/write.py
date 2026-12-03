@@ -11,6 +11,7 @@ from functools import partial
 from typing import Any, Callable
 
 from backend.agent import switches
+from backend.agent.answer_compose.caveats import _calc_parts, user_reason
 from backend.agent.answer_compose.reasons import humanize
 from backend.agent.answer_compose.facts import Facts, has_value, is_list, key_text, points
 from backend.agent.answer_compose.placeholder import DIRECTIONAL
@@ -36,7 +37,9 @@ def _result_lines(f: Facts, r: CalcResult) -> list[str]:
     head = f"{r.step_id} | {f.label(r)}{kind}{role}"
     pts = points(r)
     if not has_value(r):
-        return [f"{head} | 계산 불가" + (f" (사유: {humanize(r.note, r.inputs)})" if r.note else "")]
+        # [CHANGED 12-03] 사유는 사용자용 한 줄 (값 목록 '185, 219, 224, 628' 을 옮겨 적지 않게)
+        why = user_reason(r.note, r.inputs)
+        return [f"{head} | 계산 불가" + (f" (사유: {why})" if why else "")]
     if not is_list(r):
         lines = [f"{head} | 값 {{{r.step_id}}} (미리보기: {f.fmt_result(r, pts[0]['value'])}){_dir_hint(r.step_id, f.direction(r), r)}"]
     elif len(pts) == 1:
@@ -59,12 +62,17 @@ def _result_lines(f: Facts, r: CalcResult) -> list[str]:
         lines.append(f"    분모: {den}{value}")
     if fixed := f.fixed_text(r):
         lines.append(f"    대상: {fixed}")
-    if r.inputs and not (is_list(r) and len(pts) > 1):
+    # [CHANGED 12-03] 원래 값(raw)의 입력은 결과와 같은 값이라 보여 주지 않는다. 결과 값과 입력값을 둘 다 인용해
+    #   '…2,965,170가구이며, 조회값은 2,965,170가구입니다' 처럼 같은 값을 두 번 썼다 (12-03 시험 답변)
+    if r.inputs and not (is_list(r) and len(pts) > 1) and not (r.op == "raw" and len(r.inputs) == 1):
         ins = [f"{{{r.step_id}.in{n}}}(미리보기: {key_text(i.key)} {f.fmt_input(i)}), 이름 {{{r.step_id}.in{n}.key}}"
                for n, i in enumerate(r.inputs[:4])]
         lines.append("    계산에 쓴 값: " + " / ".join(ins) + (f" … 외 {len(r.inputs) - 4}개" if len(r.inputs) > 4 else ""))
-    if r.note:
-        lines.append(f"    참고: {humanize(r.note, r.inputs)}")
+    elif r.op == "raw" and len(r.inputs) == 1 and r.inputs[0].key:
+        lines.append(f"    기준: {key_text(r.inputs[0].key)}")      # 시점 · 지역은 그대로 써도 되는 말 (자리표시자 아님)
+    visible, _ = _calc_parts(r.note)              # [CHANGED 12-03] 합계 행을 골라 쓴 메모는 내부용
+    if visible:
+        lines.append(f"    참고: {humanize('; '.join(visible), r.inputs)}")
     return lines
 
 
@@ -75,7 +83,7 @@ _NOT_A_VALUE = (".key", ".rank", ".abs", ".dir")
 def shown_tokens(f: Facts) -> set[str]:
     """[NEW 11-16] 모델에게 보여 준 자리표시자를 결과 줄에서 직접 모은다. 프롬프트 글자를 '[계산 결과]' 로 잘라 찾으면 질문 문장에
     그 표지가 들어 있을 때 엉뚱한 곳을 잘라 정상 답변이 모두 거절된다 (검수 M6-06). .abs 는 값을 뜻하는 것에만 허용"""
-    shown = {t.strip() for r in f.req.calc_results for line in _result_lines(f, r) for t in _TOKEN.findall(line)
+    shown = {t.strip() for r in f.answer_results for line in _result_lines(f, r) for t in _TOKEN.findall(line)
              if re.fullmatch(r"[\w\-]+(?:\.[\w\-]+)*", t.strip())}
     return shown | {t + ".abs" for t in shown if not t.endswith(_NOT_A_VALUE)}
 
@@ -86,7 +94,7 @@ def build_prompt(f: Facts, caveats: list[Caveat]) -> str:
     if len(b.sub_questions) > 1:
         lines += ["[하위 질문]", *(f"- {sid}: {text}" for sid, text in sub_question_ids(b))]
     lines += ["", "[계산 결과]  (값은 자리표시자로만 쓴다. '미리보기'는 방향 판단용이다)"]
-    for r in f.req.calc_results:
+    for r in f.answer_results:                   # [CHANGED 12-03] 앞 결과와 같은 값(중복)은 보여 주지 않는다
         lines += _result_lines(f, r)
     lines += ["", "[주의사항]", *(f"- {c.text}" for c in caveats)] if caveats else ["", "[주의사항]", "(없음)"]
     return "\n".join(lines)

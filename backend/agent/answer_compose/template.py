@@ -3,11 +3,12 @@
 
   연산마다 정해진 문장 틀에 CalcResult 를 채운다. 자연스러움보다 '항상 맞는 숫자'가 우선이다.
   계산하지 못한 결과는 "계산하지 못했습니다(사유)"로 밝힌다. 주의사항(caveats)은 마지막에 "※" 줄로 덧붙인다.
+  [CHANGED 12-03] ※ 줄은 사용자에게 보일 주의사항만 (caveats.split_caveats 가 숨긴 것은 들어오지 않는다)
 """
 import re
 
+from backend.agent.answer_compose.caveats import user_reason
 from backend.agent.answer_compose.facts import _YEAR, Facts, has_value, josa, key_text, points
-from backend.agent.answer_compose.reasons import humanize
 from backend.agent.chart_calculate.display import strip_unit
 from backend.schemas.answer import Caveat
 from backend.schemas.chart import CalcInput, CalcResult
@@ -187,7 +188,8 @@ def sentence(f: Facts, r: CalcResult) -> str:
     base, pts, ins = f.item(r), points(r), r.inputs
     item = " ".join(x for x in (f.fixed_text(r), base) if x)        # 대상이 하나로 고정돼 있으면 앞에: '전국 인구수'
     if not has_value(r):
-        return f"{josa(f.label(r), '을')} 계산하지 못했습니다{f'({humanize(r.note, r.inputs)})' if r.note else ''}."
+        why = user_reason(r.note, r.inputs)          # [CHANGED 12-03] 값 목록 없이 사용자용 한 줄
+        return f"{josa(f.label(r), '을')} 계산하지 못했습니다{f'({why})' if why else ''}."
     if r.op in ("extreme", "rank") and len(pts) == 1:      # [CHANGED 11-17] 한 점짜리 순위(top_n 1)도 '가장 ○○한 곳' 문장 (H6)
         return _extreme(f, r, pts[0], item)
     if r.op == "extreme" and len(pts) > 1 and f.extreme_kind(r) and len({p.get("value") for p in pts}) == 1:
@@ -240,7 +242,7 @@ def compose(f: Facts, caveats: list[Caveat]) -> str:
     # [NEW 11-20] 보류된 하위 질문을 대신 보여 주는 값(대체 결과)은 보류 사유를 먼저 말하고 '참고로' 로 이어 쓴다 (M6-2).
     #   '보증부월세는 1,404가구입니다' 가 비율 질문의 답처럼 읽히지 않게 한다. 독립 결과(다른 하위 질문)는 그대로 정식 문장이다
     sentences, said_held = [], set()
-    for r in f.req.calc_results:
+    for r in f.answer_results:                       # [CHANGED 12-03] 앞 결과와 같은 값(중복)은 한 번만
         if has_value(r) and f.role_of(r) == "대체":
             for w in f.req.withheld:
                 if w.sub_question_id == r.sub_question_id and w.text not in said_held:
