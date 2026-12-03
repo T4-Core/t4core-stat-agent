@@ -13,6 +13,11 @@ services:
     build:
       context: ../..
       target: runtime
+    # [NEW] KOS-63 멀티턴 대화 API(/api/v1/conversation/*)를 함께 노출하는 진입점. 이미지(Dockerfile CMD)와 옵션은 같고 앱만 교체
+    #   backend.app_conversation:app = backend.main:app + 대화 라우터 (기존 엔드포인트 · lifespan · /health 동일)
+    #   롤백: 이 command 줄을 지우면 Dockerfile CMD(backend.main:app)로 돌아감
+    command: ["uvicorn", "backend.app_conversation:app", "--host", "0.0.0.0", "--port", "8000",
+              "--proxy-headers", "--forwarded-allow-ips=*"]
     env_file: .env
     environment:
       STORAGE_DIR: /app/storage

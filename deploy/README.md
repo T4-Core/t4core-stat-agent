@@ -170,6 +170,10 @@ docker compose --env-file deploy/db/.env -f deploy/db/compose.yml exec vector \
 
 ## 4. backend-server (FastAPI · PostgreSQL · Redis)
 
+> [NEW] KOS-63 진입점: `deploy/backend/compose.yml` 의 backend 는 `command` 로 `backend.app_conversation:app` 을 띄운다(이미지·옵션은 `Dockerfile` CMD 와 같고 앱만 교체).
+> 기존 엔드포인트 전체 + 멀티턴 대화 API `/api/v1/conversation/*` 를 함께 제공하며, 대화 상태는 같은 compose 의 Redis 에 둔다(`t4:room:*` 24시간 · `t4:progress:*` 1시간).
+> 롤백: `command` 줄을 지우고 backend 를 다시 기동하면 `backend.main:app` 으로 돌아간다 (DB 스키마 변경 없음).
+
 ### 4-1. 묶음 올리기 · 풀기
 
 ```sh
@@ -250,6 +254,7 @@ nano deploy/frontend/.env
 #   BACKEND_UPSTREAM=<backend-server 프라이빗 IP>:8000
 #   VITE_USE_MOCK=false
 #   (관리자 화면 쓰면) VITE_SUPABASE_URL · VITE_SUPABASE_PUBLISHABLE_KEY
+#   (선택) VITE_CONVERSATION_API=false   # 메인 화면의 멀티턴 대화(/chat) 바로가기 버튼 끄기 (기본 true, KOS-63)
 curl -s http://<backend-server 프라이빗 IP>:8000/health      # 보안 그룹 확인
 docker compose --env-file deploy/frontend/.env -f deploy/frontend/compose.yml up -d --build
 ```
