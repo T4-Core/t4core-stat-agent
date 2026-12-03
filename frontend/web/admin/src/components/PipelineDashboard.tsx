@@ -275,13 +275,13 @@ function Rewrite({ r }: { r: D }) {
 }
 
 // ── ② View 검색 ──
-function ViewCard({ view, used }: { view: D; used: Set<string> }) {
+function ViewCard({ view, used, mark = '✔ 고름' }: { view: D; used: Set<string>; mark?: string }) {
   const tables = useContext(TablesContext);
   const record = view.record ?? {};
   const meta = record.metadata ?? {};
   const source = record.source ?? {};
   return (
-    <Det title={`View #${view.rank} ${view.tbl_id}${tables[view.tbl_id]?.name ? ` ${tables[view.tbl_id].name}` : ''} — ${list(record.table?.rows).length}행${used.has(record.id) ? ' ✔ 고름' : ''}`}>
+    <Det title={`View #${view.rank} ${view.tbl_id}${tables[view.tbl_id]?.name ? ` ${tables[view.tbl_id].name}` : ''} — ${list(record.table?.rows).length}행${used.has(record.id) ? ` ${mark}` : ''}`}>
       <Notes items={view.notes} />
       <Kv pairs={[['record id', <code key="c">{record.id}</code>], ['표', <Kosis key="k" tbl={source.tbl_id ?? view.tbl_id} />], ['기간', text(meta.prd_from ? `${meta.prd_from}~${meta.prd_to}` : source.period)], ['단위', text(meta.unit)]]} />
       <RecordTable record={record} />
@@ -353,6 +353,71 @@ function slotValues(values: unknown) {
   return items.length > 8 ? `${items.slice(0, 3).join(', ')} … ${items[items.length - 1]} (${items.length}개)` : items.join(', ');
 }
 
+/**
+ * 모듈 2 입력을 검색 단위마다 다시 만듭니다. 백엔드(backend/agent/modules.py)가 모듈 2에 넘기기 전에 하는 일과 같은 규칙입니다.
+ *  · 충돌 판정 · 선택이 끝난 카드(views.records)만 남기고, 선택으로 다시 만든 카드는 그 단위의 View로 넣습니다. (view_input_of)
+ *  · 역할 단위(분모 · 조건)는 맨 뒤에 모여 있고 본 질문이 남을 때만 모듈 2에서 뺍니다. (split_roles_linked)
+ *  · 모듈 2는 단위마다 순위(rank) 숫자가 가장 작은 View 하나만 씁니다. 하위 질문이 있으면 main 단위는 쓰지 않습니다.
+ */
+function module2Units(r: D) {
+  const vs = r.views ?? {};
+  const keep = Array.isArray(vs.records) ? new Set(list(vs.records).map((record) => record.id)) : null;
+  const vb = vs.view_bundle ?? r.analysis?.view_bundle ?? {};
+  const subs = list(vb.sub_questions);
+  const roleOf = (index: number) => { const filter = list(vb.sub_filters)[index]; return filter && typeof filter === 'object' ? filter['역할'] : undefined; };
+  const roleIdx = subs.map((_, index) => index).filter((index) => roleOf(index));
+  const split = roleIdx.length > 0 && roleIdx.length < subs.length && roleIdx.every((index) => index >= subs.length - roleIdx.length);
+  const qid = vb.query_id ?? vs.query_id;
+  const roles = new Map<string, string>(split ? roleIdx.map((index): [string, string] => [`${qid}-${index + 1}`, String(roleOf(index))]) : []);
+  return list(vs.units).map((unit) => {
+    let views = list(unit.views);
+    if (keep && 'conflict' in unit) {
+      const have = new Set(views.map((view) => view.record?.id));
+      views = views.filter((view) => keep.has(view.record?.id));
+      for (const record of list(unit.selected?.records)) {
+        if (!have.has(record.id) && keep.has(record.id)) views.push({ record, notes: [], rank: record.match?.rank || 99, tbl_id: record.source?.tbl_id ?? '' });
+      }
+    }
+    const best: D | null = views.length ? views.reduce((top, view) => (view.rank < top.rank ? view : top)) : null;
+    const role = roles.get(unit.unit_id);
+    return { unit, views, best, role, skipped: !role && unit.unit_id === 'main' && subs.length > 0 };
+  });
+}
+
+type M2Unit = ReturnType<typeof module2Units>[number];
+
+const m2Note = (u: M2Unit) => (u.role ? `역할 단위(${u.role}) → 모듈 2에 넘기지 않고, 이 View를 모듈 3 계산 세트에 붙임` : u.skipped ? '하위 질문이 있어 모듈 2는 이 단위를 쓰지 않음' : u.views.length === 0 ? '남은 View 없음 → 모듈 2가 이 단위를 건너뜀' : u.views.length > 1 ? `${u.views.length}개 중 순위가 가장 높은 1개만 씀` : '');
+
+/** 모듈 2가 받은 View (입력). 단위마다 View를 펼치면 거르기 전 표 전체를 볼 수 있습니다. */
+function Module2Input({ r }: { r: D }) {
+  if (!r.views) return <Det title="입력: 모듈 2가 받은 View"><Empty>이 기록에는 검색 결과(views)가 없어 표시할 수 없습니다.</Empty></Det>;
+  const units = module2Units(r);
+  const given = units.filter((u) => !u.role);
+  const roleCount = units.length - given.length;
+  const bestIds = new Set<string>(units.flatMap((u) => (u.best ? [u.best.record?.id] : [])));
+  const recordIds = new Set<string>(list(r.modules?.records).map((record) => record.id));
+  // 다시 만든 목록이 백엔드가 실제로 넘긴 자료와 다르면 알립니다 (백엔드 규칙이 바뀐 경우).
+  const differs = recordIds.size > 0 && (recordIds.size !== bestIds.size || [...bestIds].some((id) => !recordIds.has(id)));
+  const mark = (u: M2Unit) => (u.role ? '✔ 모듈 3 계산 세트에 붙음' : u.skipped ? '(모듈 2는 안 씀)' : '✔ 모듈 2가 씀');
+  return (
+    <Det title={`입력: 모듈 2가 받은 View ${given.reduce((sum, u) => sum + u.views.length, 0)}개 (검색 단위 ${given.length}개${roleCount ? ` · 역할 단위 ${roleCount}개 제외` : ''})`}>
+      <p className="pd-small">② View 검색에서 충돌 판정과 선택이 끝나고 남은 View만 모듈 2로 넘어옵니다. 모듈 2는 검색 단위마다 순위 숫자가 가장 작은 View 하나만 쓰고(✔), 그 표를 아래 필터링 결과처럼 질문 조건으로 거릅니다. 여기 표는 거르기 전 원본입니다.</p>
+      {differs && <div className="pd-box">확인 필요: 여기서 다시 만든 목록이 모듈 3 입력(records)과 다릅니다. 백엔드 규칙이 바뀌었을 수 있으니 ② View 검색 칸과 함께 보세요.</div>}
+      <ObjTable
+        items={units.map((u) => ({ 단위: u.unit.unit_id, 질문: u.unit.query ?? '-', '남은 View': u.views.length, '쓰는 View': u.best ? <TableCell tbl={u.best.tbl_id} /> : '-', '행 수': u.best ? list(u.best.record?.table?.rows).length : '-', 비고: m2Note(u), drop: Boolean(u.role || u.skipped || !u.best) }))}
+        keys={['단위', '질문', '남은 View', '쓰는 View', '행 수', '비고']}
+        rowClass={(item) => (item.drop ? 'is-drop' : '')}
+      />
+      {units.map((u) => (
+        <StepBox key={u.unit.unit_id} title={`[${u.unit.unit_id}] ${u.unit.query ?? ''} — View ${u.views.length}개`}>
+          {m2Note(u) && <p className="pd-small">{m2Note(u)}</p>}
+          {u.views.length ? u.views.map((view, index) => <ViewCard key={`${view.record?.id ?? view.tbl_id}-${index}`} view={view} used={new Set(u.best ? [u.best.record?.id] : [])} mark={mark(u)} />) : <Empty>없음</Empty>}
+        </StepBox>
+      ))}
+    </Det>
+  );
+}
+
 /** 모듈 2가 하위 질문마다 View를 질문 조건(시점 · 지역 · 지표 …)으로 거른 결과. 백엔드 응답 modules.filtered_views */
 function FilteredViews({ items }: { items: D[] }) {
   if (items.length === 0) {
@@ -399,6 +464,7 @@ function Module2({ r }: { r: D }) {
       {list(m.chart_errors).length > 0 && <><h4>모듈 2 · 연결 알림</h4><ObjTable items={list(m.chart_errors)} keys={['node', 'chart_id', 'level', 'reason']} rowClass={(e) => (e.level === 'info' ? 'is-drop' : '')} /></>}
       <Mid>
         <p className="pd-small">{NO_TRACE}</p>
+        <Module2Input r={r} />
         <FilteredViews items={list(m.filtered_views)} />
         <Det title={`출력: 차트 요청 ChartRequest ${list(m.charts).length}개`}><ObjTable items={list(m.charts).map((c) => ({ chart_id: c.chart_id, sub_question_ids: c.sub_question_ids, chart_type: c.chart_type, fallback_chart: c.fallback_chart, measure: c.measure, requirements: c.requirements, view_ids: list(c.view_ids).map(shortId), reason: c.reason }))} /></Det>
         <Json title="모듈 2 출력 chart_plan" value={plan} />

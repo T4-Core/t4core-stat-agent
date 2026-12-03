@@ -15,9 +15,11 @@ from backend.agent.conversation import actions, progress, rules
 from backend.agent.conversation.plan_llm import Budget, classify_llm
 from backend.agent.conversation.state import promotable, turn_state_from
 from backend.agent.conversation.store import ContextStore, RedisStore, Snapshot, StoreError, body_hash, get_store
-from backend.agent.conversation.validate import validate
+from backend.agent.conversation.validate import (exclusion_not_applied, explain_codes, is_deterministic, unexplained,
+                                                 validate)
 from backend.schemas.chat import ChatResponse
-from backend.schemas.conversation import ChartRequestNorm, ConversationChatRequest, ConversationInfo, SlotChange, TurnPlan
+from backend.schemas.conversation import (ChartRequestNorm, ClarifyInfo, ConversationChatRequest, ConversationInfo,
+                                          SlotChange, TurnPlan)
 
 _UNSET = object()
 
@@ -86,8 +88,20 @@ def _route(ctx: actions.Ctx):
     if plan is not None and plan.rule == "P0":
         surf = {s: [x.text for x in parsed.surfaces if x.slot == s] for s in plan.changed_slots}
         return actions.continue_slot(ctx, {k: v.values for k, v in plan.changed_slots.items()}, surf), None
-    if plan is not None and validate(plan, parsed.residual, ctx.last_ok, q):
-        plan = None
+    if plan is not None and plan.rule == "P1":          # 확인 대기 중 제외 표현 (KOS-65): 대기 질문의 상태에서만 뺀다
+        if plan.action == "CLARIFY":                     # 연산을 정할 수 없으면 대기 상태를 그대로 두고 확인
+            return actions.hold_pending(ctx, plan, plan.clarify.question), None
+        return actions.continue_pending_removal(ctx, plan, parsed), None
+    if plan is not None and plan.action == "CLARIFY" and plan.by == "rule":
+        return actions.clarify(ctx, plan, q), None        # 제외 표현의 연산을 정할 수 없음 → 조회 없이 확인 질문
+    if plan is not None:
+        errs = validate(plan, parsed.residual, ctx.last_ok, q, exclusions=parsed.exclusions)
+        if is_deterministic(errs):                       # 제거 대상 없음·빈 결과 등 — HCX 를 부르지 않고 이유를 알린다
+            plan = plan.model_copy(update={"action": "CLARIFY", "clarify": ClarifyInfo(
+                kind="choice", question=explain_codes(errs), reason=",".join(errs))})
+            return actions.clarify(ctx, plan, q), None
+        if errs:
+            plan = None
     if plan is None:
         if (axis := actions.axis_addition(ctx.last_ok, parsed)) is not None:
             completed, state = axis
@@ -97,10 +111,19 @@ def _route(ctx: actions.Ctx):
         if completed is not None:
             plan = TurnPlan(action="NEW", by="rule", reason="인구 구성비의 분류 축을 성별에서 연령으로 변경")
             return actions.new(ctx, plan, q, completed), None
-        plan, _ = classify_llm(q, ctx.last_ok, ctx.pending, lambda pl: validate(pl, parsed.residual, ctx.last_ok, q),
+        plan, _ = classify_llm(q, ctx.last_ok, ctx.pending,
+                               lambda pl: validate(pl, parsed.residual, ctx.last_ok, q, exclusions=parsed.exclusions),
                                ctx.budget, ctx.chat_fn)
         if plan.answers_pending and ctx.pending and ctx.pending.get("kind") == "slot" and plan.changed_slots:
-            return actions.continue_slot(ctx, {k: v.values for k, v in plan.changed_slots.items()}), None
+            if any(ch.op == "remove" for ch in plan.changed_slots.values()):
+                # remove 의 values 는 채울 값이 아니라 뺄 값이다. 모델이 낸 제거도 규칙(P1)과 같은 서버 대조를 거친다
+                return actions.continue_pending_removal(ctx, plan, parsed), None
+            if not unexplained(plan, parsed.residual):
+                return actions.continue_slot(ctx, {k: v.values for k, v in plan.changed_slots.items()}), None
+            # 새 지표 등 설명되지 않은 표현이 남으면 보충 답변이 아니다 — 대기 상태를 바꾸지 않고 판별 결과(plan.action)대로.
+            # 단, 확인된 제외 표현을 완성 질문에 반영하지 않은 NEW 는 제외를 잃으므로 실행하지 않고 확인한다
+            if plan.action == "NEW" and parsed.exclusions and exclusion_not_applied(plan.completed_question, parsed.exclusions):
+                return actions.hold_pending(ctx, plan, explain_codes(["UNEXPLAINED_TOKEN"])), None
     if plan.action == "REFILTER":
         return actions.refilter(ctx, plan, q), None
     if plan.action == "RECHART":

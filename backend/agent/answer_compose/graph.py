@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from backend.agent import switches
 from backend.agent.answer_compose import placeholder, template
-from backend.agent.answer_compose.caveats import build_caveats
+from backend.agent.answer_compose.caveats import hidden_notes, split_caveats
 from backend.agent.answer_compose.facts import Facts
 from backend.agent.answer_compose.tables import build_tables
 from backend.agent.answer_compose.write import ask, initial_messages, retry_messages, shown_tokens
@@ -33,7 +33,8 @@ from backend.schemas.answer import AnswerTable, Caveat, Method, Module6Output, M
 
 MAX_ATTEMPTS = 2            # HCX 는 처음 한 번 + 재시도 한 번
 NO_CALC_ANSWER = "계산된 결과가 없어 수치 답변을 만들 수 없습니다."
-# [NEW 12-02] 다른 LLM(switches.other_llm) 호출이 실패해 규칙 문장으로 답할 때 맨 앞에 붙이는 안내
+# [NEW 12-02] 대화 모델 호출이 실패해 규칙 문장으로 답할 때 맨 앞에 붙이는 안내
+# [CHANGED 12-03] HCX 를 부를 때도 붙인다 (이전: 다른 LLM 일 때만). 사용자 결정: AI 호출 실패는 보여야 한다
 LLM_FAILED = "답변 문장을 만드는 AI 호출에 실패해 기본 문장으로 안내해 드립니다."
 
 
@@ -83,7 +84,8 @@ class Module6Result(TypedDict, total=False):
 class Module6State(Module6Input, Module6Result, total=False):
     facts: Facts
     tables: list[AnswerTable]
-    caveats: list[Caveat]
+    caveats: list[Caveat]               # 사용자에게 보일 주의사항 (프롬프트 · 답변 · 출력)
+    hidden: list[Caveat]                # [NEW 12-03] 숨긴 주의사항 (출력 notes 에만)
     attempt: int
     messages: list[dict[str, str]]
     raw: Any
@@ -102,7 +104,8 @@ class Module6State(Module6Input, Module6Result, total=False):
 def build_tables_node(state: Module6State) -> dict:
     request = Module6Request.model_validate(state["request"])
     facts = Facts(request)
-    return {"request": request, "facts": facts, "tables": build_tables(facts), "caveats": build_caveats(facts),
+    shown, hidden = split_caveats(facts)          # [CHANGED 12-03] 보일 것 · 숨길 것 (caveats.py 머리말)
+    return {"request": request, "facts": facts, "tables": build_tables(facts), "caveats": shown, "hidden": hidden,
             "attempt": 0, "attempts": [], "problems": []}
 
 
@@ -140,8 +143,9 @@ def check_node(state: Module6State) -> dict:
 def template_node(state: Module6State) -> dict:
     facts = state["facts"]
     answer = template.compose(facts, state["caveats"])
-    if state.get("hcx_error") and switches.other_llm():
-        # [NEW 12-02] 다른 LLM 호출 자체가 실패해 규칙 문장으로 답한다 → 그 사실을 먼저 알린다 (검사에서 두 번 떨어진 경우는 호출 실패가 아니다)
+    if state.get("hcx_error"):
+        # [NEW 12-02] 대화 모델 호출 자체가 실패해 규칙 문장으로 답한다 → 그 사실을 먼저 알린다 (검사에서 두 번 떨어진 경우는 호출 실패가 아니다)
+        # [CHANGED 12-03] 이전: 다른 LLM 일 때만 (switches.other_llm). 이제 HCX 도
         answer = f"{LLM_FAILED}\n{answer}"
     return {"answer": answer, "method": "template", "used": [r.step_id for r in facts.ok_results]}
 
@@ -157,6 +161,7 @@ def assemble_node(state: Module6State) -> dict:
         method, used = "none", []
     attempts = state.get("attempts", [])
     notes = [f"{n}차 시도 실패: {'; '.join(a.problems)}" for n, a in enumerate(attempts, 1) if a.problems]
+    notes += hidden_notes(state.get("hidden") or [])          # [NEW 12-03] 숨긴 주의사항 (관리자 화면 · QA 용)
     output = Module6Output(query_id=request.query_bundle.query_id, answer=answer, insufficient=not facts.ok_results,
                            method=method, tables=state["tables"], caveats=caveats, used_step_ids=used, notes=notes)
     return {"output": output, "trace": Module6Trace(attempts=attempts, output=output)}

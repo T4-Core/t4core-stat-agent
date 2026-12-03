@@ -12,14 +12,25 @@ from __future__ import annotations
 import re
 
 from backend.agent.conversation.rules import parse
+from backend.agent.conversation.values import normalize_value
 from backend.schemas.conversation import SlotChange
 
 JOIN_RE = r"(?:\s*(?:,|·|와|과|랑|이랑|및|그리고)\s*)"
+_JOIN_BEFORE = re.compile(r"(?:\s*(?:,|·|와|과|랑|이랑|및|그리고)\s*)$")
 
 
 def _norm_val(slot, v):
-    v = str(v).strip()
-    return v.removesuffix("년") if slot == "시점" else v
+    return normalize_value(slot, v)
+
+
+def _drop(text: str, start: int, end: int) -> str:
+    """표면 하나를 지우고 인접 접속어를 정리한다 (부산, 인천 − 부산 → 인천 / 부산과 인천 − 인천 → 부산)"""
+    m = re.match(JOIN_RE, text[end:])
+    if m:
+        end += m.end()
+    elif (b := _JOIN_BEFORE.search(text[:start])):
+        start = b.start()
+    return text[:start] + text[end:]
 
 
 def _short(slot, value, surface=None):
@@ -44,10 +55,22 @@ def _measure_pos(text, raw_slots) -> int | None:
     return None
 
 
-def compose_question(prev: str, changes: dict[str, SlotChange], raw_slots: dict | None = None) -> str | None:
-    """표면을 찾지 못하면 None (HCX 경로)"""
+def compose_question(prev: str, changes: dict[str, SlotChange], raw_slots: dict | None = None,
+                     final: dict[str, list[str]] | None = None) -> str | None:
+    """표면을 찾지 못하면 None (HCX 경로).
+    final = 상태 갱신(refilter_state) 뒤 확정한 슬롯별 남은 값. remove 는 이 값에 없는 표면을 지운다 (KOS-65)"""
     text = prev
     for slot, ch in changes.items():
+        if ch.op == "remove":
+            keep = {_norm_val(slot, v) for v in final[slot]} if final and slot in final else None
+            gone = {_norm_val(slot, v) for v in ch.values}
+            victims = [s for s in parse(text).surfaces if s.slot == slot
+                       and ((_norm_val(slot, s.value) not in keep) if keep is not None else (_norm_val(slot, s.value) in gone))]
+            if not victims:
+                return None
+            for s in sorted(victims, key=lambda s: -s.start):
+                text = _drop(text, s.start, s.end)
+            continue
         news = [_short(slot, v, ch.surfaces[i] if i < len(ch.surfaces) else None) for i, v in enumerate(ch.values)]
         ss = [s for s in parse(text).surfaces if s.slot == slot]
         if ss:

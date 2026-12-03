@@ -130,15 +130,18 @@ def _missing(*requested, slot="지표"):
 
 def test_derived_indicator_missing_is_not_a_caveat_but_real_missing_indicator_is():
     """'혼인건수 증감률' 은 모듈 3 이 계산하는 값이라 표에 없는 것이 당연하다. 실제 HCX 가 이 주의사항을 보고 '증감률 정보는 제공되지 않았다'고 덧붙였다"""
-    from backend.agent.answer_compose.caveats import build_caveats
+    """[CHANGED 12-03] 실제 지표의 '없음' 도 사용자 · HCX 에게는 보이지 않고 숨긴 주의사항으로 간다
+    (지표 대응은 모듈 3 이 '요청한 ○○ 자료를 찾지 못했어요' 같은 보류 · 대체 사유로 알린다). 계산해서 만드는 값의 '없음' 은 숨긴 쪽에도 남기지 않는다"""
+    from backend.agent.answer_compose.caveats import build_caveats, split_caveats
     notes = [_missing("혼인건수 증감률"), _missing("출생아수 추이", "사망자수 증가율"),           # 계산해서 만드는 값 → 뺀다
-             _missing("고령인구비율"), _missing("혼인건수", "혼인건수 증감률"),                 # 실제 지표가 없음 → 남긴다
-             _missing("남자", slot="성별")]                                                  # 지표 슬롯이 아님 → 남긴다
+             _missing("고령인구비율"), _missing("혼인건수", "혼인건수 증감률"),                 # 실제 지표가 없음 → 숨긴다
+             _missing("남자", slot="성별")]                                                  # 지표 슬롯이 아님 → 보인다
     f = Facts(request(records=[view(notes=notes)]))
-    texts = [c.text for c in build_caveats(f)]
-    assert texts == ["View 조건 지표 ['고령인구비율'] 없음", "View 조건 지표 ['혼인건수', '혼인건수 증감률'] 없음", "View 조건 성별 ['남자'] 없음"]
+    shown, hidden = split_caveats(f)
+    assert [c.text for c in shown] == ["View 조건 성별 ['남자'] 없음"]
+    assert [c.text for c in hidden] == ["View 조건 지표 ['고령인구비율'] 없음", "View 조건 지표 ['혼인건수', '혼인건수 증감률'] 없음"]
     prompt = build_prompt(f, build_caveats(f))
-    assert "['혼인건수 증감률'] 없음" not in prompt and "['혼인건수', '혼인건수 증감률'] 없음" in prompt      # HCX 에게도 보이지 않는다
+    assert "지표" not in prompt.split("[주의사항]", 1)[1]                                     # HCX 에게도 보이지 않는다
 
 
 # ── 단위 중복: HCX 가 '{a1}명' 이라고 써서 '6,092,672명명' 이 되던 문제 ─────────

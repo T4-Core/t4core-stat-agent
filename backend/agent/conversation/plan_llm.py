@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 
 from backend.agent.conversation.chart_norm import normalize, phrase_of
+from backend.agent.conversation.validate import explain_codes, is_deterministic
 from backend.schemas.conversation import ChartRequestNorm, ClarifyInfo, SlotChange, TurnPlan
 
 MAX_CALLS = 2
@@ -16,7 +17,8 @@ MAX_PROMPT_CHARS = 6000
 
 SYSTEM = """너는 통계 질의 대화의 턴 판별기다. 이번 사용자 메시지가 직전 질문과 어떤 관계인지 하나의 action 으로 고른다.
 - NEW: 다른 통계(지표·대상)를 묻거나 이전 질문과 무관하다
-- REFILTER: 측정은 그대로이고 조건(시점·지역·성별·연령·국적·조건)만 바뀐다. op 는 add(도·랑·까지) 또는 replace(만·은·대신)
+- REFILTER: 측정은 그대로이고 조건(시점·지역·성별·연령·국적·조건)만 바뀐다. op 는 add(도·랑·까지) · replace(만·은) · remove(빼고·제외하고)
+  'X 빼고'는 remove [X], 'X 말고 Y'·'X 대신 Y'는 replace [Y] (X 는 값에 넣지 않는다). 현재 조건에 없는 값을 remove 하지 않는다
 - RECHART: 같은 자료로 차트 유형만 바꾼다. chart.target 은 내부 코드(pie·bar·line·stacked_bar·area·scatter 등)
   메시지에 차트 이름(원·막대·꺾은선·누적 막대 등)이 있을 때만 RECHART 다. '나눠서 보여줘'·'X별로'는 차트 요청이 아니다
 - CLARIFY: 위 중 하나로 정할 수 없다. clarify.question 에 물을 문장, kind 는 choice
@@ -27,7 +29,7 @@ NEW도 이전 질문의 후속일 수 있다. NEW이면 completed_question에 �
 시점은 이전 상태의 확정 연도를 사용한다. 무관한 새 질문에는 이전 조건·대상을 붙이지 않는다. 의미가 불명확하면 CLARIFY한다.
 확인 중인 질문이 있으면 이번 메시지가 그 답인지 answers_pending 에 적는다.
 JSON 만 출력한다:
-{"action": "...", "changed_slots": {"슬롯": {"op": "add|replace", "values": ["값"]}}, "chart": {"target": "코드", "removed": ["코드"]} | null,
+{"action": "...", "changed_slots": {"슬롯": {"op": "add|replace|remove", "values": ["값"]}}, "chart": {"target": "코드", "removed": ["코드"]} | null,
  "completed_question": "NEW일 때 완성 질문, 그 외 null", "answers_pending": false, "clarify": {"kind": "choice", "question": "...", "options": [{"id": "...", "label": "..."}]} | null, "reason": "짧게"}"""
 
 FEW_SHOT = [
@@ -37,6 +39,8 @@ FEW_SHOT = [
      "completed_question": "2025년 서울 연령별 성별 인구 비율"}),
     ("2023년 부산 출생아 수", "광주는?", {"action": "REFILTER", "changed_slots": {"지역": {"op": "replace", "values": ["광주광역시"]}}}),
     ("2023년 부산 출생아 수", "울산도 같이", {"action": "REFILTER", "changed_slots": {"지역": {"op": "add", "values": ["울산광역시"]}}}),
+    ("2023년 대전 광주 울산 출생아 수", "광주 빼고", {"action": "REFILTER", "changed_slots": {"지역": {"op": "remove", "values": ["광주광역시"]}}}),
+    ("2022년 대전 광주 출생아 수", "대전 말고 광주만", {"action": "REFILTER", "changed_slots": {"지역": {"op": "replace", "values": ["광주광역시"]}}}),
     ("2022년 전국 혼인 건수", "이혼 건수는?", {"action": "NEW", "changed_slots": {}}),
     ("2021년 경기 1인가구 수", "꺾은선으로 바꿔", {"action": "RECHART", "chart": {"target": "line", "removed": []}}),
     ("2021년 경기 1인가구 수", "막대 말고 원으로", {"action": "RECHART", "chart": {"target": "pie", "removed": ["bar"]}}),
@@ -93,6 +97,10 @@ def build_messages(question, last_ok, pending, errors=None):
     return msgs
 
 
+class PlanFormatError(ValueError):
+    """판별 출력의 형식 오류 — 메시지가 그대로 검증 오류 코드(BAD_OP:<op> 등)가 된다"""
+
+
 def to_plan(out: dict) -> TurnPlan:
     if not isinstance(out, dict):
         raise ValueError("판별 출력이 JSON 객체가 아님")
@@ -102,9 +110,13 @@ def to_plan(out: dict) -> TurnPlan:
         phrase = phrase_of(ch["target"])
         chart = ChartRequestNorm(target=ch["target"], removed=[c for c in ch.get("removed") or [] if c],
                                  phrase=phrase or str(ch["target"]))
-    slots = {k: SlotChange(op=v.get("op") if v.get("op") in ("add", "replace") else "replace",
-                           values=[str(x) for x in v.get("values") or []])
-             for k, v in (out.get("changed_slots") or {}).items() if isinstance(v, dict)}
+    slots = {}
+    for k, v in (out.get("changed_slots") or {}).items():
+        if not isinstance(v, dict):
+            continue
+        if v.get("op") not in ("add", "replace", "remove"):
+            raise PlanFormatError(f"BAD_OP:{v.get('op')}")        # 알 수 없는 op 를 replace 로 바꿔 읽지 않는다
+        slots[k] = SlotChange(op=v["op"], values=[str(x) for x in v.get("values") or []])
     cl = out.get("clarify") or None
     clarify = ClarifyInfo(kind="choice", question=cl.get("question") or "어떻게 이어갈까요?",
                           options=[o for o in cl.get("options") or [] if isinstance(o, dict)]) if cl else None
@@ -125,12 +137,20 @@ def classify_llm(question, last_ok, pending, check, budget: Budget, chat_fn=None
             plan = to_plan(chat_fn(build_messages(question, last_ok, pending, errors), schema=None, max_tokens=800))
             if plan.chart is None and plan.action == "RECHART":
                 plan.chart = normalize(question)
+        except PlanFormatError as e:
+            errors = [str(e)]                                    # BAD_OP:<op> — 오류 코드를 붙여 재요청
+            continue
         except Exception as e:  # noqa: BLE001 (HcxError · 형식 오류 → 실패 코드로)
             errors = [f"FORMAT:{e.__class__.__name__}"]
             continue
         errors = check(plan)
         if not errors:
             return plan, []
+        if is_deterministic(errors):
+            break                                                # 같은 입력이면 같은 오류 — 재요청하지 않고 바로 알린다
+    if is_deterministic(errors):
+        return TurnPlan(action="CLARIFY", by="fallback", reason=f"제거 불가: {errors}",
+                        clarify=ClarifyInfo(kind="choice", question=explain_codes(errors), reason=",".join(errors))), errors
     return TurnPlan(action="CLARIFY", by="fallback", reason=f"판별 실패: {errors}", clarify=ClarifyInfo(
         kind="choice", question="질문을 어떻게 이어갈지 정하지 못했어요. 이전 질문에 조건을 바꿀까요, 새 질문으로 볼까요?",
         options=[{"id": "refilter", "label": "이전 질문에서 조건만 바꾸기"}, {"id": "new", "label": "새 질문으로 보기"}],
@@ -138,17 +158,19 @@ def classify_llm(question, last_ok, pending, check, budget: Budget, chat_fn=None
 
 
 COMPOSE_SYSTEM = """이전 질문의 문장을 그대로 두고 바뀐 조건만 반영한 완성 질문 한 문장을 만든다.
-분모 관계(…중 … 비율), '원값 그대로', 지수 환산 같은 표현은 바꾸지 않는다. JSON 만: {"question": "..."}"""
+분모 관계(…중 … 비율), '원값 그대로', 지수 환산 같은 표현은 바꾸지 않는다.
+op 가 remove 인 값은 질문에서 빼고, [확정 조건]이 있으면 그 슬롯에는 확정 값만 남긴다. JSON 만: {"question": "..."}"""
 
 
-def compose_llm(prev_completed, changes: dict, budget: Budget, chat_fn=None) -> str | None:
+def compose_llm(prev_completed, changes: dict, budget: Budget, chat_fn=None, final: dict | None = None) -> str | None:
     if not budget.take():
         return None
     from backend.rag.query_analyzer.slots import wrap_question
     chat_fn = chat_fn or _default_chat
     ch = {k: {"op": v.op, "values": v.values} for k, v in changes.items()}
     msgs = [{"role": "system", "content": COMPOSE_SYSTEM},
-            {"role": "user", "content": f"[이전 질문] {wrap_question(prev_completed)}\n[바뀐 조건] {json.dumps(ch, ensure_ascii=False)}"}]
+            {"role": "user", "content": f"[이전 질문] {wrap_question(prev_completed)}\n[바뀐 조건] {json.dumps(ch, ensure_ascii=False)}"
+                                + (f"\n[확정 조건] {json.dumps(final, ensure_ascii=False)}" if final else "")}]
     try:
         out = chat_fn(msgs, schema=None, max_tokens=300)
         return str((out or {}).get("question") or "").strip() or None

@@ -378,6 +378,19 @@ def _note_compare(state: QAState) -> dict:
             "retries": [{**rec, "result": "passed" if not hits2 else "failed", "kept": kept}]}
 
 
+# ── [NEW 12-03] 결과 판정 (모듈 5 · 6 앞) ───────────────────────────
+def review(state: QAState, config: RunnableConfig) -> dict:
+    """answer_compose/review.py — 같은 자료인데 '찾지 못했어요' 로 참고 표시된 결과를 풀고(보류 기록 · 사유 문장 · 차트 제목 '(참고)'),
+    질문과 무관한 결과를 답변에서 뺀다. 차트 제목도 고쳐야 해서 두 갈래가 갈리기 전에 한다 (modules.run_modules 와 같은 자리).
+    판정이 실패하면 모듈 3 출력을 그대로 넘긴다 (run_review 가 예외를 잡는다)"""
+    from backend.agent.answer_compose.review import run_review
+    chat, _ = _cfg(config)
+    req3 = state.get("req3")
+    charts = req3.charts if req3 is not None else state.get("charts")
+    m3, rv = run_review(state["bundle"], state["m3"], charts=charts, chat=chat, records=state.get("records"))
+    return {"m3": m3, "review_dropped": list(rv.dropped), "notes": list(rv.notes)}
+
+
 # ── 모듈 5 (병렬 갈래 1) ─────────────────────────────────────────
 def draw(state: QAState, config: RunnableConfig) -> dict:
     """modules._draw 와 같은 결과 (drawn[]) + M5-out 검사. 틀린 차트는 failed 로, 전체가 틀리면 차트 없이 (답변은 계속)"""
@@ -426,8 +439,10 @@ def build_m6(state: QAState) -> dict:
     """모듈 3 출력 → Module6Request (run_modules 와 같은 값) + M6-in 검사. 틀리면 답변 없이 (차트는 계속)"""
     from backend.schemas.answer import Module6Request
     m3 = state["m3"]
+    dropped = set(state.get("review_dropped") or [])           # [NEW 12-03] 결과 판정이 무관으로 뺀 계산
     try:
-        req6 = Module6Request(query_bundle=state["bundle"], records=state["records"], calc_results=m3.calc_results,
+        req6 = Module6Request(query_bundle=state["bundle"], records=state["records"],
+                              calc_results=[r for r in m3.calc_results if r.step_id not in dropped],
                               displays=m3.displays, answer_steps=m3.chart_plan.answer_steps,
                               plan_warnings=m3.chart_plan.warnings, withheld=m3.chart_plan.withheld,
                               role_links=state.get("role_links") or [], max_rows=state.get("max_rows", 50))
@@ -544,9 +559,10 @@ def route_m3(state: QAState) -> str:
     return {"retry": "module3", "fail": "finalize"}.get(_route(state, M3), "check_notes")
 
 
-def route_notes(state: QAState):
-    """메모 재시도면 모듈 3 으로, 아니면 모듈 5 · 6 을 동시에 (서로를 읽지 않는다)"""
-    return "module3" if _route(state, "notes") == "retry" else ["draw", "answer"]
+def route_notes(state: QAState) -> str:
+    """메모 재시도면 모듈 3 으로, 아니면 결과 판정(review) → 모듈 5 · 6 을 동시에 (서로를 읽지 않는다)
+    [CHANGED 12-03] 이전: 바로 ['draw', 'answer']"""
+    return "module3" if _route(state, "notes") == "retry" else "review"
 
 
 # 모듈 6 갈래 서브그래프 안의 분기 (END = 갈래 끝 → 부모의 finalize 에서 모듈 5 갈래와 만난다)

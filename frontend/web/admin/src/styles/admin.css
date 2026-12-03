@@ -370,6 +370,62 @@ a.adm-logo:focus-visible { outline: 2px solid var(--primary-700); outline-offset
 .adm-issue-more li small { flex: none; color: var(--text-500); font-size: 11px; }
 .adm-issue-more p { color: var(--text-500); font-size: 11px; }
 .adm-issue-empty { padding: 28px 16px; color: var(--text-500); font-size: 13px; text-align: center; }
+/* 날짜별 오류·경고 비율 (그날 실행 쿼리 = 100%). 오류 #c81e1e · 경고 #f97316 (색각이상 구분 검사 통과, 주황은 대비가 낮아 표 보기를 함께 둠) · 나머지는 옅은 회색 */
+.adm-daily header { align-items: center; justify-content: flex-start; gap: 4px 14px; }
+.adm-daily header small { color: var(--text-500); font-size: 11.5px; }
+.adm-daily .is-error { background: #c81e1e; }
+.adm-daily .is-warn { background: #f97316; }
+.adm-daily .is-rest { background: #d5dedb; }
+.adm-daily .is-line { background: var(--text-850); }
+/* 꺾은선(오류+경고 비율): 진한 선 + 흰 테두리로 막대 위에서도 보이게, 점은 선보다 위, 설명 상자는 점보다 위 */
+.adm-daily-line { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.adm-daily-line path { fill: none; stroke: var(--text-850); stroke-width: 2px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.adm-daily-line path.is-casing { stroke: #fff; stroke-width: 5px; }
+.adm-daily-dot { position: absolute; left: 50%; z-index: 2; width: 8px; height: 8px; background: var(--text-850); border-radius: 50%; box-shadow: 0 0 0 2px #fff; transform: translate(-50%, 50%); pointer-events: none; }
+.adm-daily-col:hover .adm-daily-dot, .adm-daily-col:focus-visible .adm-daily-dot { width: 10px; height: 10px; }
+.adm-legend { display: flex; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.adm-legend li { display: flex; align-items: center; gap: 5px; color: var(--text-700); font-size: 12px; font-weight: 500; }
+.adm-legend i { width: 10px; height: 10px; border-radius: 3px; }
+.adm-legend i.is-line { position: relative; width: 18px; height: 2px; border-radius: 1px; }
+.adm-legend i.is-line::after { position: absolute; top: 50%; left: 50%; width: 7px; height: 7px; background: inherit; border-radius: 50%; content: ''; transform: translate(-50%, -50%); }
+.adm-daily-switch { padding: 4px 10px; color: var(--text-700); background: #fff; border: 1px solid var(--line-300); border-radius: 8px; font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+.adm-daily-switch:hover { background: var(--surface-100); }
+.adm-daily-switch:focus-visible { outline: 2px solid var(--primary-700); outline-offset: 1px; }
+.adm-daily-chart { padding: 12px 0 0 44px; }
+.adm-daily-plot { position: relative; height: 150px; }
+.adm-daily-tick { position: absolute; right: 0; left: 0; border-top: 1px solid var(--line-200); }
+.adm-daily-tick b { position: absolute; top: -8px; right: calc(100% + 8px); color: var(--text-500); font-size: 10.5px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.adm-daily-cols { position: absolute; inset: 0; display: flex; }
+.adm-daily-col { position: relative; display: flex; flex: 1 1 0; flex-direction: column; align-items: center; justify-content: flex-end; min-width: 0; border-radius: 6px 6px 0 0; outline: none; }
+.adm-daily-col:hover, .adm-daily-col:focus-visible { background: rgb(31 42 39 / 4%); }
+.adm-daily-col:focus-visible { box-shadow: inset 0 0 0 2px var(--primary-700); }
+.adm-daily-stack { display: flex; flex-direction: column-reverse; gap: 2px; width: min(24px, 64%); height: 100%; overflow: hidden; border-radius: 4px 4px 0 0; }
+.adm-daily-stack i { flex-basis: 0; min-height: 2px; }
+.adm-daily-tip { position: absolute; top: 0; z-index: 5; display: none; flex-direction: column; gap: 3px; min-width: 170px; padding: 8px 11px; color: var(--text-700); background: #fff; border: 1px solid var(--line-200); border-radius: 10px; box-shadow: 0 6px 18px rgb(31 42 39 / 12%); font-size: 11.5px; white-space: nowrap; pointer-events: none; }
+.adm-daily-tip.is-right { left: calc(50% + 18px); }
+.adm-daily-tip.is-left { right: calc(50% + 18px); }
+.adm-daily-col:hover .adm-daily-tip, .adm-daily-col:focus-visible .adm-daily-tip { display: flex; }
+.adm-daily-tip strong { color: var(--text-900); font-size: 12px; font-weight: 700; }
+.adm-daily-tip span { display: flex; align-items: center; gap: 6px; }
+.adm-daily-tip i { width: 10px; height: 3px; border-radius: 2px; }
+.adm-daily-tip b { margin-left: auto; padding-left: 14px; color: var(--text-900); font-variant-numeric: tabular-nums; }
+.adm-daily-tip em { min-width: 40px; color: var(--text-500); font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+.adm-daily-tip .is-total { padding-bottom: 4px; border-bottom: 1px solid var(--line-100); }
+.adm-daily-tip small { color: var(--text-500); font-size: 11px; }
+.adm-daily-empty { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--text-500); font-size: 12.5px; pointer-events: none; }
+.adm-daily-axis { display: flex; height: 16px; margin-top: 5px; }
+.adm-daily-axis span { position: relative; flex: 1 1 0; min-width: 0; }
+.adm-daily-axis b { position: absolute; left: 50%; color: var(--text-500); font-size: 10.5px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; transform: translateX(-50%); }
+.adm-daily-axis small { position: absolute; top: 15px; left: 50%; color: var(--text-500); font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; transform: translateX(-50%); }
+.adm-daily.is-week .adm-daily-axis { height: 30px; }
+.adm-daily.is-week .adm-daily-table { height: 197px; }
+.adm-daily-table { height: 183px; overflow-y: auto; }
+.adm-daily-table table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.adm-daily-table th, .adm-daily-table td { padding: 5px 12px; text-align: right; border-bottom: 1px solid var(--line-100); font-variant-numeric: tabular-nums; }
+.adm-daily-table thead th { position: sticky; top: 0; color: var(--text-500); background: #f7faf9; font-size: 10.5px; font-weight: 700; }
+.adm-daily-table th:first-child { text-align: left; }
+.adm-daily-table tbody th { color: var(--text-850); font-weight: 500; }
+.adm-daily-table td { color: var(--text-700); }
 @media (max-width: 1240px) {
   .adm-report-summary { grid-template-columns: minmax(0, 1fr); }
   .adm-browser { grid-template-columns: 210px minmax(0, 1fr); }
