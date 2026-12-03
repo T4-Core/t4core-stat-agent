@@ -29,7 +29,7 @@ from pydantic import BaseModel, ValidationError
 
 log = logging.getLogger(__name__)
 
-근데 
+
 class LLMBudgetExceeded(Exception):
     pass
 
