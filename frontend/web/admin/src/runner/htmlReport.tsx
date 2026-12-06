@@ -44,7 +44,9 @@ async function chartImage(figure: PlotlyFigure, chartType?: string): Promise<str
     for (let tries = 0; tries < 100; tries += 1) {
       if (host.querySelector('.chart-failed')) return null;
       const plot = host.querySelector<HTMLElement>('.plotly-chart');
-      if (plot && (plot as any)._fullLayout && plot.querySelector('.main-svg')) {
+      // [CHANGED 12-04] 다 그린 뒤에 뜹니다 (지도는 바탕 파일을 받는 동안 그림 틀만 먼저 생기고, 못 받으면 칸 지도로 다시 그립니다)
+      // 이전: 그림 틀(.main-svg)이 생기자마자 떴습니다
+      if (plot?.dataset.ready === 'true') {
         const { default: Plotly } = await import('plotly.js-dist-min');
         const toImage = (Plotly as unknown as { toImage: (element: HTMLElement, options: Record<string, unknown>) => Promise<string> }).toImage;
         return await toImage(plot, { format: 'svg', width: CHART_WIDTH, height: CHART_HEIGHT });

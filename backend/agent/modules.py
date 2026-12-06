@@ -13,10 +13,13 @@
   · 역할 단위(분모·조건, query_analyzer/roles.py): 검색을 위한 단위이지 따로 답할 질문이 아니다.
     모듈 2·3 에 넘기는 질문에서는 빼고, 그 단위의 View 는 다른 모든 세트(view_ids)에 붙인다.
     모듈 3 은 세트 밖 View 를 분모로 쓰면 비중 계산을 보류하므로, 붙이지 않으면 분모 표를 찾아 놓고도 쓰지 못한다.
+  · [NEW 12-04] 같은 차트 합치기 (merge_same_charts): 결과 판정 뒤 · 모듈 5 앞에서, 그려질 내용이 똑같은 차트는 하나만 남긴다.
 """
+import copy
+import json
 from typing import Any, Callable
 
-from backend.schemas.chart import ChartRequest, Module3Output, Module3Request
+from backend.schemas.chart import ChartContent, ChartRequest, Module3Output, Module3Request
 from backend.schemas.query import QueryBundle, RoleLink
 from backend.schemas.record import Record
 
@@ -141,9 +144,102 @@ def filtered_views_summary(bundle, view_input: dict[str, Any], filtered_views=No
         return [{"note": f"필터링 결과를 만들지 못함: {e.__class__.__name__}: {str(e)[:150]}"}]
 
 
+# ── [NEW 12-04] 같은 차트 합치기 (결과 판정 뒤 · 모듈 5 앞) ──────────────────
+MERGE_TAG = "[같은 차트 합침]"
+
+
+def _cell_key(v):
+    """값 비교용 칸 값. 숫자는 정수 · 실수 구분 없이 (46 = 46.0), 목록 · dict 칸은 글자로 바꿔 비교한다"""
+    if v is None or isinstance(v, (bool, str)):
+        return v
+    if isinstance(v, (int, float)):
+        return round(float(v), 9)
+    return json.dumps(v, ensure_ascii=False, sort_keys=True, default=str)
+
+
+def _drawn_key(c: ChartContent) -> tuple:
+    """차트에 그려지는 것: 차트 종류 · 계산 종류 · 열 · 축 역할(encoding) · 모든 줄의 값 (줄 순서 포함).
+    제목 · 출처 번호(record_ids) · 경고 · 표시 옵션은 보지 않는다 — 두 하위 질문이 같은 표의 같은 줄을 각자 가져오면 출처 번호만 다르다"""
+    return (c.chart_type, c.measure, tuple(c.columns), tuple(sorted(c.encoding.items())),
+            tuple(tuple(_cell_key(v) for v in row) for row in c.rows))
+
+
+def _union(lists) -> list:
+    return list(dict.fromkeys(x for xs in lists for x in xs or []))
+
+
+def merge_same_charts(charts: list[ChartRequest], m3: Module3Output, plan: dict | None = None):
+    """[NEW 12-04] 그려질 내용이 똑같은 차트는 하나만 남긴다 → (charts, m3, 모듈 5 에 넘길 plan, 메모)
+    왜: 질의 분석이 한 질문을 하위 질문 둘로 나눴는데 두 하위 질문이 같은 표의 같은 줄을 가져오면
+        (예: '2025년에 경기도에서 아내가 죽고 재혼한 남자 중 75세 이상의 비율은?' → '…혼인건수' · '…재혼'),
+        모듈 2 가 하위 질문마다 차트를 만들어 똑같은 그래프가 두 번 나왔다.
+    합치는 조건: 모듈 2 가 계획한 차트끼리, 차트 종류 · 계산 종류 · 열 · 축 역할 · 모든 줄의 값이 같다 (제목 · 출처 번호는 보지 않는다).
+        비중 차트에 딸린 원래 수치 차트(options.source_of)가 있으면 그것까지 같아야 한다 (뺄 때 함께 뺀다).
+    합치지 않는 차트: 사용자가 차트를 지정한 요청(request) · 겹쳐 그리기(overlays)에 든 차트 · 2차 결과 차트(stage2)
+    남는 차트(앞의 것)가 뺀 차트의 하위 질문 · View · 모듈 2 경고를 함께 맡는다.
+    계산 결과(calc_results) · 보류 기록은 그대로 둔다 (답변 · 근거 표의 같은 줄은 모듈 6 tables.py 가 정리한다).
+    plan(모듈 2 출력)은 사본을 고쳐 모듈 5 에 넘긴다 — 응답의 chart_plan 은 모듈 2 가 낸 그대로 둔다 (관리자 화면 '모듈 2').
+    합칠 것이 없으면 받은 값을 그대로 돌려준다"""
+    asked = {c.chart_id: c for c in charts}
+    overlaid = {cid for o in (plan or {}).get("overlays") or [] for cid in o.get("charts") or []}
+    sources = {(c.options or {}).get("source_of"): c for c in m3.chart_contents if (c.options or {}).get("source_of")}
+    first: dict[tuple, str] = {}
+    into: dict[str, str] = {}                       # 뺄 차트 → 남길 차트
+    for c in m3.chart_contents:
+        cid, opts = c.chart_id, c.options or {}
+        req = asked.get(cid)
+        if req is None or req.request is not None or cid in overlaid or opts.get("stage2") or opts.get("source_of"):
+            continue
+        key = (_drawn_key(c), _drawn_key(sources[cid]) if cid in sources else None)
+        if key in first:
+            into[cid] = first[key]
+        else:
+            first[key] = cid
+    if not into:
+        return charts, m3, plan, []
+    group = {k: [k, *(d for d, kk in into.items() if kk == k)] for k in dict.fromkeys(into.values())}
+
+    def merged(k: str, attr: str) -> list:
+        return _union(getattr(asked[cid], attr) for cid in group[k])
+
+    new_charts = [c.model_copy(update={"sub_question_ids": merged(c.chart_id, "sub_question_ids"),
+                                       "view_ids": merged(c.chart_id, "view_ids"),
+                                       "m2_warnings": merged(c.chart_id, "m2_warnings")}) if c.chart_id in group else c
+                  for c in charts if c.chart_id not in into]
+    subs = {k: merged(k, "sub_question_ids") for k in group}
+    notes = [f"{MERGE_TAG} {d} → {k}: 차트 종류 · 값이 같아 하나만 그림 ({k} 가 하위 질문 {' · '.join(subs[k])} 를 함께 맡음)"
+             for d, k in into.items()]
+    out = m3.model_copy(deep=True)
+    out.chart_contents = [c for c in out.chart_contents
+                          if c.chart_id not in into and (c.options or {}).get("source_of") not in into]
+    out.chart_plan.plans = [p for p in out.chart_plan.plans if p.chart_id not in into]
+    for p in out.chart_plan.plans:
+        if p.chart_id in group:
+            p.sub_question_ids = list(subs[p.chart_id])
+    out.validation = {k: v for k, v in out.validation.items() if k not in into}
+    out.chart_plan.notes = [*out.chart_plan.notes, *notes]
+    draw_plan = plan
+    if plan is not None:
+        draw_plan = copy.deepcopy(plan)
+        by_id = {c.get("chart_id"): c for c in (plan.get("charts") or [])}
+        kept = []
+        for c in draw_plan.get("charts") or []:
+            cid = c.get("chart_id")
+            if cid in into:
+                continue
+            if cid in group:
+                members = [by_id[x] for x in group[cid] if x in by_id]
+                c["sub_question_ids"] = _union(m.get("sub_question_ids") for m in members)
+                c["view_ids"] = _union(m.get("view_ids") for m in members)
+                if any(m.get("warnings") for m in members):
+                    c["warnings"] = _union(m.get("warnings") for m in members)
+            kept.append(c)
+        draw_plan["charts"] = kept
+    return new_charts, out, draw_plan, notes
+
+
 def _figure_json(fig):
     try:
-        import json
         return json.loads(fig.to_json()) if fig is not None else None
     except Exception:  # noqa: BLE001
         return None
@@ -195,8 +291,12 @@ def run_modules(vs: dict[str, Any], use_llm_chart: bool = True, draw: bool = Tru
     from backend.agent.answer_compose.review import answer_results, run_review
     m3, review = run_review(bundle, m3, charts=charts, chat=chat, records=records)
     notes += review.notes
+    # [NEW 12-04] 그려질 내용이 똑같은 차트는 하나만 (QA 경로 qa_nodes.review 와 같은 자리 · 같은 함수).
+    #   응답의 charts 는 합친 것, chart_plan 은 모듈 2 가 낸 그대로 (모듈 5 에는 합친 사본을 넘긴다)
+    charts, m3, draw_plan, merged = merge_same_charts(charts, m3, d["chart_plan"])
+    notes += merged
     draw_errors: list[str] = []
-    drawn = _draw(d["chart_plan"], m3, notes, draw_errors) if draw and m3.chart_contents else []
+    drawn = _draw(draw_plan, m3, notes, draw_errors) if draw and m3.chart_contents else []
     # [NEW 11-20 KOS-41] 차트 지정 요청의 최종 결과와 안내 (QA 경로와 같은 함수). 모듈 6 은 차트 상태를 말하지 않는다
     from backend.agent.chart_notice import finalize_chart_request
     chart_status = finalize_chart_request(charts, m3, drawn, draw=draw, error=draw_errors[0] if draw_errors else None)

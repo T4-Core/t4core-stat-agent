@@ -29,6 +29,8 @@ class QAInput(TypedDict, total=False):
     max_rows: int
     decision: Any                       # 모듈 3 decision 고정 (주면 HCX 를 부르지 않고 재시도도 하지 않는다)
     analysis_notes: list                # 질의 분석 메모 (사전에 없는 지표 → A0 조기 종료)
+    pick_views: bool                    # [NEW 12-05] View 다시 고르기 (backend/agent/view_pick.py). 첫 질문 경로만 True · 멀티턴은 넘기지 않음
+    trust_item: bool                    # [NEW 12-06] 모듈 3 항목 신뢰 (LLM 이 고른 항목 그대로, planner.trust_picks). 첫 질문 경로만 True · 멀티턴은 넘기지 않음
 
 
 class QAResult(TypedDict, total=False):
@@ -56,6 +58,7 @@ class QAState(QAInput, QAResult, total=False):
     note_hits: list
     note_why: str
     review_dropped: list                # [NEW 12-03] 결과 판정(answer_compose/review.py)이 무관으로 뺀 step_id — 모듈 6 에 넘기지 않는다
+    draw_plan: dict                     # [NEW 12-04] 같은 차트를 합친 모듈 2 계획 사본 (모듈 5 입력). 합친 것이 없으면 없음 → plan
     # 모듈 5 · 6 (병렬)
     drawn: list
     render_error: str | None            # 모듈 5 예외 요약 (KOS-41: failed/exception)

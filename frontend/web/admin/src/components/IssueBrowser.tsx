@@ -1,23 +1,25 @@
-// 왼쪽 모듈 목록과 오른쪽 문제 목록. 같은 종류의 문제는 한 줄로 묶어 한 번에 해결 체크합니다.
+// 왼쪽 모듈 목록과 오른쪽 문제 목록. 문제는 쿼리 하나당 한 줄씩 모두 보여주고, 길면 목록 안에서 스크롤합니다.
+// 같은 유형(같은 문제 문장)의 줄은 붙어서 나옵니다. 해결 체크는 유형 단위로 저장되므로, 한 줄을 체크하면 같은 유형의 줄이 함께 체크됩니다.
 import { useState } from 'react';
-import { formatWhen, type ModuleStat, type ReportGroup } from '../adapters/report';
+import { formatWhen, type ModuleStat, type ReportGroup, type ReportQuery } from '../adapters/report';
 import type { ModuleKey } from '../adapters/issues';
 import { moduleStyle } from '../adapters/moduleColors';
 
 type View = 'all' | 'open' | 'resolved';
 const VIEWS: [View, string][] = [['all', '전체'], ['open', '미해결'], ['resolved', '해결']];
 
-function IssueRowItem({ group, saving, onToggle }: { group: ReportGroup; saving: boolean; onToggle: (group: ReportGroup) => void }) {
+type RowProps = { group: ReportGroup; item: ReportQuery; saving: boolean; onToggle: (group: ReportGroup) => void };
+
+/** 문제 한 줄 = 쿼리 하나에서 나온 한 유형의 문제 (그 쿼리를 가장 최근에 실행한 결과 기준) */
+function IssueRowItem({ group, item, saving, onToggle }: RowProps) {
   const [open, setOpen] = useState(false);
-  const latest = group.queries[0];
-  const { owners } = group;
-  const others = group.queries.length - 1;
+  const together = `같은 유형 ${group.count.toLocaleString()}건을 함께 해결 체크합니다.`;
 
   return (
     <li className={group.isResolved ? 'is-resolved' : ''}>
       <div className="adm-issue-row">
-        <label className="adm-check">
-          <input type="checkbox" checked={group.isResolved} disabled={saving} aria-label={`${group.message} 해결 체크`} onChange={() => onToggle(group)} />
+        <label className="adm-check" title={together}>
+          <input type="checkbox" checked={group.isResolved} disabled={saving} aria-label={`${group.message} 해결 체크. ${together}`} onChange={() => onToggle(group)} />
           <span aria-hidden="true" />
         </label>
         <span className={`adm-badge is-${group.severity === 'error' ? 'error' : 'warn'}`}>{group.severity === 'error' ? '오류' : '경고'}</span>
@@ -25,12 +27,12 @@ function IssueRowItem({ group, saving, onToggle }: { group: ReportGroup; saving:
           <span className="adm-issue-message">
             {group.message}
             {group.reoccurred && <em>재발생</em>}
-            <small>{group.count.toLocaleString()}건</small>
+            {item.occurrences > 1 && <small>{item.occurrences.toLocaleString()}건</small>}
           </span>
-          <span className="adm-issue-query">“ {latest.query} ”{others > 0 ? ` 외 ${others}개 쿼리` : ''}</span>
+          <span className="adm-issue-query" title={item.query}>“ {item.query} ”</span>
         </button>
-        <span className="adm-issue-cell" title={owners.join(', ')}>{owners[0]}{owners.length > 1 ? ` 외 ${owners.length - 1}` : ''}</span>
-        <span className="adm-issue-cell is-time">{formatWhen(latest.createdAt)}</span>
+        <span className="adm-issue-cell" title={item.owner}>{item.owner}</span>
+        <span className="adm-issue-cell is-time">{formatWhen(item.createdAt)}</span>
         <span className="adm-issue-cell is-resolver">{group.isResolved ? group.resolved_by_login ?? '-' : '-'}</span>
       </div>
       {open && (
@@ -38,17 +40,10 @@ function IssueRowItem({ group, saving, onToggle }: { group: ReportGroup; saving:
           <dl>
             <div><dt>검사 지점</dt><dd>{group.point || '-'}{group.kind ? ` · ${group.kind}` : ''}</dd></div>
             {group.path_pattern && <div><dt>위치</dt><dd>{group.path_pattern}</dd></div>}
+            <div><dt>같은 유형</dt><dd>{group.count.toLocaleString()}건 (쿼리 {group.queries.length.toLocaleString()}개)</dd></div>
+            {item.runCount > 1 && <div><dt>실행</dt><dd>이 쿼리를 {item.runCount}번 실행했고, 가장 최근 결과를 보여줍니다.</dd></div>}
             {group.reoccurred && <div><dt>재발생</dt><dd>{group.resolved_by_login ?? '팀원'}님이 해결 체크한 뒤 실행 {group.runs_after_resolved}회에서 다시 나왔습니다.</dd></div>}
           </dl>
-          <ul>
-            {group.queries.slice(0, 30).map((item) => (
-              <li key={item.runId}>
-                <span>“ {item.query} ”</span>
-                <small>{item.owner} · {formatWhen(item.createdAt)} · {item.occurrences}건{item.runCount > 1 ? ` · ${item.runCount}회 실행` : ''}</small>
-              </li>
-            ))}
-          </ul>
-          {group.queries.length > 30 && <p>최근 30개 쿼리만 표시합니다.</p>}
         </div>
       )}
     </li>
@@ -70,6 +65,8 @@ export function IssueBrowser({ modules, groups, selected, saving, onSelect, onTo
   const list = groups
     .filter((group) => group.module === current?.key)
     .filter((group) => (view === 'all' ? true : view === 'open' ? !group.isResolved : group.isResolved));
+  // 유형마다 쿼리별로 한 줄씩 펼칩니다. 유형 순서는 그대로, 유형 안에서는 최근 실행 순입니다.
+  const rows = list.flatMap((group) => group.queries.map((item) => ({ group, item })));
 
   return (
     <div className="adm-browser">
@@ -93,8 +90,8 @@ export function IssueBrowser({ modules, groups, selected, saving, onSelect, onTo
         </header>
         <div className="adm-issue-scroll">
           <div className="adm-issue-columns"><span>해결</span><span>심각도</span><span>문제</span><span>실행자</span><span>시간</span><span>해결자</span></div>
-          {list.length > 0
-            ? <ul className="adm-issue-list">{list.map((group) => <IssueRowItem key={group.id} group={group} saving={saving.has(group.id)} onToggle={onToggle} />)}</ul>
+          {rows.length > 0
+            ? <ul className="adm-issue-list">{rows.map(({ group, item }) => <IssueRowItem key={`${group.id}:${item.runId}`} group={group} item={item} saving={saving.has(group.id)} onToggle={onToggle} />)}</ul>
             : <p className="adm-issue-empty">{view === 'resolved' ? '해결 체크한 문제가 없습니다.' : view === 'open' ? '남은 문제가 없습니다.' : '이 모듈에서 발견된 문제가 없습니다.'}</p>}
         </div>
       </section>

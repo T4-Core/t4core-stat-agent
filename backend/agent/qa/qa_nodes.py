@@ -216,9 +216,22 @@ def check_input(state: QAState) -> dict:
     return {**upd, "viewset": val}
 
 
-def prepare_m2(state: QAState) -> dict:
+def _pick_views(state: QAState, config: RunnableConfig | None, vs: dict, vb: dict, view_input: dict) -> tuple[dict, list]:
+    """[NEW 12-05] View 다시 고르기 (backend/agent/view_pick.py) — pick_views=True 로 부른 경로(첫 질문)에서만.
+    충돌 선택이 끝난 단위 · 이어 붙인 단위는 검색이 고른 것을 그대로 둔다. 검색 결과(viewset)는 바꾸지 않는다"""
+    from backend.agent import switches
+    if not (state.get("pick_views") and switches.USE_VIEW_PICK):
+        return view_input, []
+    from backend.agent.view_pick import pick_views
+    chat, _ = _cfg(config)
+    skip = {u.get("unit_id") for u in vs.get("units") or [] if u.get("selected") or u.get("stitched")}
+    return pick_views(view_input, vb.get("original") or "", vb.get("sub_questions"), skip, chat=chat)
+
+
+def prepare_m2(state: QAState, config: RunnableConfig = None) -> dict:
     """ViewSet → 모듈 2 입력 (run_modules 와 같은 변환: view_input_of · split_roles_linked) + M2-in 검사
-    role_links: 질문에서 뺀 역할 단위(분모·조건)가 어느 본 질문을 지원하는지 — 모듈 3 · 6 에 그대로 넘긴다 (KOS-26)"""
+    role_links: 질문에서 뺀 역할 단위(분모·조건)가 어느 본 질문을 지원하는지 — 모듈 3 · 6 에 그대로 넘긴다 (KOS-26)
+    [NEW 12-05] pick_views=True 면 view_input_of 바로 뒤에서 View 순서를 다시 고른다 (모듈 2 · 3 · 5 · 6 이 모두 이 입력을 쓴다)"""
     from backend.agent.modules import split_roles_linked, view_input_of
     from backend.schemas.query import QueryBundle
     vs = state["viewset"]
@@ -226,9 +239,12 @@ def prepare_m2(state: QAState) -> dict:
     vb.setdefault("query_id", vs.get("query_id"))
     vb.setdefault("original", vs.get("original") or "")
     all_sub_ids = {f"{vb.get('query_id')}-{i}" for i in range(1, len(vb.get("sub_questions") or []) + 1)}
-    vb, view_input, role_views, role_links = split_roles_linked(vb, view_input_of(vs))
+    view_input, pick_notes = _pick_views(state, config, vs, vb, view_input_of(vs))
+    vb, view_input, role_views, role_links = split_roles_linked(vb, view_input)
     kept_sub_ids = {f"{vb.get('query_id')}-{i}" for i in range(1, len(vb.get("sub_questions") or []) + 1)}
     upd, val = judge(state, "M2-in", lambda v: v, lambda v: v, False, value={"query_bundle": vb, "view_input": view_input})
+    if pick_notes:
+        _add(upd, notes=pick_notes)
     if upd["routes"]["M2-in"] != "ok":
         return {**upd, "stopped_at": "M2-in"}
     return {**upd, "bundle": QueryBundle.model_validate(val["query_bundle"]), "view_input": val["view_input"],
@@ -314,9 +330,17 @@ def adapt(state: QAState) -> dict:
 
 
 # ── 모듈 3 (+ 메모 재시도) ───────────────────────────────────────
+def _trust_item(state: QAState) -> dict:
+    """[NEW 12-06] 모듈 3 항목 신뢰 — trust_item=True 로 부른 경로(첫 질문)이고 switches.TRUST_LLM_ITEM 이 켜져 있으면 {'trust_item': True}.
+    아니면 {} → 모듈 3 을 지금과 같은 인자로 부른다 (멀티턴 · 시험용으로 바꿔 끼운 모듈 함수는 이 인자를 모른다)"""
+    from backend.agent import switches
+    return {"trust_item": True} if state.get("trust_item") and switches.TRUST_LLM_ITEM else {}
+
+
 def module3(state: QAState, config: RunnableConfig) -> dict:
     chat, m = _cfg(config)
-    return _run(state, M3, lambda: m["module3"](state["req3"], decision=state.get("decision"), chat=chat))
+    kw = _trust_item(state)
+    return _run(state, M3, lambda: m["module3"](state["req3"], decision=state.get("decision"), chat=chat, **kw))
 
 
 def check_m3(state: QAState) -> dict:
@@ -382,13 +406,20 @@ def _note_compare(state: QAState) -> dict:
 def review(state: QAState, config: RunnableConfig) -> dict:
     """answer_compose/review.py — 같은 자료인데 '찾지 못했어요' 로 참고 표시된 결과를 풀고(보류 기록 · 사유 문장 · 차트 제목 '(참고)'),
     질문과 무관한 결과를 답변에서 뺀다. 차트 제목도 고쳐야 해서 두 갈래가 갈리기 전에 한다 (modules.run_modules 와 같은 자리).
-    판정이 실패하면 모듈 3 출력을 그대로 넘긴다 (run_review 가 예외를 잡는다)"""
+    판정이 실패하면 모듈 3 출력을 그대로 넘긴다 (run_review 가 예외를 잡는다)
+    [NEW 12-04] 판정 뒤 같은 차트 합치기 (modules.merge_same_charts — run_modules 와 같은 자리 · 같은 함수).
+      합쳤으면 응답의 charts(charts_dump)는 합친 것, 모듈 5 에는 합친 모듈 2 계획 사본(draw_plan). 응답의 chart_plan 은 모듈 2 그대로"""
     from backend.agent.answer_compose.review import run_review
+    from backend.agent.modules import merge_same_charts
     chat, _ = _cfg(config)
     req3 = state.get("req3")
     charts = req3.charts if req3 is not None else state.get("charts")
     m3, rv = run_review(state["bundle"], state["m3"], charts=charts, chat=chat, records=state.get("records"))
-    return {"m3": m3, "review_dropped": list(rv.dropped), "notes": list(rv.notes)}
+    merged_charts, m3, draw_plan, merged = merge_same_charts(list(charts or []), m3, state.get("plan"))
+    upd = {"m3": m3, "review_dropped": list(rv.dropped), "notes": [*rv.notes, *merged]}
+    if merged:
+        upd.update(charts=merged_charts, charts_dump=[c.model_dump(mode="json") for c in merged_charts], draw_plan=draw_plan)
+    return upd
 
 
 # ── 모듈 5 (병렬 갈래 1) ─────────────────────────────────────────
@@ -399,7 +430,7 @@ def draw(state: QAState, config: RunnableConfig) -> dict:
     if not (state.get("draw", True) and m3.chart_contents):
         return {"drawn": []}
     _, m = _cfg(config)
-    plan = state.get("plan")
+    plan = state.get("draw_plan") or state.get("plan")       # [NEW 12-04] 같은 차트를 합쳤으면 합친 사본 (review)
     try:
         out = m["module5"](chart_plan=plan or {"query_id": m3.query_id, "charts": []}, module3_output=m3, save=False)
     except Exception as e:  # noqa: BLE001  (그림이 실패해도 답변은 낸다 — modules._draw 와 같은 메모)

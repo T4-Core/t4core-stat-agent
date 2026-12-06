@@ -12,11 +12,12 @@
   fill          자리표시자 → 값
   check         풀 수 없는 자리표시자 · 자리표시자 밖 숫자 · 인용 누락 검사
   template      규칙 문장 (HCX 를 부르지 않는다)
-  assemble      Module6Output + 단계별 중간 결과(Module6Trace)
+  assemble      Module6Output + 단계별 중간 결과(Module6Trace). [NEW 12-05] '대신, … 보여드릴게요' 문장은 줄을 세 번 바꾼 아래에서 (break_before_instead)
 
   - HCX 호출 함수(chat)는 state 가 아니라 config["configurable"]["chat"] 로 받는다 (모듈 3 과 같은 방식).
   - 노드는 state 를 읽고 바뀐 키만 돌려주는 함수다. 그래프 밖에서도 그대로 부를 수 있다.
 """
+import re
 from typing import Any, Literal, TypedDict
 
 from langchain_core.runnables import RunnableConfig
@@ -36,6 +37,17 @@ NO_CALC_ANSWER = "계산된 결과가 없어 수치 답변을 만들 수 없습�
 # [NEW 12-02] 대화 모델 호출이 실패해 규칙 문장으로 답할 때 맨 앞에 붙이는 안내
 # [CHANGED 12-03] HCX 를 부를 때도 붙인다 (이전: 다른 LLM 일 때만). 사용자 결정: AI 호출 실패는 보여야 한다
 LLM_FAILED = "답변 문장을 만드는 AI 호출에 실패해 기본 문장으로 안내해 드립니다."
+# [NEW 12-05] 대신 보여 주는 자료의 안내 문장('대신, 요청하신 질문과 관련된 △△ 자료가 있어 보여드릴게요.')은 사유 문장
+#   ('요청한 ○○ 자료를 찾지 못했어요.')에 이어 쓰지 않고 줄을 세 번 바꾼 아래에서 시작한다 (사용자 요청: 엔터 세 번).
+#   이전: '…찾지 못했어요. 대신, … 보여드릴게요. 수치 문장' 이 한 문단으로 이어졌다.
+#   문장 첫머리의 '대신' 이고 같은 문장에 '보여드' 가 있을 때만 (사유와 안내가 한 문장이면 그대로)
+INSTEAD_GAP = "\n\n\n"
+_INSTEAD_START = re.compile(r"(?<=[.!?])\s+(?=대신[^.!?\n]{0,200}?보여\s*드)")
+
+
+def break_before_instead(answer: str) -> str:
+    """[NEW 12-05] '대신, … 보여드릴게요' 문장 앞의 띄어쓰기(줄바꿈 포함)를 INSTEAD_GAP 으로 바꾼다. 대화 모델 답변 · 규칙 문장 · 계산 결과 없음 답변 모두"""
+    return _INSTEAD_START.sub(INSTEAD_GAP, answer)
 
 
 def no_calc_answer(request: Module6Request) -> str:
@@ -159,6 +171,7 @@ def assemble_node(state: Module6State) -> dict:
         # [NEW 12-02] 다른 LLM: '찾지 못했어요' 문장만 (※ 주의사항 줄 없이. caveats 는 출력에 그대로 남는다)
         answer = head if switches.other_llm() else "\n".join([head, *(f"※ {c.text}" for c in caveats if c.text != head)])
         method, used = "none", []
+    answer = break_before_instead(answer)         # [NEW 12-05] '대신, … 보여드릴게요' 는 세 줄 아래에서
     attempts = state.get("attempts", [])
     notes = [f"{n}차 시도 실패: {'; '.join(a.problems)}" for n, a in enumerate(attempts, 1) if a.problems]
     notes += hidden_notes(state.get("hidden") or [])          # [NEW 12-03] 숨긴 주의사항 (관리자 화면 · QA 용)

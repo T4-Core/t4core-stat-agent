@@ -32,8 +32,19 @@ export type Report = {
   backendFailures: number;
 };
 
-/** 스키마에 없는 키(형식 경고)는 이 화면에서 세지 않습니다. DB에는 그대로 남아 있습니다. */
-const isHidden = (group: GroupRow) => group.kind === 'extra' && group.severity === 'warning';
+/** 모듈 6 '답변할 계산 결과가 없음' 문장. 같은 종류(answer_fallback)의 'HCX 답변 대신 규칙 문장으로 대체됨'과는 문장으로 구분합니다. */
+const NO_RESULT_TO_ANSWER = '답변할 계산 결과가 없음';
+
+/**
+ * 이 화면에서 세지 않는 경고입니다. DB에는 그대로 남아 있습니다.
+ * - 스키마에 없는 키 (형식 경고)
+ * - 모듈 3 계산 보류
+ * - 모듈 6 답변할 계산 결과가 없음
+ */
+const isHidden = (group: GroupRow) => group.severity === 'warning'
+  && (group.kind === 'extra'
+    || (group.module === 'm3' && group.kind === 'withheld')
+    || (group.module === 'm6' && group.kind === 'answer_fallback' && group.message === NO_RESULT_TO_ANSWER));
 
 /** 이 화면에 보이고 심각도·모듈 필터에도 맞는 묶음인지 */
 const shown = (group: GroupRow, filters: ReportFilters) => !isHidden(group)

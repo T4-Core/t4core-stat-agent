@@ -8,6 +8,10 @@ const PALETTE = ['#7ba39d', '#3f6661', '#b9ccc8', '#5f8b85', '#dce9e6', '#8a9794
 const FONT = 'Pretendard Variable, Pretendard, sans-serif';
 // 덤벨의 두 점을 잇는 선처럼 색으로 구분할 필요가 없는 보조 선
 const HELPER_COLOR = '#d3dbd9';
+// [NEW 12-04] 지도 차트의 바탕 파일(world_110m.json)은 이 앱이 직접 줍니다 (public/plotly-topojson, Natural Earth).
+// Plotly 는 지도 칸이 있으면 바탕을 그리지 않아도 이 파일을 받는데, 기본 주소(cdn.plot.ly)가 막힌 곳에서는 지도를 그리지 못했습니다.
+// 그림 저장(PNG · 관리자 보고서의 SVG)도 그린 차트의 설정을 이어받아 같은 주소를 씁니다.
+const PLOT_CONFIG = { displayModeBar: false, responsive: false, topojsonURL: `${import.meta.env.BASE_URL}plotly-topojson/` };
 
 type Trace = Record<string, unknown> & { type?: string; x?: unknown[]; y?: unknown[]; labels?: unknown[]; marker?: Record<string, unknown>; line?: Record<string, unknown>; fill?: unknown };
 type Props = {
@@ -124,6 +128,22 @@ function themeLayout(layout: Record<string, unknown>, width: number, height: num
   };
 }
 
+/**
+ * [NEW 12-04] 지도 그림이면 백엔드(모듈 5)가 layout.meta.fallback 에 칸 지도(히트맵)를 함께 보냅니다.
+ * 그림에서 꺼내 따로 두었다가, 지도를 그리지 못했을 때만 그립니다. 칸 지도의 layout = 지도 layout 에서 지도 칸(geo, geo2 …)을 뺀 것 + 칸 지도 layout
+ */
+function takeFallback(figure: PlotlyFigure): PlotlyFigure | null {
+  const layout = figure.layout;
+  const meta = layout?.meta;
+  if (!layout || !meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
+  const { fallback, ...restMeta } = meta as { fallback?: PlotlyFigure } & Record<string, unknown>;
+  if (Object.keys(restMeta).length > 0) layout.meta = restMeta;
+  else delete layout.meta;
+  if (!fallback || !Array.isArray(fallback.data) || fallback.data.length === 0) return null;
+  const base = Object.fromEntries(Object.entries(layout).filter(([key]) => !/^geo\d*$/.test(key)));
+  return { data: fallback.data, layout: { ...base, ...(fallback.layout ?? {}) } };
+}
+
 export function PlotlyChart({ figure, width, height, scale = 1, chartType, paint, plotlyLegend = true, original = false }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
@@ -135,19 +155,32 @@ export function PlotlyChart({ figure, width, height, scale = 1, chartType, paint
     let cancelled = false;
     let purge: (() => void) | undefined;
     setFailed(false);
+    // 다 그리면 data-ready="true" (관리자 보고서는 이것을 보고 그림을 뜹니다. 지도 대신 칸 지도를 그릴 때도 다 그린 뒤)
+    delete element.dataset.ready;
 
     import('plotly.js-dist-min')
       .then(async ({ default: Plotly }) => {
         if (cancelled) return;
         purge = () => Plotly.purge(element);
         const copy = structuredClone(figure);
-        const { layout = {} } = copy;
+        const backup = takeFallback(copy);
         const fontSize = Math.max(8, Math.round(11 * scale));
-        const legendItems = paintFigure(copy, paint).legend.length;
-        const showLegend = original ? (layout.showlegend as boolean | undefined) ?? legendItems > 0 : plotlyLegend && legendItems > 0;
-        const traces = original ? originalTraces((copy.data ?? []) as Trace[], fontSize) : plainTraces(copy, paint, fontSize);
-        const polar = ((copy.data ?? []) as Trace[]).some((trace) => String(trace.type ?? '').includes('polar'));
-        await Plotly.newPlot(element, traces, themeLayout(layout, width, height, fontSize, original, showLegend, polar), { displayModeBar: false, responsive: false });
+        const draw = (target: PlotlyFigure) => {
+          const layout = target.layout ?? {};
+          const legendItems = paintFigure(target, paint).legend.length;
+          const showLegend = original ? (layout.showlegend as boolean | undefined) ?? legendItems > 0 : plotlyLegend && legendItems > 0;
+          const traces = original ? originalTraces((target.data ?? []) as Trace[], fontSize) : plainTraces(target, paint, fontSize);
+          const polar = ((target.data ?? []) as Trace[]).some((trace) => String(trace.type ?? '').includes('polar'));
+          return Plotly.newPlot(element, traces, themeLayout(layout, width, height, fontSize, original, showLegend, polar), PLOT_CONFIG);
+        };
+        try {
+          await draw(copy);
+        } catch (error) {
+          // 지도를 그리지 못하면(지도 바탕 파일을 받지 못하는 등) '표시하지 못했어요' 대신 함께 온 칸 지도를 그립니다.
+          if (!backup || cancelled) throw error;
+          await draw(backup);
+        }
+        if (!cancelled) element.dataset.ready = 'true';
       })
       .catch(() => { if (!cancelled) setFailed(true); });
 

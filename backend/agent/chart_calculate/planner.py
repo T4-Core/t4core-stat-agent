@@ -38,7 +38,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.agent import switches
 from backend.agent.chart_calculate import region_scope
 from backend.agent.chart_calculate.condition import find_axis, item_column_value, selected_values
-from backend.agent.chart_calculate.indicator import correspondence, is_category_label, matches, matches_any, measure_compatible
+from backend.agent.chart_calculate.indicator import (SPOUSE_SEX, correspondence, is_category_label, matches, matches_any,
+                                                     measure_compatible)
 from backend.agent.chart_calculate.calculate import SELECTED_LABEL, TIME_COL, _only_unit_added, step_key
 from backend.agent.chart_calculate.validate import TOTAL_LABELS, totals_in
 from backend.agent.chart_calculate.display import (STANDARD_UNITS, data_digits, make_display, ratio_unit, register, result_unit,
@@ -70,9 +71,21 @@ TARGET = "대상"                          # 고정 조건에 싣는 참고 값 
 INDICATOR = "지표"                       # 고정 조건에 싣는 참고 값 (질문의 지표. 계산에 쓴 항목이 이것과 대응하는지 확인한다)
 SEX = "성별"                             # [NEW 11-25] 고정 조건에 싣는 참고 값 (행을 거르지 않는다). 지표 대응에서 '남자인구수' 를 인구수로 인정할 때만 쓴다
 ORIGINAL = "원문"                        # [NEW 11-25] 고정 조건에 싣는 참고 값: 사용자의 원 질문 문장. 질문에 그대로 나온 항목 이름을 별칭으로 인정할 때만 쓴다
+ASKED = "요청 문장"                      # [NEW 12-05] 고정 조건에 싣는 참고 값: 이 하위 질문이 말한 문장 (fixed_conditions). 항목 이름의 앞말(다문화 · 1인)을 질문이 요청한 말로 인정할 때만 쓴다
 _SHARE_TAIL = re.compile(r"\s*(?:구성비|비율|비중)$")   # [NEW 11-25] share 의 지표 '보증부월세비율' → 분자 항목 '보증부월세'
 _SUMMARY_EXACT = {"사례수", "표준편차", "중앙값", "성비"}  # [NEW 11-25 1-8] 조사표의 요약 값 행 (응답 분포의 조각이 아님)
 _SUMMARY_FALSE = ("구성비",)                              # 질문에 있어도 요약 값을 물은 것이 아닌 말 ('구성비' 안의 '성비')
+# [NEW 12-05] 항목 이름의 낱말이 원 질문에 모두 있으면 질문이 그 항목을 말한 것으로 본다 (_Planner._in_question).
+#   셀 때 빼는 일반 낱말 · 낱말을 나누는 기호. 골든 12-05 '고용허가제로 사증발급인정서를 받은 여성은 … 몇 명' ↔ 항목 '고용허가제 사증발급인정서 발급 현황'
+_GENERIC_ITEM_WORDS = {"현황", "추이", "통계", "실태", "규모"}
+_ITEM_WORD_SPLIT = re.compile(r"[\s·,/\-_()（）]+")
+
+
+def _item_words_in(item: str, text: str) -> bool:
+    """[NEW 12-05] 항목 이름(단위 괄호 · 일반 낱말 제외)의 낱말이 모두 text(띄어쓰기를 뺀 원 질문)에 있는가.
+    낱말은 두 글자 이상, 합쳐 네 글자 이상일 때만 본다 (짧은 낱말이 우연히 겹치는 것을 막는다)"""
+    words = [w for w in _ITEM_WORD_SPLIT.split(strip_unit(item or "")) if w and w not in _GENERIC_ITEM_WORDS]
+    return bool(words) and all(len(w) >= 2 and w in text for w in words) and sum(map(len, words)) >= 4
 
 
 def _summary_word(value) -> str | None:
@@ -258,7 +271,23 @@ def fixed_conditions(bundle: QueryBundle | None) -> dict[str, dict[str, list[str
             out[sid][YEARLY] = ["1"]
         if bundle.original:                  # [NEW 11-25] 원 질문 문장 (A-1: 질문에 그대로 나온 항목 이름을 별칭으로)
             out[sid][ORIGINAL] = [bundle.original]
+    # [NEW 12-05] 이 하위 질문이 말한 문장 (ASKED). 지표 확인이 항목 이름의 앞말('다문화 이혼건수' 의 '다문화')을 질문이 요청한 말로 인정할 때 쓴다.
+    #   하위 질문 문장 + 그 하위 질문의 조건 값. 하위 질문이 하나면 원 질문 · 재작성 문장 · 상위 조건 값도 (위 '매년' 과 같은 방식).
+    #   하위 질문이 여럿이면 원 질문 · 상위 조건은 넣지 않는다: '1인가구가 가장 많은 구는 어디고, 그 구의 전체 가구수는' 에서
+    #   하위 질문 1 의 '1인' 이 '그 구의 전체 가구수' 하위 질문에 섞이면, LLM 이 잘못 고른 1인가구수를 지표 확인이 잡지 못한다
+    for i, (sid, text) in enumerate(pairs):
+        said = [text, *_said_conditions(subs[i] if i < len(subs) else None)]
+        if len(pairs) == 1:
+            said += [bundle.original, bundle.rewritten or "", *_said_conditions(bundle.filters)]
+        out[sid][ASKED] = [s for s in dict.fromkeys(str(x) for x in said) if s]
     return out
+
+
+def _said_conditions(f: Filters | None) -> list[str]:
+    """[NEW 12-05] 필터의 조건 값 (조건 + '=' 조건식의 값). 요청 문장(ASKED)에 넣는다"""
+    if f is None:
+        return []
+    return [*map(str, f.조건 or []), *[str(c.value) for c in f.조건식 or [] if c.op == "="]]
 
 
 # ── HCX 가 정하는 것 ─────────────────────────────────────────────
@@ -370,6 +399,12 @@ class _Planner:
         # [NEW 12-02] 보류 종류: tag → [(kind, args)] (withhold). 다른 LLM 일 때 대신 보여 주는 문장 · 성별 · 지역 판단에 쓴다
         self.held_info: dict[str, list[tuple[str | None, dict]]] = {}
         self.copied_from: dict[str, str] = {}     # [NEW 12-02] 차트 단계를 옮겨 만든 질문용 단계 → 그 chart_id (fill_missing_answers)
+        # [NEW 12-06] 항목 신뢰: True 면 LLM 이 고른 항목을 지표 이름 규칙으로 바꾸거나 보류하지 않는다 (trust_picks).
+        #   LLM 이 항목을 비워 둔 선택만 규칙으로 채운다 (trust_rows). make_plan(trust_item=True) 일 때만 —
+        #   QA 첫 질문 경로(backend/agent/pipeline.run_chat)만 켠다. 기본 False = 지금 규칙 그대로
+        self.trust_item: bool = False
+        # [NEW 12-06] 항목 신뢰: LLM 이 질문용 계산에서 직접 고른 항목. 하위 질문 ID → {(record_id, 항목)} (trust_rows ①)
+        self.answer_picks: dict[str, set[tuple[str, str]]] = {}
 
     def scaled_index(self, tag: str, op: str, d: "_Args") -> "_Args":
         """[NEW 11-27] 환산 지수(0~100 · 평균=100)는 기준 시점을 쓰지 않는다 → HCX 가 적은 base · from · to 를 지운다.
@@ -1200,12 +1235,14 @@ class _Planner:
 
     @staticmethod
     def _item_sex(item: str) -> str | None:
-        """[NEW 11-25 C] 항목 이름이 성별로 시작하면 그 성별 ('여자인구수' → 여자). 한 글자(남 · 여)는 보지 않는다 ('남녀인구' 를 남자로 읽지 않게)"""
+        """[NEW 11-25 C] 항목 이름이 성별로 시작하면 그 성별 ('여자인구수' → 여자). 한 글자(남 · 여)는 보지 않는다 ('남녀인구' 를 남자로 읽지 않게)
+        [CHANGED 12-04] 남편 · 아내로 시작하는 항목도 성별 (혼인 · 이혼 표: 남편 = 남자 · 아내 = 여자, indicator.SPOUSE_SEX). 이름이 '남편' 하나뿐이어도 읽는다.
+          이전: 읽지 않아 남자를 물었는데 '아내' 항목을 골라도 성별 확인에 걸리지 않았다"""
         name = re.sub(r"\s+", "", strip_unit(item or ""))
         for word, canon in (("남자", "남자"), ("남성", "남자"), ("여자", "여자"), ("여성", "여자")):
             if name.startswith(word) and len(name) > len(word):
                 return canon
-        return None
+        return next((canon for word, canon in SPOUSE_SEX.items() if name.startswith(word)), None)
 
     def _sex_conflict(self, item: str, sexes: set[str]) -> bool:
         """항목의 성별이 이 하위 질문이 요청한 성별과 다른가 (남자를 물었는데 여자인구수)"""
@@ -1216,34 +1253,50 @@ class _Planner:
     def _in_question(rec: Record, item: str, fixed: dict) -> bool:
         """[NEW 11-25 A-1] 항목 이름(단위 괄호 제외, 띄어쓰기 무시)이 원 질문 문장에 그대로 있고, 표의 '항목' 열 값인가. 두 글자 미만은 보지 않는다.
         '항목' 열 값만 본다: 범주 열의 값('가구원수별' 의 '2인')을 항목으로 적은 경우까지 인정하면, 그 범주의 모든 항목
-        (계 · 침실수 1 · 거실수 0 …)이 한 계산에 섞였다 (재현: '2인 가구는 몇 집' 이 192개 값 목록이 됨)"""
+        (계 · 침실수 1 · 거실수 0 …)이 한 계산에 섞였다 (재현: '2인 가구는 몇 집' 이 192개 값 목록이 됨)
+        [NEW 12-05] 이름이 그대로 있지 않아도 이름의 낱말(일반 낱말 '현황' · '추이' … 제외)이 질문에 모두 있으면 같다고 본다 (_item_words_in).
+          골든 12-05: '고용허가제로 사증발급인정서를 받은 여성은 … 몇 명' 을 질의 분석이 지표 '인구수' 로 바꿔, 항목
+          '고용허가제 사증발급인정서 발급 현황' 이 다른 자료로 보여 '요청한 인구수 자료를 찾지 못했어요. 대신 …' (참고)로 나갔다.
+          승인 조건은 그대로다 (별칭 경로: 측정 호환 True — 인구수 ↔ 단위 명 · 표에 지표 이름 그대로인 항목이 없을 것)"""
         name = re.sub(r"\s+", "", strip_unit(item or ""))
         text = re.sub(r"\s+", "", " ".join(fixed.get(ORIGINAL) or []))
-        if len(name) < 2 or name not in text or ITEM_COL not in rec.table.columns:
+        if len(name) < 2 or ITEM_COL not in rec.table.columns:
+            return False
+        if name not in text and not _item_words_in(item, text):
             return False
         col = rec.table.columns.index(ITEM_COL)
         return any(re.sub(r"\s+", "", strip_unit(str(r[col]))) == name for r in rec.table.rows)
 
-    def _has_indicator_item(self, rec: Record, wanted: list[str], strict: bool, modifiers=frozenset()) -> bool:
-        """View 의 항목 열에 요청한 지표 자체(이름 경로)에 대응하는 항목이 있는가. 있으면 별칭 항목은 분류 값이라 지표로 승인하지 않는다"""
+    @staticmethod
+    def _asked_text(fixed: dict) -> str:
+        """[NEW 12-05] 이 하위 질문이 말한 문장 (ASKED) 을 띄어쓰기 없이 한 줄로 (indicator.matches 의 asked).
+        문장 사이는 '|' 로 잇는다 — 앞 문장 끝과 뒤 문장 앞이 붙어 없는 말이 생기지 않게"""
+        return "|".join(re.sub(r"\s+", "", str(s)) for s in fixed.get(ASKED) or [])
+
+    def _has_indicator_item(self, rec: Record, wanted: list[str], strict: bool, modifiers=frozenset(), asked: str = "") -> bool:
+        """View 의 항목 열에 요청한 지표 자체(이름 경로)에 대응하는 항목이 있는가. 있으면 별칭 항목은 분류 값이라 지표로 승인하지 않는다
+        [CHANGED 12-05] asked: 이름 경로와 같게 질문이 말한 앞말도 인정한다 (_item_via 와 같은 판정)"""
         if ITEM_COL not in rec.table.columns:
             return False
         col = rec.table.columns.index(ITEM_COL)
-        return any(correspondence(i, unit_of(i, rec.metadata.get("unit")), wanted, [], (), strict, modifiers) == "name"
+        return any(correspondence(i, unit_of(i, rec.metadata.get("unit")), wanted, [], (), strict, modifiers, asked) == "name"
                    for i in dict.fromkeys(str(r[col]) for r in rec.table.rows))
 
     def _item_via(self, rec: Record, item: str, fixed: dict, strict: bool, op: str | None = None) -> str | None:
         """항목이 요청 지표에 대응하는 경로(name · target · alias). 대응하지 않으면 None. 별칭으로 승인한 항목은 alias_ok 에 남긴다
         [NEW 11-25 A-1] 항목 이름이 원 질문 문장에 그대로 있으면 별칭 후보로 넣는다 (질의 분석이 원문표현을 놓친 회차에서
           '화성군 보증부월세 비율' 이 보류됐다). 승인 조건은 다른 별칭과 같다: 측정 호환이 True (가구수 ↔ 단위 가구) ·
-          표에 지표 이름 그대로인 항목이 없을 것"""
+          표에 지표 이름 그대로인 항목이 없을 것
+        [NEW 12-05] 항목 = 앞말 + 지표 이고 앞말이 이 하위 질문이 말한 문장(ASKED)에 있으면 이름 경로로 대응 (indicator.matches 의 asked).
+          골든 12-05 '하동군에서 다문화 부부가 이혼한 건': LLM 이 고른 '다문화 이혼건수(건)' 이 '전체 이혼건수(건)' 로 바뀌었다"""
         wanted, mods = self._indicator_terms(fixed, op)      # [CHANGED 11-25] 이전: fixed.get(INDICATOR) 그대로 · 수식어 없음
+        asked = self._asked_text(fixed)
         aliases = self._aliases(fixed)
         if self._in_question(rec, item, fixed):
             aliases = [*aliases, item]
         via = correspondence(item, unit_of(item, rec.metadata.get("unit")), wanted, fixed.get(TARGET) or [],
-                             aliases, strict, mods)
-        if via == "alias" and self._has_indicator_item(rec, wanted, strict, mods):
+                             aliases, strict, mods, asked)
+        if via == "alias" and self._has_indicator_item(rec, wanted, strict, mods, asked):
             return None
         if via == "alias":
             self.alias_ok.add((rec.id, item))
@@ -1283,6 +1336,97 @@ class _Planner:
             self.note(tag, f"[나눔 표] {why} → 지표 확인 건너뜀")
         return bool(why)
 
+    def trust_picks(self, tag: str, picks: list[Pick], fixed: dict, op: str | None = None) -> list[Pick]:
+        """[NEW 12-06] 항목 신뢰 (self.trust_item — make_plan(trust_item=True). QA 첫 질문 경로 · switches.TRUST_LLM_ITEM).
+        LLM 이 고른 항목을 그대로 쓴다. 지표 이름이나 성별이 질문과 달라 보여도 다른 항목으로 바꾸거나(check_indicator)
+        계산을 보류하지 않고, 'View 신뢰' 대체 표시(참고 · 주의사항)도 하지 않는다.
+        LLM 이 항목을 하나로 정하지 않은 선택은 trust_rows 가 비워 둔 칸만 채운 뒤 여기로 온다.
+        왜: 골든 12-05 '최근 다문화 출생아는 몇 명이야?' — LLM 이 맞게 고른 '다문화 출생아수(명)'(13,416명)을 이름 규칙이 지표 '출생아수' 와
+          다르다고 보고 '전체 출생아수(명)'(238,317명)로 바꿨다 (출생아수 → 출생아 동의어 때문에 12-05 '질문이 말한 앞말' 판정도 빗나감).
+          사용자 결정 (12-06): 규칙으로 잡지 않고 LLM 이 고른 것을 믿는다
+        남기는 것: ① 조건 검사용 별칭 기록 (_trust_alias)  ② 개발자 메모 — 이름 규칙으로는 질문과 다른 항목을 그대로 쓴 경우만
+        (사용자 주의사항 · 보류 기록은 남기지 않는다)"""
+        wanted, _ = self._indicator_terms(fixed, op)
+        sexes = self._requested_sexes(fixed)
+        for p in picks:
+            rec = self.records.get(p.record_id)
+            if rec is None or ITEM_COL not in rec.table.columns:
+                continue
+            item = p.item or (str(v[0]) if len(v := p.select.get(ITEM_COL) or []) == 1 else None)
+            items = [item] if item else self._selected_items(rec, p.select)
+            self._trust_alias(rec, items, fixed)
+            strict = any(n.slot == "지표" and n.type == "default" for n in rec.notes)
+            # 지금 규칙이라면 바꾸거나 막았을 항목 (메모용 판정만 — _item_via 는 별칭 승인 기록도 지금처럼 남긴다)
+            odd = [i for i in items if self._sex_conflict(i, sexes) or
+                   (wanted and not is_category_label(i) and not self._item_via(rec, i, fixed, strict, op))]
+            if odd:
+                asked = f"지표 {wanted}" + (f" · 성별 {sorted(sexes)}" if sexes else "")
+                self.note(tag, f"[항목 신뢰] 고른 항목 {odd[:5]} 이 질문의 {asked} 와 이름이 달라도 LLM 이 고른 대로 씀")
+        return picks
+
+    @staticmethod
+    def _selected_items(rec: Record, select: Select) -> list[str]:
+        """[NEW 12-06] select 가 고르는 행의 항목 이름 (중복 없이). 행이 없으면 [] — 항목을 정하지 않은 피연산자 · 차트용"""
+        sel = select_rows(rec, select, None)
+        if not sel.rows or ITEM_COL not in sel.columns:
+            return []
+        ii = sel.col(ITEM_COL)
+        return list(dict.fromkeys(str(r[ii]) for r in sel.rows))
+
+    def _trust_alias(self, rec: Record, items: list[str], fixed: dict):
+        """[NEW 12-06] 항목 신뢰: 고른 항목 이름이 질문의 '=' 조건 값 · 원문표현과 같으면 별칭 기록(alias_ok)에 남긴다.
+        조건 검사(find_axis)가 '그 조건은 항목 열에서 이 항목으로 적용됨' 으로 본다 — 지표 확인이 별칭 경로로 승인할 때 남기던 것과 같은 기록.
+        남기지 않으면 지표 확인을 건너뛴 만큼 조건 검사가 '조건을 적용할 열이 없음' 으로 보류한다"""
+        names = {strip_unit(a) for a in self._aliases(fixed)}
+        self.alias_ok.update((rec.id, i) for i in items if strip_unit(i) in names)
+
+    def trust_check(self, tag: str, picks: list[Pick], fixed: dict, op: str | None = None) -> list[Pick]:
+        """[NEW 12-06] 항목 신뢰일 때 check_indicator 대신. 항목을 고른 피연산자는 그대로 (trust_picks),
+        항목을 하나로 정하지 않은 피연산자는 LLM 이 비워 둔 칸만 채운다 (check_rows_indicator → trust_rows. 보류하지 않는다)"""
+        wanted, _ = self._indicator_terms(fixed, op)
+        out = []
+        for p in picks:
+            rec = self.records.get(p.record_id)
+            item = p.item or (str(v[0]) if len(v := p.select.get(ITEM_COL) or []) == 1 else None)
+            if wanted and item is None and rec is not None and ITEM_COL in rec.table.columns:
+                sel = self.check_rows_indicator(tag, p.record_id, p.select, fixed, op)
+                out.append(p if sel is None else p.model_copy(update={"select": sel}))
+            else:
+                out += self.trust_picks(tag, [p], fixed, op)
+        return out
+
+    def trust_rows(self, tag: str, rec: Record, sel, select: Select, fixed: dict, strict: bool, op: str | None,
+                   items: list[str], good: list[str], llm_items: set[str]) -> Select:
+        """[NEW 12-06] 항목 신뢰 + 항목을 하나로 정하지 않은 선택에 지표 이름 규칙과 다른 항목이 섞인 경우 (check_rows_indicator).
+        LLM 이 고른 것은 그대로 두고, LLM 이 비워 둔 칸만 규칙으로 채운다. 보류 · 참고 표시는 하지 않는다.
+          ① 항목 열을 비웠는데 LLM 이 같은 하위 질문의 질문용 계산에서 이 View 의 항목을 직접 골랐으면 → 그 항목만 (규칙보다 LLM).
+             골든 12-05 다문화 출생아: 이름 규칙대로 '전체 출생아수' 로 좁히면 차트가 답(다문화 13,416명)과 다른 값을 그린다
+          ② 항목 열을 비웠고 규칙에 맞는 항목이 하나뿐이면 → 그 항목만 (지금 규칙과 같음)
+          ③ 맞는 항목이 없으면 → 지표 이름이 든 다른 열 중 LLM 이 값을 고르지 않은 열을 좁힌다 (지금 규칙과 같음).
+             골든 15유형 T2-treemap: 항목은 '인구항목' 하나이고 지표는 '인구구조 부양비별' 열에 있다.
+             12-06 첫 구현은 이것까지 껐다가 지표 9가지가 한 계산에 섞여 차트가 비었다 (총인구 17개 → 값 없음)
+          ④ 그래도 못 좁히면 고른 행 그대로 (trust_picks: 개발자 메모 · 조건 별칭 기록만)"""
+        wanted, _ = self._indicator_terms(fixed, op)
+        open_item = not select.get(ITEM_COL)
+        picked = {strip_unit(i) for i in llm_items}
+        mine = [i for i in items if strip_unit(i) in picked] if open_item else []
+        if mine:
+            self.note(tag, f"[항목 신뢰] 선택한 행의 항목 {items} 중 LLM 이 질문용 계산에서 고른 {mine} 만 남김")
+            self._trust_alias(rec, mine, fixed)
+            return {**select, ITEM_COL: mine}
+        if open_item and len(good) == 1:
+            self.note(tag, f"선택한 행의 항목 {items} 중 요청 지표 {wanted} 에 대응하는 '{good[0]}' 만 남김")
+            return {**select, ITEM_COL: [good[0]]}
+        if not good and (narrowed := self._narrow_by_other_column(tag, rec, sel, select, fixed, strict, op,
+                                                                  skip=set(select))) is not None:
+            return narrowed
+        self.trust_picks(tag, [Pick(record_id=rec.id, select=select)], fixed, op)
+        return select
+
+    def _answer_picks(self, sub_ids: list[str], record_id: str) -> set[str]:
+        """[NEW 12-06] 항목 신뢰: LLM 이 이 하위 질문들의 질문용 계산에서 이 View 에서 고른 항목 (trust_rows ①)"""
+        return {i for s in sub_ids for rid, i in self.answer_picks.get(s, ()) if rid == record_id}
+
     def check_indicator(self, tag: str, picks: list[Pick], fixed: dict, op: str | None = None) -> list[Pick]:
         """[NEW 11-18] 계산에 쓸 항목이 질문의 지표와 대응하는지 (F7 · F16). '시도별 인구 순위' 에 출생성비 표가 와도 HCX 가 총출생성비를 골라
         순위를 냈다 (Q08). 대응하지 않으면 → 같은 View 에 대응하는 항목이 하나뿐이면 그 항목으로 바꾸고, 아니면 계산하지 않는다.
@@ -1290,13 +1434,17 @@ class _Planner:
         [CHANGED 11-20] 이전: corresponds(item, wanted, targets, strict) — 대상 이름이 맞으면 측정 대상이 달라도(가구원수 ↔ 가구수) 승인했고,
         원문표현 · 조건 값은 쓰지 않았다. 이제 항목의 원 단위로 측정 호환을 확인하고(indicator.correspondence), 별칭 경로를 더했다.
         항목이 정해지지 않은 피연산자(item 없음, select 의 항목이 하나로 안 정해짐)는 선택된 행의 항목 전체를 검사한다 (check_rows_indicator)
-        [CHANGED 11-25] op: 계산 종류 (share 면 '○○비율' 지표의 분자 '○○' 도 대응으로 본다 — _indicator_terms)"""
+        [CHANGED 11-25] op: 계산 종류 (share 면 '○○비율' 지표의 분자 '○○' 도 대응으로 본다 — _indicator_terms)
+        [NEW 12-06] 항목 신뢰(self.trust_item)면 아래 검사를 하지 않고 LLM 이 고른 항목 그대로 둔다 (trust_picks).
+          항목을 하나로 정하지 않은 피연산자는 LLM 이 비워 둔 칸만 채운다 (check_rows_indicator → trust_rows)"""
         wanted, _ = self._indicator_terms(fixed, op)         # [CHANGED 11-25] 지표 칸의 성별 단어를 뺀 지표 (보류 문구도 이것으로)
         # [NEW 11-25 C] 이 하위 질문이 요청한 성별 하나. 지표가 성별 단어뿐이라(지표 '남자') 지표 검사를 건너뛰는 경우에도 성별은 본다.
         #   '남자' 하위 질문에 여자인구수 표가 짝지어져 HCX 가 여자인구수를 고르면 여자 값이 남자 값으로 계산됐다 (15유형 T2-pie)
         sexes = self._requested_sexes(fixed)
         if not wanted and not sexes:
             return picks
+        if self.trust_item:
+            return self.trust_check(tag, picks, fixed, op)
         out = []
         for p in picks:
             rec = self.records.get(p.record_id)
@@ -1308,7 +1456,14 @@ class _Planner:
                 sel = self.check_rows_indicator(tag, p.record_id, p.select, fixed, op) if wanted else p.select
                 out.append(p if sel is None else p.model_copy(update={"select": sel}))
                 continue
-            if rec is None or item is None or is_category_label(item):     # 항목이 나이 · 성별 같은 구분 값이면 지표를 알 수 없다
+            if rec is None or item is None:
+                out.append(p)
+                continue
+            # 항목이 나이 · 성별 · 남편 · 아내 같은 구분 값이면 지표를 알 수 없다 → 지표 확인은 하지 않는다
+            # [CHANGED 12-04] 구분 값이어도 성별은 본다: 남자를 물었는데 '아내' 를 고르면 아래에서 성별로 보류한다.
+            #   이전: 구분 값이면 성별 확인 전에 통과시켰다. '남자' · '여자' 항목은 _item_sex 가 읽지 않아 지금과 같다
+            category = is_category_label(item)
+            if category and not self._sex_conflict(item, sexes):
                 out.append(p)
                 continue
             strict = any(n.slot == "지표" and n.type == "default" for n in rec.notes)
@@ -1317,10 +1472,12 @@ class _Planner:
                 # 개수 지표면 대상 이름 · 별칭도 허용(측정 호환 True 일 때), 비율 지표면 지표 이름만 (검토 11) + [C] 요청한 성별과 다르지 않을 것
                 return (not wanted or bool(self._item_via(rec, name, fixed, strict, op))) and not self._sex_conflict(name, sexes)
 
-            if fits(item):
+            if not category and fits(item):      # [CHANGED 12-04] 구분 값은 지표와 견주지 않는다 (별칭 승인 기록 alias_ok 도 남기지 않게)
                 out.append(p)
                 continue
-            col = rec.table.columns.index(ITEM_COL) if ITEM_COL in rec.table.columns else None
+            # [NEW 12-04] 구분 값(남편 · 아내)을 고른 경우는 다른 항목으로 바꾸지 않는다 (대안 없음 → 아래 성별 보류).
+            #   비중의 분모는 이 검사를 거치지 않아, 분자만 '아내' → '남편' 으로 바꾸면 남편 ÷ 아내 가 정식 답으로 나간다
+            col = rec.table.columns.index(ITEM_COL) if ITEM_COL in rec.table.columns and not category else None
             # 지표가 성별 단어뿐이면(wanted 없음) 그 성별로 시작하는 항목만 대안 (계 · 다른 지표로 바꾸지 않는다)
             alts = list(dict.fromkeys(str(r[col]) for r in rec.table.rows
                                       if fits(str(r[col])) and (wanted or self._item_sex(str(r[col])) in sexes))) if col is not None else []
@@ -1349,10 +1506,13 @@ class _Planner:
             out.append(p)
         return out
 
-    def check_rows_indicator(self, tag: str, record_id: str, select: Select, fixed: dict, op: str | None = None) -> Select | None:
+    def check_rows_indicator(self, tag: str, record_id: str, select: Select, fixed: dict, op: str | None = None,
+                             llm_items: set[str] = frozenset()) -> Select | None:
         """[NEW 11-20] 항목이 정해지지 않은 선택(차트의 상위 select 등)이 실제로 고르는 행의 항목을 모두 검사한다 (KOS-26 A-3).
         이전: item 이 없으면 검사를 건너뛰어, 인구수를 요구하면서 출생성비 View 에 시점만 고른 차트가 보류 없이 통과했다.
-        모두 대응하면 그대로, 대응하는 항목이 하나뿐이면 항목 열 조건을 그 항목으로 좁히고, 아니면 보류한다 (None)"""
+        모두 대응하면 그대로, 대응하는 항목이 하나뿐이면 항목 열 조건을 그 항목으로 좁히고, 아니면 보류한다 (None)
+        [NEW 12-06] 항목 신뢰(self.trust_item)면 보류 · 참고 표시 없이 LLM 이 비워 둔 칸만 채운다 (trust_rows).
+          llm_items: LLM 이 같은 하위 질문의 질문용 계산에서 이 View 에서 고른 항목 (차트 계획만 넘긴다 — plan)"""
         wanted, _ = self._indicator_terms(fixed, op)         # [CHANGED 11-25] 지표 칸의 성별 단어를 뺀 지표 (share 면 분자 포함)
         rec = self.records.get(record_id)
         if not wanted or rec is None or ITEM_COL not in rec.table.columns:
@@ -1371,6 +1531,8 @@ class _Planner:
         bad = [i for i in items if not is_category_label(i) and i not in good]
         if not bad:
             return select
+        if self.trust_item:
+            return self.trust_rows(tag, rec, sel, select, fixed, strict, op, items, good, llm_items)
         if len(good) == 1:
             self.note(tag, f"선택한 행의 항목 {items} 중 요청 지표 {wanted} 에 대응하는 '{good[0]}' 만 남김")
             return {**select, ITEM_COL: [good[0]]}
@@ -1384,12 +1546,13 @@ class _Planner:
         return None
 
     def _narrow_by_other_column(self, tag: str, rec: Record, sel, select: Select, fixed: dict, strict: bool,
-                                op: str | None = None) -> Select | None:
+                                op: str | None = None, skip: set[str] = frozenset()) -> Select | None:
         """지표 이름이 든 다른 열(시점 · 값 · 지역 · 연령 · 성별 제외)을 찾아 그 열의 선택을 요청 지표에 대응하는 값으로 좁힌다.
         대응하는 값이 하나라도 있다고 선택 전체를 승인하면 안 된다 (종류별 열에 출생아수 100 · 사망자수 999 가 같이 있는데 출생아수를 물은 경우).
-        대응하는 열이 없으면 None. 좁힌 select 로 고르는 행은 모두 요청 지표에 대응한다 (좁힌 열의 값이 전부 good 이므로)"""
+        대응하는 열이 없으면 None. 좁힌 select 로 고르는 행은 모두 요청 지표에 대응한다 (좁힌 열의 값이 전부 good 이므로)
+        [NEW 12-06] skip: 보지 않을 열 (항목 신뢰 — LLM 이 값을 고른 열은 좁히지 않는다. trust_rows)"""
         for col in sel.columns:
-            if col in (ITEM_COL, VALUE_COL, TIME_COL) or any(h in col for h in CATEGORY_HINTS):
+            if col in (ITEM_COL, VALUE_COL, TIME_COL) or col in skip or any(h in col for h in CATEGORY_HINTS):
                 continue
             vals = list(dict.fromkeys(str(r[sel.col(col)]) for r in sel.rows))
             good = [v for v in vals if self._item_via(rec, v, fixed, strict, op)]
@@ -1846,7 +2009,9 @@ class _Planner:
         if self.cycle_mismatch(tag, [record_id, *(p.record_id for p in picks)]):     # [NEW 11-27] 월별을 물었는데 연도 자료
             return None
         if not picks:      # [NEW 11-20] 피연산자가 없으면 상위 record_id · select 가 고르는 행 전체의 항목을 검사한다 (KOS-26 A-3)
-            narrowed = self.check_rows_indicator(tag, record_id, select, fixed, op)
+            # [CHANGED 12-06] 항목 신뢰면 같은 하위 질문에서 LLM 이 고른 항목을 넘긴다 (trust_rows ①). 꺼져 있으면 빈 집합 = 이전과 같음
+            narrowed = self.check_rows_indicator(tag, record_id, select, fixed, op,
+                                                 llm_items=self._answer_picks(chart.sub_question_ids, record_id))
             if narrowed is not None:
                 checked = self.check_conditions(tag, [Pick(record_id=record_id, select=narrowed)], fixed)
                 select = checked[0].select
@@ -2378,9 +2543,18 @@ def _what(step: Step, default: Plan | None = None) -> list:
 
 
 def make_plan(charts: list[ChartRequest], records: list[Record], decision: Decision,
-              bundle: QueryBundle | None = None) -> tuple[ChartPlan, dict[str, Display]]:
-    """→ (ChartPlan, displays). 모듈 2 가 차트 없음(chart_type None)으로 판단한 것은 plans 에 넣지 않는다"""
+              bundle: QueryBundle | None = None, trust_item: bool = False) -> tuple[ChartPlan, dict[str, Display]]:
+    """→ (ChartPlan, displays). 모듈 2 가 차트 없음(chart_type None)으로 판단한 것은 plans 에 넣지 않는다
+    trust_item: [NEW 12-06] 항목 신뢰 — LLM 이 고른 항목을 지표 이름 규칙으로 바꾸거나 막지 않는다 (_Planner.trust_picks).
+      LLM 이 항목을 비워 둔 선택만 규칙으로 채운다 (_Planner.trust_rows).
+      graph.plan_node 가 config 에서 읽어 넘긴다 (QA 첫 질문 경로만 켬). 기본 False = 지금 규칙 그대로"""
     p = _Planner(records, fixed_conditions(bundle))
+    p.trust_item = trust_item
+    if trust_item:      # [NEW 12-06] 차트 계획이 질문용 계산보다 먼저 만들어지므로, LLM 이 질문용 계산에서 고른 항목을 미리 모은다 (trust_rows ①)
+        for a in decision.answers:
+            for o in a.operands if a.sub_question_id else []:
+                for name in [o.item] if o.item else [str(x) for x in o.select.get(ITEM_COL) or []]:
+                    p.answer_picks.setdefault(a.sub_question_id, set()).add((o.record_id, name))
     p.scale = index_scale(bundle.original if bundle else None)      # [NEW 11-27] 지수 환산 방식 (원 질문. 모듈 2 measure 판단과 같은 규칙)
     p.cycle = asked_cycle(bundle)                                     # [NEW 11-27] 요청한 주기 (월별 · 분기별 · 반기별)
     by_chart = {d.chart_id: d for d in decision.charts}

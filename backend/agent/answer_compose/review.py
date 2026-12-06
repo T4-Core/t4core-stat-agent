@@ -20,6 +20,12 @@
     · LLM 호출 · 해석이 실패하면 모두 '모름' (지금 동작 그대로)
     · 계산 종류가 다르면(증감률을 물었는데 원래 값) 'LLM 이 답이라 해도' 참고 표시를 풀지 않는다
     · 답이 하나도 남지 않으면 무관을 빼지 않는다. 참고 결과는 무관이어도 빼지 않는다 (사유 문장과 어긋나지 않게)
+  [NEW 12-05] 골든 12-05 '고용허가제로 사증발급인정서를 받은 여성은 2017년보다 2020년에 몇 명 늘거나 줄었어?' 에서 LLM 이 '모름'
+    · LLM 에 보이는 결과 줄에 계산에 쓴 조건(성별: 여성 · 국적별: 총계 …)과 단위를 더했다 (이전: 시점만 보여 '여성 값인지' 를 알 수 없었다)
+    · 판정 지시: 사유 문장의 지표 이름보다 질문 원문이 센 것을 따른다 ('몇 명' 을 질의 분석이 '인구수' 로 바꿔 적을 수 있다)
+    · 계산 종류: 모듈 2 가 결과 하나뿐인 증감을 차트에서는 비교한 값(raw)으로 그릴 때, 질문 의도의 계산(증감 → change)도 요청한 계산으로 본다
+      (이전: 차트의 raw 만 보아 LLM 이 '답' 이라 해도 증감 결과의 참고 표시를 풀 수 없었다)
+    · 판정 메모에 LLM 의 이유를 함께 남긴다
 
   review_results(bundle, m3, charts=None, chat=None) → Review
   apply_review(m3, review)                           → 바로잡은 Module3Output (사본)
@@ -32,6 +38,7 @@ from typing import Any, Callable
 
 from backend.agent import switches
 from backend.agent.chart_calculate.indicator import _DERIVED_TAIL, matches
+from backend.agent.chart_decision.chart_decision_module.chart_type_rules import INTENT_TO_MEASURE
 from backend.core.korean import strip_unit
 from backend.schemas.chart import CalcResult, Module3Output
 
@@ -53,16 +60,20 @@ JUDGE_SCHEMA = {"type": "object", "properties": {"results": {"type": "array", "i
     "required": ["step_id", "relation"]}}}, "required": ["results"]}
 
 JUDGE_SYS = """너는 통계 질문과 계산 결과를 보고, 결과마다 질문과 어떤 관계인지 판정하는 검토자다. 값(숫자)은 보지 않는다.
+먼저 질문 원문이 무엇을 세는지(누구 · 어떤 조건 · 성별 · 지역 · 시점 · 단위)를 정하고, 결과의 표 · 항목 · 조건 · 단위가 그것을 센 값인지 본다.
 관계는 아래 다섯 가지 중 하나다.
 - 답: 질문이 물은 값이다. 표의 항목 이름이 질문의 말과 달라도 같은 것을 센 값이면 답이다.
   예: 질문 '이혼 건수' ↔ 항목 '이혼건수-계' / 질문 '가구수' ↔ 항목 '다문화가구_외국인(기타)' 의 가구 수 / 질문 '시도 전출' ↔ 항목 '시도간전출'
+  질문이 지표 이름 없이 '몇 명' · '몇 건' 으로 물으면, 질문이 말한 대상을 센 표의 값(단위가 맞는 것)이 답이다.
+  예: 질문 '귀화 허가를 받은 사람은 몇 명' ↔ 항목 '귀화허가자 현황'(단위 명)
 - 참고: 질문과 관련은 있지만 질문이 물은 값은 아니다.
   예: 월별을 물었는데 연도별 / 증감률을 물었는데 원래 값 / 65세 이상을 물었는데 다른 연령 구간 / 남자를 물었는데 전체
 - 보조: 질문이 직접 요구한 비교 기준이나 분모다. 예: '인구 대비 비율' 을 물었을 때의 인구
 - 무관: 질문과 상관없는 값이다. 예: 선원 수를 물었는데 전국 이동자수 / 전출 증감률을 물었는데 총인구수
 - 모름: 판단하기 어렵다.
-'참고 표시' 가 있는 결과는 시스템이 질문과 다른 자료라고 의심한 것이다. 이름만 다르고 같은 것을 센 값이면 '답', 정말 다른 자료면 '참고' 다.
-확실하지 않으면 '모름' 을 쓴다. 모든 결과에 하나씩, 이유(reason)는 한 문장으로 짧게 쓴다.
+'참고 표시 사유' 는 시스템이 지표 이름만 비교해 다른 자료라고 의심한 것이다. 사유 문장의 지표 이름(예: 인구수)은 질의 분석이 질문의 말('몇 명')을
+바꿔 적은 것일 수 있으니, 사유 문장보다 질문 원문을 따른다. 이름만 다르고 같은 것을 센 값이면 '답', 정말 다른 자료면 '참고' 다.
+질문과 결과를 보고도 정말 판단할 수 없을 때만 '모름' 을 쓴다. 모든 결과에 하나씩, 이유(reason)는 한 문장으로 짧게 쓴다.
 JSON {"results": [{"step_id": "a1", "relation": "답", "reason": "…"}]} 만 출력한다."""
 
 _OP_NAME = {"raw": "원래 값", "change": "증감", "growth_rate": "증감률", "cagr": "연평균 증감률", "index": "지수", "share": "비중",
@@ -137,10 +148,18 @@ def _held_subs(m3: Module3Output) -> set[str]:
     return {w.sub_question_id for w in m3.chart_plan.withheld if w.sub_question_id and not w.chart_id}
 
 
-def _measures(m3: Module3Output, charts, sid: str | None) -> set[str]:
-    """하위 질문이 요청한 계산 종류 (모듈 2 의 차트 measure)"""
+def _measures(m3: Module3Output, charts, sid: str | None, bundle=None) -> set[str]:
+    """하위 질문이 요청한 계산 종류 (모듈 2 의 차트 measure)
+    [NEW 12-05] 차트가 값 그대로(raw)이면 질문 의도의 계산(증감 → change · 증감률 → growth_rate …)도 넣는다.
+      모듈 2 는 결과가 하나뿐인 증감 · 차이 · 합계를 차트에서는 비교한 값으로 그리고 답변만 그 계산으로 한다
+      ('change 결과가 1개라 비교한 값을 그림 (답변은 change 계산)'). 이전: raw 만 보아 증감 결과를 '계산 종류가 다름' 으로 막았다.
+      차트가 증감률 같은 계산이면 그대로 (증감률을 물었는데 원래 값 → 지금처럼 막는다)"""
     got = {c.measure for c in charts or [] if sid in (c.sub_question_ids or []) and getattr(c, "measure", None)}
-    return got or {p.measure for p in m3.chart_plan.plans if sid in p.sub_question_ids and p.measure}
+    got = got or {p.measure for p in m3.chart_plan.plans if sid in p.sub_question_ids and p.measure}
+    intent = INTENT_TO_MEASURE.get(getattr(bundle, "intent", None) or "")
+    if got and got <= {"raw"} and intent:
+        got = got | {intent}
+    return got
 
 
 def _op_fits(r: CalcResult, measures: set[str]) -> bool:
@@ -152,7 +171,23 @@ def _records(m3_records) -> dict:
     return {r.id: r for r in m3_records or []}
 
 
-def _result_line(r: CalcResult, recs: dict, held_text: str | None) -> list[str]:
+def _step_select(m3: Module3Output, step_id: str) -> dict[str, list[str]]:
+    """[NEW 12-05] 결과를 만든 질문용 계산이 고른 행의 조건 (피연산자 select 를 합친 것. '항목' 열은 뺀다 — 결과 줄에 따로 적는다)"""
+    out: dict[str, list[str]] = {}
+    for s in m3.chart_plan.answer_steps:
+        if s.step_id != step_id:
+            continue
+        for o in s.operands or []:
+            for c, vals in (o.select or {}).items():
+                for v in vals or []:
+                    if c != "항목" and str(v) not in out.setdefault(c, []):
+                        out[c].append(str(v))
+    return {c: v for c, v in out.items() if v}
+
+
+def _result_line(r: CalcResult, recs: dict, held_text: str | None, select: dict | None = None) -> list[str]:
+    """[CHANGED 12-05] select: 계산에 쓴 행의 조건 (성별: 여성 · 국적별: 총계 …) 을 시점 뒤에 더하고, 원 단위를 붙인다.
+    이전: 값을 특정하는 열(시점)만 보여 LLM 이 '여성 값인지' 를 알 수 없었다 (골든 12-05 '모름')"""
     from backend.agent.chart_calculate.planner import _table_name
     tables = list(dict.fromkeys(_table_name(recs[i.record_id]) for i in r.inputs if i.record_id in recs))
     items = list(dict.fromkeys(strip_unit(i.item) for i in r.inputs if i.item))
@@ -161,7 +196,12 @@ def _result_line(r: CalcResult, recs: dict, held_text: str | None) -> list[str]:
         for c, v in (i.key or {}).items():
             if str(v) not in cols.setdefault(c, []):
                 cols[c].append(str(v))
-    keys = " · ".join(f"{c}: {', '.join(v[:4])}{' …' if len(v) > 4 else ''}" for c, v in cols.items())
+    for c, vals in (select or {}).items():
+        for v in vals:
+            if v not in cols.setdefault(c, []):
+                cols[c].append(v)
+    keys = " · ".join(f"{c}: {', '.join(v[:4])}{' …' if len(v) > 4 else ''}" for c, v in cols.items() if v)
+    unit = next((i.unit for i in r.inputs if i.unit), None) or r.unit
     parts = [r.step_id, f"하위 질문 {r.sub_question_id or '-'}", f"계산: {_OP_NAME.get(r.op, r.op)}"]
     if tables:
         parts.append(f"표: {', '.join(tables[:2])}")
@@ -169,6 +209,8 @@ def _result_line(r: CalcResult, recs: dict, held_text: str | None) -> list[str]:
         parts.append(f"항목: {', '.join(items[:4])}{' …' if len(items) > 4 else ''}")
     if keys:
         parts.append(keys)
+    if unit:
+        parts.append(f"단위: {unit}")
     lines = ["- " + " | ".join(parts)]
     if held_text:
         lines.append(f"  참고 표시 사유: {held_text}")
@@ -184,7 +226,7 @@ def judge_prompt(bundle, results: list[CalcResult], m3: Module3Output, recs: dic
         lines += ["[하위 질문]", *(f"- {sid}: {text}" for sid, text in subs)]
     lines += ["", "[계산 결과]"]
     for r in results:
-        lines += _result_line(r, recs, held.get(r.sub_question_id))
+        lines += _result_line(r, recs, held.get(r.sub_question_id), _step_select(m3, r.step_id))
     return "\n".join(lines)
 
 
@@ -235,7 +277,7 @@ def review_results(bundle, m3: Module3Output, charts=None, chat: Callable[..., A
         # 이름은 같아도 계산 종류가 다르면(증감률을 물었는데 원래 값) 풀지 않는다 — LLM 판정과 같은 기준
         sids = {w.sub_question_id for w in m3.chart_plan.withheld if w.text == text and w.sub_question_id and not w.chart_id}
         misfit = sorted(sid for sid in sids
-                        if not all(_op_fits(r, _measures(m3, charts, sid)) for r in ok if r.sub_question_id == sid))
+                        if not all(_op_fits(r, _measures(m3, charts, sid, bundle)) for r in ok if r.sub_question_id == sid))
         if misfit:
             rv.notes.append(f"{TAG} {', '.join(misfit)}: 이름은 같은 자료지만 계산 종류가 달라 참고 표시를 그대로 둡니다")
             continue
@@ -274,13 +316,15 @@ def review_results(bundle, m3: Module3Output, charts=None, chat: Callable[..., A
     for r in pending:
         rel, why = got.get(r.step_id, ("모름", ""))
         rv.verdicts.append(Verdict(r.step_id, r.sub_question_id, rel, "LLM", why))
-    rv.notes.append(f"{TAG} LLM: " + " · ".join(f"{v.step_id} {v.relation}" for v in rv.verdicts if v.how == "LLM"))
+    # [CHANGED 12-05] LLM 의 이유도 남긴다 (이전: 'a1 모름' 만 남아 왜 그렇게 판정했는지 알 수 없었다)
+    rv.notes.append(f"{TAG} LLM: " + " · ".join(f"{v.step_id} {v.relation}" + (f" ({v.reason})" if v.reason else "")
+                                                 for v in rv.verdicts if v.how == "LLM"))
 
     # 참고 결과: 그 하위 질문의 결과가 모두 '답' 이고 계산 종류가 맞으면 참고 표시를 푼다
     for sid in dict.fromkeys(r.sub_question_id for r in refs):
         mine = [r for r in ok if r.sub_question_id == sid]
         rels = [rv.relation_of(r.step_id) for r in mine]
-        measures = _measures(m3, charts, sid)
+        measures = _measures(m3, charts, sid, bundle)
         if mine and all(x == ANSWER for x in rels):
             if all(_op_fits(r, measures) for r in mine):
                 rv.released_subs.append(sid)

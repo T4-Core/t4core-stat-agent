@@ -95,7 +95,11 @@ def run_chat(question, today=None, top_k=None, n_views=None, max_rows=40, auto_s
     if answer_mode == "modules":
         from backend.agent.modules import as_answer_result
         from backend.agent.qa import run_modules_with_qa      # QA: 모듈 사이마다 형식 검사·대응 (backend/agent/qa)
-        out["modules"] = run_modules_with_qa(vs, analysis=analysis, draw=draw, max_rows=max_rows)
+        # [NEW 12-05] View 고르기는 첫 질문 경로(여기)에서만 켠다 (backend/agent/view_pick.py · switches.USE_VIEW_PICK).
+        #   사용자가 표를 직접 고른 경우(view_selections)는 그 선택을 따른다. 멀티턴(backend/agent/conversation)은 이 함수를 쓰지 않는다
+        # [NEW 12-06] 모듈 3 항목 신뢰도 여기서만 켠다 (LLM 이 고른 항목 그대로 · switches.TRUST_LLM_ITEM)
+        out["modules"] = run_modules_with_qa(vs, analysis=analysis, draw=draw, max_rows=max_rows,
+                                             pick_views=not (view_selections and prev.get("views")), trust_item=True)
         qa = out["modules"]["qa"]
         if out["modules"].get("answer"):
             out["result"] = as_answer_result(out["modules"])

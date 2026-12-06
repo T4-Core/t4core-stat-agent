@@ -355,7 +355,7 @@ flowchart LR
 | pyramid | 첫 group 왼쪽, 둘째 오른쪽 |
 | pie · donut · treemap | 이름 + 비율 |
 | radar | 계열별 닫힌 다각형 |
-| map | 시도 지도 (시도 경계 위 초록 색이 값 + 이름 · 값, 울릉도 · 독도는 작은 지도). 경계는 `draw_chart_module/geo/sido.geojson`. 시군구는 아직 없음 |
+| map | 시도 지도 (시도 경계 위 초록 색이 값 + 이름 · 값, 울릉도 · 독도는 작은 지도). 경계는 `draw_chart_module/geo/sido.geojson`. [NEW 12-04] 표의 지역이 시군구면 시군구 지도 (그 시도 · 시만 확대, `geo/sigungu.geojson`). 읍면동은 아직 없어 값 순서 칸. 지도 figure 는 `layout.meta.fallback` 에 칸 지도를 함께 실어, 사용자 화면이 지도를 그리지 못하면 칸 지도로 그린다 |
 | heatmap | x × y 칸 색이 값 |
 | scatter · bubble | 점 (bubble은 크기 = size) |
 | dumbbell | 범주마다 시작 · 끝 두 점을 선으로 |
