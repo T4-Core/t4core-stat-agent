@@ -62,10 +62,15 @@ def _is_ratio(text: str) -> bool:
     return any(w in text for w in _RATIO_WORDS)
 
 
-def matches(item: str | None, indicator: str | None, strict: bool = False, modifiers=frozenset()) -> bool:
+def matches(item: str | None, indicator: str | None, strict: bool = False, modifiers=frozenset(), asked: str = "") -> bool:
     """항목이 지표에 대응하는가. strict=True 면 수식어 허용 없이 이름이 같을 때만 (View 가 '지표와 맞는 항목 없음' 이라고 한 경우)
     modifiers: [NEW 11-25] 질문이 요청한 수식어 (성별: 남자 · 남 · 남성 …). 항목 = 수식어 + 지표 이면 대응으로 본다.
-      '남녀 인구' 를 물었을 때 표의 '남자인구수' 는 인구수의 일부가 아니라 질문이 요청한 값이다. 수식어가 질문에 없으면 지금처럼 다른 지표"""
+      '남녀 인구' 를 물었을 때 표의 '남자인구수' 는 인구수의 일부가 아니라 질문이 요청한 값이다. 수식어가 질문에 없으면 지금처럼 다른 지표
+    asked: [NEW 12-05] 이 하위 질문이 말한 문장 (띄어쓰기를 뺀 하위 질문 문장 · 조건 값. planner._asked_text).
+      항목 = 앞말 + 지표 이고 앞말(두 글자 이상)이 이 문장에 있으면 대응으로 본다 — 성별 수식어와 같은 자리, 같은 조건(strict · 비율 지표는 보지 않음).
+      골든 12-05 '2018년 하동군에서 다문화 부부가 이혼한 건 몇 건이야?': LLM 이 고른 '다문화 이혼건수(건)' 을 지표 '이혼건수' 와
+      다르다고 보고 View 의 '전체 이혼건수(건)' 로 바꿔 112건(전체)으로 답했다 (다문화는 11건).
+      앞말이 질문에 없으면 지금처럼 다른 지표 (총인구를 물었는데 남자인구수 · 전체 가구수를 물었는데 1인가구수)"""
     if not item or not indicator:
         return True                                   # 비교할 것이 없으면 막지 않는다
     ib, idesc = _split(item, derived=False)
@@ -82,6 +87,8 @@ def matches(item: str | None, indicator: str | None, strict: bool = False, modif
         if a.endswith(b) and a[:-len(b)] in _HARMLESS_PREFIX:
             return True
         if a.endswith(b) and a[:-len(b)] in modifiers:      # [NEW 11-25] 남자 + 인구 ↔ 인구 (질문이 성별을 요청했을 때만)
+            return True
+        if a.endswith(b) and len(a) - len(b) >= 2 and a[:-len(b)] in asked:   # [NEW 12-05] 다문화 + 이혼 ↔ 이혼 (질문이 '다문화' 를 말했을 때만)
             return True
     return False
 
@@ -135,7 +142,7 @@ def measure_compatible(indicator: str | None, source_unit: str | None) -> bool |
 
 
 def correspondence(item: str | None, source_unit: str | None, indicators: list[str], targets: list[str],
-                   aliases: list[str] | tuple = (), strict: bool = False, modifiers=frozenset()) -> str | None:
+                   aliases: list[str] | tuple = (), strict: bool = False, modifiers=frozenset(), asked: str = "") -> str | None:
     """항목이 요청한 지표에 대응하는 경로: "name" · "target" · "alias". 대응하지 않으면 None
 
       name   항목 이름이 지표와 대응. 측정 호환이 **False** 일 때만 거부한다 (표에 없는 지표는 판정할 수 없어 기존대로 승인 — 회귀 방지)
@@ -143,11 +150,12 @@ def correspondence(item: str | None, source_unit: str | None, indicators: list[s
       alias  지표가 개수일 때 항목이 원문표현 · 조건 값과 같다 (보증부월세, 국제결혼이주자). 측정 호환이 **True** 일 때만 승인한다.
              (View 의 분류 구조 · 조건의 분류 축 확인은 호출한 쪽이 한다)
     지표가 비율 · 증가(인구성장률)이면 대상 · 별칭 이름이 맞아도 지표가 아니므로 통과시키지 않는다 (검토 11)
-    modifiers: [NEW 11-25] 질문이 요청한 수식어 (matches 참고). 이름 경로에만 쓴다"""
+    modifiers: [NEW 11-25] 질문이 요청한 수식어 (matches 참고). 이름 경로에만 쓴다
+    asked: [NEW 12-05] 이 하위 질문이 말한 문장 (matches 참고). modifiers 와 같이 이름 경로에만 쓴다"""
     if not indicators:
         return "name"
     for i in indicators:
-        if matches(item, i, strict, modifiers) and measure_compatible(i, source_unit) is not False:
+        if matches(item, i, strict, modifiers, asked) and measure_compatible(i, source_unit) is not False:
             return "name"
     counts = [i for i in indicators if is_count_indicator(i)]
     # 대상 경로는 기존 동작이라 판정할 수 없을 때(None)는 승인을 유지하고, 맞지 않을 때(False)만 거부한다 (회귀 방지: 단위를 모르는 View 의 1인가구 ↔ 가구수).
@@ -165,10 +173,17 @@ def corresponds(item: str | None, indicators: list[str], targets: list[str], str
     return correspondence(item, source_unit, indicators, targets, aliases, strict) is not None
 
 
-_CATEGORY_LABELS = {"계", "합계", "전체", "남자", "여자", "남", "여", "남성", "여성", "소계"}
+# [CHANGED 12-04] '남편' · '아내' 추가: 혼인 · 이혼 표(시도/사별후 재혼연령별 혼인 · 평균재혼연령 …)의 항목 남편 · 아내는 지표가 아니라
+#   '누구의 연령 · 국적 기준인지' 를 나누는 값이고, 값 자체가 표의 지표(혼인건수 · 평균연령 …)다.
+#   이전: 항목 '남편' 을 지표 '혼인건수' 와 견주어 맞지 않는다고 보고 'View 신뢰' 대체('찾지 못했어요. 대신 … 보여드릴게요' 참고)로 나갔다.
+#   이름 전체가 같을 때만이라 '남편의 수' · '외국인 아내' · '남편-전체혼인건수' 처럼 이름이 지표인 항목은 지금처럼 검사한다
+_CATEGORY_LABELS = {"계", "합계", "전체", "남자", "여자", "남", "여", "남성", "여성", "소계", "남편", "아내"}
+
+# [NEW 12-04] 남편 · 아내 항목의 성별 (모듈 1 backend/rag/view/build.py 의 SPOUSE_SEX 와 같은 규칙). 모듈 3 의 성별 확인(planner._item_sex)이 쓴다
+SPOUSE_SEX = {"남편": "남자", "아내": "여자"}
 
 
 def is_category_label(item: str | None) -> bool:
-    """항목 값이 지표 이름이 아니라 구분 값(나이 · 성별 · 총계)인가. 항목 열에 0세 · 남자 같은 값이 든 표는 항목으로 지표를 알 수 없다 → 검사하지 않는다"""
+    """항목 값이 지표 이름이 아니라 구분 값(나이 · 성별 · 총계 · 남편 · 아내)인가. 항목 열에 0세 · 남자 같은 값이 든 표는 항목으로 지표를 알 수 없다 → 검사하지 않는다"""
     t = re.sub(r"\s+", "", _PAREN.sub("", item or ""))
     return t in _CATEGORY_LABELS or bool(re.fullmatch(r"\d+(?:[-~]\d+)?세(?:이상)?", t))

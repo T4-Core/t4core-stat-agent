@@ -18,17 +18,21 @@ from backend.agent.chart_calculate.planner import Decision
 from backend.schemas.chart import Module3Output, Module3Request
 
 
-def _run(request: Module3Request, decision: Decision | None, chat: Callable[..., Any] | None) -> Module3Trace:
-    state = graph.invoke({"request": request, "decision": decision}, config={"configurable": {"chat": chat}})
+def _run(request: Module3Request, decision: Decision | None, chat: Callable[..., Any] | None,
+         trust_item: bool = False) -> Module3Trace:
+    state = graph.invoke({"request": request, "decision": decision},
+                         config={"configurable": {"chat": chat, "trust_item": trust_item}})
     return state["trace"]
 
 
 def run_module3(request: Module3Request, decision: Decision | None = None,
-                chat: Callable[..., Any] | None = None) -> Module3Output:
-    """decision 을 주면 HCX 를 부르지 않는다 (Swagger 시험·테스트·재실행용)"""
-    return _run(request, decision, chat).output
+                chat: Callable[..., Any] | None = None, trust_item: bool = False) -> Module3Output:
+    """decision 을 주면 HCX 를 부르지 않는다 (Swagger 시험·테스트·재실행용)
+    trust_item: [NEW 12-06] 항목 신뢰 — LLM 이 고른 항목을 지표 이름 규칙으로 바꾸거나 막지 않는다 (planner._Planner.trust_picks).
+      QA 첫 질문 경로만 True 로 넘긴다 (qa_nodes.module3). 기본 False = 지금 규칙 그대로 (멀티턴 · 단독 API)"""
+    return _run(request, decision, chat, trust_item).output
 
 
 def run_module3_trace(request: Module3Request, decision: Decision | None = None,
-                      chat: Callable[..., Any] | None = None) -> Module3Trace:
-    return _run(request, decision, chat)
+                      chat: Callable[..., Any] | None = None, trust_item: bool = False) -> Module3Trace:
+    return _run(request, decision, chat, trust_item)

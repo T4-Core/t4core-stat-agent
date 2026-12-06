@@ -70,6 +70,10 @@ Invoke-RestMethod http://localhost:8000/api/v1/rag/hcx-check | ConvertTo-Json -D
 
 ```
 
+```bash
+curl -s http://localhost:8000/api/v1/rag/hcx-check | python -X utf8 -m json.tool --no-ensure-ascii
+```
+
 ### 접속 주소
 
 | 화면 | 주소 | 이동 방법 |
@@ -94,6 +98,7 @@ frontend/web/
 ├─ vite.config.ts          사용자 화면 개발 서버 설정
 ├─ .env.example            사용자 화면 설정 예시
 ├─ public/character/       3D 나무늘보 파일
+├─ public/plotly-topojson/ 지도 차트 바탕 파일 world_110m.json (Natural Earth, 퍼블릭 도메인)
 ├─ scripts/
 │  ├─ dev.mjs              두 서버를 함께 켜고 끄는 스크립트
 │  └─ generate-api-types.mjs  백엔드 스키마로 API 타입 생성
@@ -142,4 +147,5 @@ Supabase 프로젝트와 팀원 계정 설정은 [admin/supabase/SETUP.md](admin
 - **쿼리 실행:** 각자 PC의 백엔드에서 실행되며, 결과만 Supabase에 저장되어 팀원과 공유됩니다.
 - **결과 저장:** 백엔드 응답을 압축해 저장하므로 History에서 차트, 답변, 중간 단계를 다시 볼 수 있습니다.
 - **분리 구조:** `admin/`은 `src/`를 가져다 쓰지만, `src/`의 화면 코드는 `admin/`을 가져오지 않습니다.
+- **지도 차트:** 차트 라이브러리(Plotly)가 지도를 그릴 때 받는 바탕 파일은 `public/plotly-topojson/`에서 앱이 직접 줍니다 (cdn.plot.ly에 접속하지 않음). 그래도 지도를 그리지 못하면 백엔드가 지도와 함께 보낸 칸 지도(`layout.meta.fallback`)로 바꿔 그립니다.
 - **보안:** `VITE_`로 시작하는 값은 브라우저에 공개되므로 비밀값을 넣지 않습니다. Supabase 데이터는 로그인한 팀원만 읽을 수 있습니다.

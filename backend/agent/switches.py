@@ -5,6 +5,9 @@
   ② USE_HCX_PROMPT         프롬프트           True = HCX용  /  False = 다른 모델용 (backend/agent/prompts_other.py)
   ③ TRUST_VIEW_INDICATOR   모듈 3 'View 신뢰' 켬 / 끔 (권장 1 + 비어 있는 차트 · 계산을 View 값 그대로)
   ④ USE_RESULT_JUDGE       [NEW 12-03] 결과 판정 LLM 켬 / 끔 (모듈 3 결과가 질문의 답 · 참고 · 무관인지, answer_compose/review.py)
+  ⑤ USE_VIEW_PICK          [NEW 12-05] View 고르기 LLM 켬 / 끔 ([CHANGED 12-06] LLM 이 1 · 2 · 3순위 View 를 모두 보고 가장 맞는 것을 고름,
+                           backend/agent/view_pick.py)
+  ⑥ TRUST_LLM_ITEM         [NEW 12-06] 모듈 3 항목 신뢰 켬 / 끔 (LLM 이 고른 항목을 지표 이름 규칙으로 바꾸거나 막지 않음)
 
 적용 범위: 모듈 2 (measure 판단) · 모듈 3 (계산 계획 · 막는 규칙) · 모듈 6 (답변 문장) · 기본 답변 (answer.py).
 질의 분석 · 검색(backend/rag)은 이 파일을 따르지 않는다 — 그쪽 대화 모델은 configs/llm.yaml 의 chat_model 그대로.
@@ -42,11 +45,30 @@ TRUST_VIEW_INDICATOR = True
 #   False: 규칙 판정만 ('-계' · '(계)' · 단위 괄호만 다른 이름) — LLM 을 더 부르지 않는다
 USE_RESULT_JUDGE = True
 
+# ⑤ [NEW 12-05] View 고르기 (backend/agent/view_pick.py) — QA 앞 · 모듈 2 입력을 만든 직후에 한 번
+#   True : 하위 질문마다 View 가 2개 이상이면 대화 모델을 1번 더 불러, 1 · 2 · 3순위 View 를 모두 보고 질문에 가장 맞는 View 를 고르게 한다.
+#          고른 View 를 1순위로 올린다 (모듈 2 · 3 · 5 · 6 이 모두 그 View 를 쓴다)
+#          [CHANGED 12-06] 이전: LLM 은 View 마다 빠진 것만 적고, 1순위에 빠진 것이 있을 때만 빠진 것 없는 View 로 바꿨다
+#   False: 검색 순서 그대로 — LLM 을 더 부르지 않는다
+#   첫 질문 경로(backend/agent/pipeline.run_chat)에서만 돈다. 멀티턴(backend/agent/conversation)은 켜서 넘기지 않으므로 이 값과 상관없이 그대로
+USE_VIEW_PICK = True
+
+# ⑥ [NEW 12-06] 모듈 3 항목 신뢰 (backend/agent/chart_calculate/planner.py 의 trust_picks · trust_rows)
+#   True : 모듈 3 LLM 이 고른 항목을 그대로 쓴다. 지표 이름 · 성별이 질문과 달라 보여도 다른 항목으로 바꾸거나 보류하지 않고,
+#          '찾지 못했어요. 대신 …' (참고) 표시도 하지 않는다
+#          (예: '다문화 출생아수' 를 골랐는데 지표 '출생아수' 와 다르다며 '전체 출생아수' 로 바꾸던 규칙을 끈다)
+#          LLM 이 항목을 비워 둔 선택만 지금 규칙으로 채운다 (지표가 9가지 섞인 차트가 비지 않게 — 골든 T2-treemap)
+#   False: 지금처럼 지표 이름 규칙으로 확인한다 (다르면 맞는 항목으로 바꾸거나 계산을 보류)
+#   ⑤ 와 같이 첫 질문 경로에서만 돈다. 멀티턴은 켜서 넘기지 않으므로 이 값과 상관없이 지금 규칙 그대로
+TRUST_LLM_ITEM = True
+
 # [NEW 12-02] 테스트는 내 PC 의 분기 값(위에서 바꾼 True/False)을 따라가지 않고 기본값으로 돈다 — tests/conftest.py 가 AGENT_SWITCHES=default 를 둔다
 #   (configs/llm.yaml 의 LLM_CONFIG=none 과 같은 이유: 별도 프로세스로 도는 시나리오 테스트도 같은 값을 받는다). 평소 실행에는 영향 없음
 #   [NEW 12-03] 테스트에서는 결과 판정 LLM 을 끈다 (가짜 chat 의 응답 순서가 밀리지 않게 · 실제 LLM 을 부르지 않게). 켜서 보는 테스트는 직접 켠다
 if os.getenv("AGENT_SWITCHES", "").strip().lower() == "default":
     USE_HCX, USE_HCX_PROMPT, TRUST_VIEW_INDICATOR, USE_RESULT_JUDGE = True, True, True, False
+    USE_VIEW_PICK = False    # [NEW 12-05] 테스트에서는 View 고르기 LLM 도 끈다 (켜서 보는 테스트는 직접 켠다)
+    TRUST_LLM_ITEM = False   # [NEW 12-06] 테스트에서는 모듈 3 항목 신뢰도 끈다 (지금 규칙을 보는 테스트가 그대로 돈다. 켜서 보는 테스트는 직접 켠다)
 
 
 def chat_model() -> str | None:

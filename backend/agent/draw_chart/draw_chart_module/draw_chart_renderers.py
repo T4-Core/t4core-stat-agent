@@ -8,10 +8,12 @@
 import functools
 import json
 import math
+from collections import Counter
 from pathlib import Path
 
 import plotly.graph_objects as go
 
+from . import draw_chart_geo as geo
 from .draw_chart_format import (COLOR_SCALE, LABEL_MAX_POINTS, MAP_COLOR_SCALE, MAP_MISSING_COLOR, SERIES_COLORS, aligned,
                                 aligned_ticks, axis_title, categories,
                                 digits_of, display_for, fallback_digits, few_bars, fmt, is_missing, missing_warning, nice_step,
@@ -320,10 +322,13 @@ def draw_radar(df, content, displays):
     return traces, layout, warns
 
 
-# ── map: region, value (시도 지도) ───────────────
+# ── map: region, value (시도 지도 · 시군구 지도) ───────────────
 # [CHANGED 12-02] 시도 17곳 경계(geo/sido.geojson) 위에 값만큼 색칠한다. 경계는 국토교통부 센서스 시군구경계(2025-06-30 기준)를
 #   시도로 합치고 줄인 것 (만드는 법 · 출처 · 점검 결과는 geo/README.md). 이전: 시도 17곳을 격자 칸에 놓은 칸 지도 (아래 SIDO_TILES).
-#   칸 지도는 이제 경계 파일을 읽지 못할 때만 쓴다. 시군구 지도는 아직 없음
+#   칸 지도는 이제 경계 파일을 읽지 못할 때만 쓴다.
+# [NEW 12-04] 시군구 지도: 표의 지역이 시군구(서울의 구, 경기의 시군, 수원시의 구 …)면 그 시도(또는 시)만 확대해 시군구 경계에
+#   색칠한다 (geo/sigungu.geojson, 이름 맞추기는 draw_chart_geo). 경계를 읽지 못하면 대략 위치의 칸 지도, 위치도 모르면 값 순서 칸.
+#   읍면동 경계는 아직 없다 → 읍면동 표는 값 순서 칸으로 그린다
 SIDO_GEOJSON = Path(__file__).resolve().parent / "geo" / "sido.geojson"
 MAP_LINE = "#ffffff"                # 시도 경계선
 MAP_TEXT = "#1e2928"                # 이름 · 값 글씨 (사용자 화면의 글씨 색과 같다)
@@ -413,10 +418,35 @@ def sido_geo():
 
 
 def draw_map(df, content, displays):
-    """맵: 시도 경계 위에 값만큼 색칠 + 시도마다 이름 · 값. 울릉도 · 독도는 오른쪽 위 작은 지도 (독도는 점)
+    """맵: 표의 지역 이름을 보고 지도를 고른다 [CHANGED 12-04]
+      · 시군구가 가장 많으면 → 시군구 지도 (_area_map: 그 시도 · 시만 확대)
+      · 시도가 가장 많으면   → 시도 지도 (_sido_map: 12-02 그대로)
+      · 지도에서 찾은 지역이 적으면(읍면동 등) → 값 순서 칸 (_value_grid)
+    options.geo_level 은 쓰지 않는다 (읍면동 행도 '시군구'로 오는 표가 있다)
+    약속: 필수 region·value / long 행 / 숫자 value"""
+    names = [str(x) for x in df[content.encoding["region"]]]
+    index_error = None
+    try:
+        kinds = geo.classify(names)
+    except (OSError, ValueError, KeyError, TypeError) as e:                 # 지역 목록을 못 읽음 → 시도 · 전국만 알아본다
+        index_error = e
+        kinds = [("national", None) if geo.squash(n) in geo.NATIONAL else ("sido", s) if (s := geo.sido_of_name(n))
+                 else ("unknown", None) for n in names]
+    n = Counter(k for k, _ in kinds)
+    if n["sub"] and n["sub"] >= n["unknown"] and n["sub"] >= n["sido"]:
+        return _area_map(df, content, displays, names, kinds)
+    if n["sido"] and n["sido"] >= n["unknown"] + n["sub"]:
+        return _sido_map(df, content, displays)
+    why = (f"지역 목록 파일을 읽지 못해 ({geo.REGIONS_JSON.name}: {type(index_error).__name__}) 값 순서 칸으로 그림"
+           if index_error else f"지도에서 찾은 지역이 적어 (시도 {n['sido']} · 시군구 {n['sub']} / {len(names)}행) 값 순서 칸으로 그림 "
+                               f"(읍면동 지도는 아직 없음)")
+    return _value_grid(df, content, displays, names, kinds, why)
+
+
+def _sido_map(df, content, displays):
+    """시도 지도: 시도 경계 위에 값만큼 색칠 + 시도마다 이름 · 값. 울릉도 · 독도는 오른쪽 위 작은 지도 (독도는 점)
     지도에 없는 지역(전국 · 시군구 등)은 빼고 경고. 값이 없는 시도 · 표에 없는 시도는 회색 (마우스를 올리면 '자료 없음')
-    data[0] = 색칠한 시도 (locations = 시도 약칭, z = 값). 경계 파일을 읽지 못하면 칸 지도로 그린다 (+ 경고)
-    약속: 필수 region·value / long 행 / 숫자 value / options.geo_level(시도)"""
+    data[0] = 색칠한 시도 (locations = 시도 약칭, z = 값). 경계 파일을 읽지 못하면 칸 지도로 그린다 (+ 경고)"""
     try:
         geo, east = sido_geo()
     except (OSError, ValueError, KeyError, TypeError) as e:
@@ -443,7 +473,7 @@ def draw_map(df, content, displays):
         else:
             painted[key] = (name, row[v_col])
     if not painted:
-        raise ValueError("지도에 칠할 수 있는 시도가 없음 (시군구 지도는 아직 없음)")
+        raise ValueError("지도에 칠할 수 있는 시도가 없음")
     if skipped:
         warns.append(f"지도에 없는 지역 {len(skipped)}개 제외: {', '.join(skipped)}")
     if missing:
@@ -516,7 +546,23 @@ def draw_map(df, content, displays):
         layout["geo2"] = {**bare, "showframe": False,
                           "domain": {"x": [0.70, 0.98], "y": [0.80, 1.0]},
                           "lonaxis": {"range": INSET_VIEW["lon"]}, "lataxis": {"range": INSET_VIEW["lat"]}}
-    return traces, layout, warns
+    return traces, _with_fallback(layout, lambda: _tile_map(df, content, displays)), warns
+
+
+# [NEW 12-04] 화면에서 지도를 그리지 못할 때 쓸 칸 지도를 지도 그림에 함께 싣는다.
+#   사용자 화면(frontend PlotlyChart)은 지도를 그리다 실패하면(지도 바탕 파일 world_110m.json 을 받지 못하는 등)
+#   '차트를 표시하지 못했어요' 대신 이 칸 지도로 바꿔 그린다. 칸 지도 = 경계 파일을 읽지 못할 때 서버가 그리는 것과 같은 그림
+FALLBACK_ERRORS = (ValueError, KeyError, TypeError, OSError)
+
+
+def _with_fallback(layout, build):
+    """layout.meta.fallback = {data: 칸 지도 trace 목록, layout: 칸 지도 layout} 을 더한 layout
+    칸 지도를 만들다 실패하면 싣지 않는다 (지도는 그대로). 칸 지도의 경고는 버린다 (서버는 지도를 그렸으므로)"""
+    try:
+        traces, fallback, _ = build()
+    except FALLBACK_ERRORS:
+        return layout
+    return {**layout, "meta": {"fallback": {"data": [t.to_plotly_json() for t in traces], "layout": fallback}}}
 
 
 def _tile_map(df, content, displays):
@@ -542,7 +588,7 @@ def _tile_map(df, content, displays):
         text[r][c] = f"{key}<br>{fmt(row[v_col], d, with_unit=False)}"
         hover[r][c] = f"{row[r_col]}<br>{fmt(row[v_col], d)}"
     if all(v is None for line in z for v in line):
-        raise ValueError("타일 지도에 놓을 수 있는 시도가 없음 (시군구 지도는 아직 없음)")
+        raise ValueError("타일 지도에 놓을 수 있는 시도가 없음")
     if skipped:
         warns.append(f"지도에 없는 지역 {len(skipped)}개 제외: {', '.join(skipped)}")
     vals = [v for line in z for v in line if v is not None]
@@ -561,6 +607,231 @@ def _tile_map(df, content, displays):
               "yaxis": {**hidden, "autorange": "reversed", "scaleanchor": "x", "constrain": "domain"},
               "plot_bgcolor": "rgba(0,0,0,0)"}
     return [trace], layout, warns
+
+
+# ── 시군구 지도 [NEW 12-04] ───────────────────────
+AREA_LABEL_MAX = 25            # 그릴 범위의 지역이 이 이하면 지역마다 글씨
+AREA_EXTREME_MAX = 60          # 이 이하면 값이 가장 큰 곳 · 작은 곳만 글씨, 넘으면(전국 시군구) 글씨 없음. 나머지는 마우스를 올리면
+GRID_TEXT_MAX = 60             # 칸 지도 · 값 순서 칸: 칸이 이 이하면 칸 안에 이름 · 값
+NEIGHBOR_LINE = "#c3cecb"      # 이웃 시도 테두리 (그릴 범위 밖, 색칠하지 않음)
+NEIGHBOR_TEXT = "#8f9b99"      # 이웃 시도 이름
+VIEW_PAD = 0.04                # 그릴 범위 둘레 여유 (가로 · 세로의 비율)
+BARE_GEO = {"showland": False, "showocean": False, "showlakes": False, "showrivers": False, "showcountries": False,
+            "showcoastlines": False, "showframe": False, "bgcolor": "rgba(0,0,0,0)", "projection": {"type": "mercator"}}
+
+
+def _paint_range(z):
+    """색 범위 (lo, hi, 값이 하나뿐인가). 값이 모두 같으면 가운데 색이 되게 위아래로 넓힌다"""
+    lo, hi = min(z), max(z)
+    if lo == hi:
+        pad = abs(lo) * 0.1 or 1
+        return lo - pad, hi + pad, True
+    return lo, hi, False
+
+
+def _area_map(df, content, displays, names, kinds):
+    """시군구 지도: 그릴 범위(그 시도 또는 그 시)의 시군구 경계 + 값만큼 색칠. 범위 안에서 값이 없는 곳은 회색 '자료 없음'
+    범위가 시도 4곳 이상이면 가벼운 경계. 울릉군은 다른 지역과 함께면 오른쪽 위 작은 지도
+    data[0] = 색칠한 지역 (locations = 표의 지역 이름, z = 값). 경계를 읽지 못하면 대략 위치의 칸 지도 (+ 경고)"""
+    plan = geo.plan_area(names, kinds)
+    warns = list(plan.warns)
+    regions, _ = geo.region_index()
+    d = display_for(content, displays)
+    vals = df[content.encoding["value"]].tolist()
+    painted, missing = {}, {}                                   # 코드 → (표의 이름, 값) / 코드 → 표의 이름
+    for i, name, code in plan.rows:
+        if is_missing(vals[i]):
+            missing[code] = name
+        else:
+            painted[code] = (name, vals[i])
+    if not painted:                                             # 예: '고성군' 한 행 (강원 · 경남 중 어디인지 모름)
+        traces, layout, more = _value_grid(df, content, displays, names, kinds, "지도에 칠할 수 있는 지역이 없어 값 순서 칸으로 그림")
+        return traces, layout, [*more[:1], *warns, *more[1:]]
+    if missing:
+        warns.append(f"값이 없는 지역 {len(missing)}곳은 회색(자료 없음)으로 그림: {', '.join(missing.values())}")
+    # 칸 지도 (값이 있는 지역만, 대략 위치): 경계를 읽지 못하면 이것을 그리고, 지도를 그리면 화면용 예비 그림으로 싣는다
+    cells = [(regions[c]["short"], _full_name(c), v, tuple(regions[c]["label"])) for c, (_, v) in painted.items()]
+    try:
+        shapes, _ = geo.shapes_for(plan.sidos)
+        if lost := [regions[c]["name"] for c in painted if c not in shapes]:
+            raise KeyError(f"경계에 없는 지역: {lost}")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        traces, layout, more = _grid_map(cells, d)
+        return traces, layout, [f"지도 경계 파일을 읽지 못해 칸 지도로 그림 ({geo.SIGUNGU_GEOJSON.name}: {type(e).__name__})",
+                                *warns, *more]
+
+    context = [c for c in plan.context if c in shapes]
+    inset = [c for c in context if c in geo.INSET_CODES] if len(context) > 1 else []
+    if inset and all(c in inset for c in painted):              # 칠한 곳이 울릉군뿐이면 작은 지도 없이
+        inset = []
+    main = [c for c in context if c not in inset]
+    loc = [c for c in main if c in painted]
+    z_of = {c: scaled(v, d) for c, (_, v) in painted.items()}
+    lo, hi, one_value = _paint_range(list(z_of.values()))
+    paint = {"colorscale": MAP_COLOR_SCALE, "zmin": lo, "zmax": hi}
+    grey = {"colorscale": [[0, MAP_MISSING_COLOR], [1, MAP_MISSING_COLOR]], "zmin": 0, "zmax": 1, "showscale": False}
+    common = {"hovertemplate": "%{customdata}<extra></extra>", "marker": {"line": {"color": MAP_LINE, "width": 1}},
+              "showlegend": False}
+
+    def shapes_of(codes, ids):                                  # 그 지역 경계만, id 는 locations 와 같게
+        return {"type": "FeatureCollection", "features": [{**shapes[c], "id": i} for c, i in zip(codes, ids)]}
+
+    def tip(c):
+        return f"{_full_name(c)}<br>{fmt(painted[c][1], d) if c in painted else '자료 없음'}"
+
+    ids = [painted[c][0] for c in loc]
+    traces = [go.Choropleth(geojson=shapes_of(loc, ids), locations=ids, z=[z_of[c] for c in loc], customdata=[tip(c) for c in loc],
+                            **paint, **common, geo="geo", showscale=not one_value,
+                            colorbar={"title": {"text": unit_text(d)}, "tickformat": tick_format(d),
+                                      "len": 0.6, "thickness": 12, "x": 1.0, "y": 0.35})]
+    if empty := [c for c in main if c not in painted]:
+        traces.append(go.Choropleth(geojson=shapes_of(empty, empty), locations=empty, z=[0] * len(empty),
+                                    customdata=[tip(c) for c in empty], **grey, **common, geo="geo"))
+    lon_range, lat_range = _view([shapes[c] for c in main])
+    traces += _neighbors(plan.sidos, lon_range, lat_range)
+    # 글씨: 지역이 적으면 모두 (값이 없는 곳은 이름만), 조금 많으면 값이 가장 큰 곳 · 작은 곳만, 아주 많으면 없음
+    if len(main) <= AREA_LABEL_MAX:
+        shown = main
+    elif len(main) <= AREA_EXTREME_MAX and loc:
+        shown = list(dict.fromkeys([max(loc, key=z_of.get), min(loc, key=z_of.get)]))
+    else:
+        shown = []
+    lon, lat, text = [], [], []
+    for c in shown:
+        lon.append(regions[c]["label"][0])
+        lat.append(regions[c]["label"][1])
+        if c in painted:
+            back = scale_color(MAP_COLOR_SCALE, (z_of[c] - lo) / (hi - lo))
+            text.append(map_label([regions[c]["short"], fmt(painted[c][1], d, with_unit=False)], back))
+        else:
+            text.append(map_label([regions[c]["short"]], _rgb(MAP_MISSING_COLOR)))
+    if text:
+        traces.append(go.Scattergeo(lon=lon, lat=lat, text=text, mode="text", textfont={"size": 10, "color": MAP_TEXT},
+                                    hoverinfo="skip", showlegend=False, geo="geo"))
+    layout = {"margin": {"t": 70, "b": 40, "l": 20, "r": 20},
+              "geo": {**BARE_GEO, "domain": {"x": [0, 0.78 if inset else 0.9], "y": [0, 1]},
+                      "lonaxis": {"range": lon_range}, "lataxis": {"range": lat_range}}}
+    if inset:                                                   # 울릉군 (울릉도 · 독도) 작은 지도
+        c = inset[0]
+        iid = painted[c][0] if c in painted else c
+        if c in painted:
+            fill = {"z": [z_of[c]], **paint, "showscale": False}
+            dot = {"color": [z_of[c], z_of[c]], "colorscale": MAP_COLOR_SCALE, "cmin": lo, "cmax": hi}
+        else:
+            fill, dot = {"z": [0], **grey}, {"color": MAP_MISSING_COLOR}
+        traces.append(go.Choropleth(geojson=shapes_of([c], [iid]), locations=[iid], customdata=[tip(c)], **fill, **common,
+                                    geo="geo2"))
+        traces.append(go.Scattergeo(lon=[ULLEUNG_LABEL[0], DOKDO[0]], lat=[ULLEUNG_LABEL[1], DOKDO[1]], text=["울릉도", "독도"],
+                                    mode="markers+text", textposition=["middle right", "middle left"],
+                                    textfont={"size": 10, "color": MAP_TEXT},
+                                    marker={"size": [0, 6], **dot, "line": {"width": 1, "color": MAP_GUIDE}},
+                                    hoverinfo="skip", showlegend=False, geo="geo2"))
+        layout["geo2"] = {**BARE_GEO, "domain": {"x": [0.80, 0.98], "y": [0.78, 1.0]},
+                          "lonaxis": {"range": INSET_VIEW["lon"]}, "lataxis": {"range": INSET_VIEW["lat"]}}
+    return traces, _with_fallback(layout, lambda: _grid_map(cells, d)), warns
+
+
+def _view(features):
+    """경계들을 모두 담는 (경도 범위, 위도 범위) + 둘레 여유"""
+    xs, ys = [], []
+    for f in features:
+        for poly in f["geometry"]["coordinates"]:
+            for x, y in poly[0]:
+                xs.append(x)
+                ys.append(y)
+    pad_x, pad_y = (max(xs) - min(xs)) * VIEW_PAD or 0.01, (max(ys) - min(ys)) * VIEW_PAD or 0.01
+    return [round(min(xs) - pad_x, 4), round(max(xs) + pad_x, 4)], [round(min(ys) - pad_y, 4), round(max(ys) + pad_y, 4)]
+
+
+def _neighbors(sidos, lon_range, lat_range):
+    """그림 안에 통째로 들어오는 다른 시도 (경기 안의 서울, 경북 안의 대구, 전남 안의 광주 …): 테두리만 옅게 + 이름
+    → 그 자리가 빈 구멍으로 보이지 않게. 색칠 · 마우스 없음
+    그림 가장자리에 걸치는 시도는 그리지 않는다 (가장자리에서 잘린 테두리가 네모 틀처럼 보인다). 시도 경계 파일을 못 읽으면 없음"""
+    try:
+        geo_all, _ = sido_geo()
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+    def within(f):
+        pts = [p for poly in f["geometry"]["coordinates"] for p in poly[0]]
+        return (min(x for x, _ in pts) > lon_range[0] and max(x for x, _ in pts) < lon_range[1]
+                and min(y for _, y in pts) > lat_range[0] and max(y for _, y in pts) < lat_range[1])
+
+    near = [f for f in geo_all["features"] if f["id"] not in sidos and within(f)]
+    if not near:
+        return []
+    ids = [f["id"] for f in near]
+    out = [go.Choropleth(geojson={"type": "FeatureCollection", "features": near}, locations=ids, z=[0] * len(ids),
+                         colorscale=[[0, "rgba(0,0,0,0)"], [1, "rgba(0,0,0,0)"]], showscale=False, showlegend=False,
+                         marker={"line": {"color": NEIGHBOR_LINE, "width": 1}}, hoverinfo="skip", geo="geo")]
+    if named := [k for k in ids if k in SIDO_LABEL_AT]:
+        # 색은 글씨 안에 적는다 (사용자 화면은 글씨 색을 한 색으로 덮어쓴다 → map_label 과 같은 이유)
+        out.append(go.Scattergeo(lon=[SIDO_LABEL_AT[k][0] for k in named], lat=[SIDO_LABEL_AT[k][1] for k in named],
+                                 text=[f"<span style='color:{NEIGHBOR_TEXT}'>{k}</span>" for k in named],
+                                 mode="text", textfont={"size": 11, "color": NEIGHBOR_TEXT}, hoverinfo="skip",
+                                 showlegend=False, geo="geo"))
+    return out
+
+
+def _full_name(code):
+    """'서울특별시 종로구', '경기도 수원시 장안구' (마우스를 올릴 때)"""
+    r = geo.region_index()[0][code]
+    return f"{geo.SIDO_FULL[r['sido']]} {r['name']}"
+
+
+def _grid_map(cells, d, positions=True):
+    """칸 지도 · 값 순서 칸: cells = [(칸 글씨 이름, 마우스 이름, 값, (경도, 위도) 또는 None)]
+    positions=True 면 대략 위치(경도 · 위도)대로 칸에 놓고, False 면 값이 큰 순서로 왼쪽 위부터 놓는다"""
+    zs = [scaled(v, d) for _, _, v, _ in cells]
+    if positions:
+        at = geo.tile_layout({i: p for i, (*_, p) in enumerate(cells)})
+    else:
+        order = sorted(range(len(cells)), key=lambda i: -zs[i])
+        ncol = len(cells) if len(cells) <= 4 else math.ceil(math.sqrt(len(cells) * 1.8))
+        at = {i: (k % ncol, k // ncol) for k, i in enumerate(order)}
+    ncol = max(c for c, _ in at.values()) + 1
+    nrow = max(r for _, r in at.values()) + 1
+    z = [[None] * ncol for _ in range(nrow)]
+    text = [[""] * ncol for _ in range(nrow)]
+    hover = [[""] * ncol for _ in range(nrow)]
+    lo, hi, _ = _paint_range(zs)
+    show = len(cells) <= GRID_TEXT_MAX
+    for i, (short, full, v, _) in enumerate(cells):
+        c, r = at[i]
+        z[r][c] = zs[i]
+        hover[r][c] = f"{full}<br>{fmt(v, d)}"
+        if show:
+            text[r][c] = map_label([short, fmt(v, d, with_unit=False)], scale_color(MAP_COLOR_SCALE, (zs[i] - lo) / (hi - lo)))
+    # 글씨 크기는 정해 준다 (자동이면 <span> 까지 글씨 길이로 세어 점처럼 작아진다)
+    trace = go.Heatmap(z=z, text=text, texttemplate="%{text}", textfont={"size": 11 if len(cells) <= 30 else 9},
+                       customdata=hover, hovertemplate="%{customdata}<extra></extra>", hoverongaps=False,
+                       colorscale=MAP_COLOR_SCALE, zmin=lo, zmax=hi, xgap=3, ygap=3,
+                       colorbar={"title": {"text": unit_text(d)}, "tickformat": tick_format(d)})
+    hidden = {"visible": False, "showgrid": False, "zeroline": False}
+    layout = {"xaxis": {**hidden, "constrain": "domain"},
+              "yaxis": {**hidden, "autorange": "reversed", "scaleanchor": "x", "constrain": "domain"},
+              "plot_bgcolor": "rgba(0,0,0,0)"}
+    return [trace], layout, ([] if show else [f"칸이 {len(cells)}개라 칸 안 글씨는 생략 (마우스를 올리면 이름 · 값)"])
+
+
+def _value_grid(df, content, displays, names, kinds, why):
+    """값 순서 칸 (지도에 놓을 수 없을 때): 지역마다 칸 하나, 값이 큰 순서. 상위 합계로 보이는 행은 뺀다
+      · 전국 · 시도 행 (다른 행이 2개 이상일 때)
+      · 지도에서 찾은 시군구가 1개뿐이고 나머지(읍면동 등)가 2개 이상이면 그 시군구 행 ('강남구' + 강남구의 동들)"""
+    d = display_for(content, displays)
+    vals = df[content.encoding["value"]].tolist()
+    items = [(n, v, k) for n, v, (k, _) in zip(names, vals, kinds) if not is_missing(v)]
+    warns = [why]
+    if miss := [n for n, v in zip(names, vals) if is_missing(v)]:
+        warns.append(f"값이 없는 지역 {len(miss)}개 제외: {', '.join(miss)}")
+    n_sub = sum(k == "sub" for *_, k in items)
+    upper = {"national", "sido"} | ({"sub"} if n_sub <= 1 and sum(k == "unknown" for *_, k in items) >= 2 else set())
+    rest = [it for it in items if it[2] not in upper]
+    if 2 <= len(rest) < len(items):
+        warns.append(f"상위 지역 합계 행 {len(items) - len(rest)}개 제외: {', '.join(n for n, _, k in items if k in upper)}")
+        items = rest
+    traces, layout, more = _grid_map([(n, n, v, None) for n, v, _ in items], d, positions=False)
+    return traces, layout, warns + more
 
 
 # ── heatmap: x(category), y(category), value ─────

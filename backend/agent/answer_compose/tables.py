@@ -3,7 +3,10 @@
 
   순서: 계산 요약표 1개 → 값이 여러 개인 계산마다 목록표 → 계산에 쓴 원본 View 표
   표시 문자열(rows)은 모듈 3 의 format_value, 원래 값(raw_rows)은 그대로 둔다 (QA 가 다시 계산해 볼 수 있게).
+  [NEW 12-04] 같은 것은 한 번만: 계산 요약표의 똑같은 줄 · 제목 · 열 · 값이 모두 같은 목록표 · 원본 View 표 (merge_same_tables).
+    두 하위 질문이 같은 표의 같은 줄을 각자 가져와 같은 계산을 하면, 출처 번호만 다른 같은 줄 · 같은 표가 두 번 나왔다.
 """
+import json
 from typing import Any
 
 from backend.agent.answer_compose.caveats import used_record_ids
@@ -48,7 +51,7 @@ def build_summary(f: Facts) -> AnswerTable | None:
     scalars = [r for r in f.req.calc_results if not is_list(r)]
     if not scalars:
         return None
-    rows, raw = [], []
+    rows, raw, steps = [], [], []
     for r in scalars:
         pts = points(r)
         value = pts[0]["value"] if pts else None
@@ -57,12 +60,18 @@ def build_summary(f: Facts) -> AnswerTable | None:
         den = f.denominator(r)
         note = "; ".join(x for x in ((f"분모: {den}" if den else None), humanize(r.note, r.inputs)) if x)
         name = " ".join(x for x in (f.fixed_text(r), f.label(r)) if x)
-        rows.append([name, _basis(f, r), inputs_text, shown, note])
+        row = [name, _basis(f, r), inputs_text, shown, note]
+        if row in rows:
+            # [NEW 12-04] 보이는 줄이 앞의 줄과 똑같으면 한 번만 (두 하위 질문이 같은 값을 각각 계산 — '경기도 75세 이상 남편 46건' 두 줄).
+            #   step_ids 는 줄과 짝이라(평가 도구가 zip 으로 본다) 남긴 줄의 것만, record_ids 는 이전처럼 계산 전부의 것
+            continue
+        rows.append(row)
         raw.append([name, _basis(f, r), inputs_raw, value, note])
+        steps.append(r.step_id)
     return AnswerTable(table_id=SUMMARY_ID, kind="calc_summary", title="계산 요약",
                        columns=["계산", "기준", "입력값", "결과", "비고"], rows=rows, raw_rows=raw,
                        record_ids=_unique([rid for r in scalars for rid in r.record_ids]),
-                       step_ids=[r.step_id for r in scalars], total_rows=len(rows))
+                       step_ids=steps, total_rows=len(rows))
 
 
 # ── 목록형 계산표 (순위 · 시점별 값 …) ────────────────────────────
@@ -162,6 +171,39 @@ def build_view(f: Facts, rec: Record, no: int, max_rows: int) -> AnswerTable:
                        truncated=len(keep) < len(rows), total_rows=len(rows))
 
 
+# ── [NEW 12-04] 같은 표 합치기 ───────────────────────────────────
+def _same_key(t: AnswerTable) -> str:
+    """표가 같은지 볼 값: 종류 · 제목 · 열 · 원래 값의 모든 줄 · 행 제한 전 행 수 (출처 번호 · 계산 번호는 보지 않는다)"""
+    return json.dumps([t.kind, t.title, t.columns, t.raw_rows, t.total_rows], ensure_ascii=False, default=str)
+
+
+def merge_same_tables(tables: list[AnswerTable]) -> list[AnswerTable]:
+    """제목 · 열 · 값이 모두 같은 목록표 · 원본 View 표는 앞의 것 하나만 남긴다.
+    뺀 표의 출처 번호(record_ids) · 계산 번호(step_ids) · 강조 행은 남긴 표로 모은다 (값의 줄이 같으므로 강조 행 번호도 같은 줄을 가리킨다).
+    원본 View 표 번호(t_view_N)는 남은 표로 다시 매긴다. 계산 요약표는 표 하나라 여기서 보지 않는다 (같은 줄은 build_summary 가 뺀다)"""
+    out: list[AnswerTable] = []
+    seen: dict[str, AnswerTable] = {}
+    for t in tables:
+        if t.kind == "calc_summary":
+            out.append(t)
+            continue
+        key = _same_key(t)
+        keep = seen.get(key)
+        if keep is None:
+            seen[key] = t
+            out.append(t)
+            continue
+        keep.record_ids = _unique([*keep.record_ids, *t.record_ids])
+        keep.step_ids = _unique([*keep.step_ids, *t.step_ids])
+        keep.highlight_rows = sorted(set(keep.highlight_rows) | set(t.highlight_rows))
+    no = 0
+    for t in out:
+        if t.kind == "view":
+            no += 1
+            t.table_id = f"t_view_{no}"
+    return out
+
+
 # ── 전체 ─────────────────────────────────────────────────────────
 def build_tables(f: Facts) -> list[AnswerTable]:
     max_rows = f.req.max_rows
@@ -176,4 +218,4 @@ def build_tables(f: Facts) -> list[AnswerTable]:
     by_id = {rec.id: rec for rec in f.req.records}
     ids = [rid for rid in used_record_ids(f) if rid in by_id] or list(by_id)      # 쓴 View 를 모르면 받은 View 전부
     tables += [build_view(f, by_id[rid], no, max_rows) for no, rid in enumerate(ids, 1)]
-    return tables
+    return merge_same_tables(tables)          # [NEW 12-04] 같은 목록표 · 원본 View 표는 하나로

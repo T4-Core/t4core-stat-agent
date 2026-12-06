@@ -26,12 +26,17 @@ RECURSION_LIMIT = 60     # 그래프 단계 수 상한 (재시도를 모두 해�
 
 def run_modules_with_qa(vs: dict[str, Any], use_llm_chart: bool = True, draw: bool = True, max_rows: int = 50,
                         decision=None, chat: Callable[..., Any] | None = None, mods: dict | None = None,
-                        analysis: dict | None = None) -> dict[str, Any]:
-    """analysis: 질의 분석 결과. 메모(notes)로 사전에 없는 지표를 알아내 답할 수 없는 질문을 A0 에서 끝낸다. 없으면 이 검사만 건너뛴다"""
+                        analysis: dict | None = None, pick_views: bool = False, trust_item: bool = False) -> dict[str, Any]:
+    """analysis: 질의 분석 결과. 메모(notes)로 사전에 없는 지표를 알아내 답할 수 없는 질문을 A0 에서 끝낸다. 없으면 이 검사만 건너뛴다
+    pick_views: [NEW 12-05] View 고르기 (backend/agent/view_pick.py · switches.USE_VIEW_PICK). 기본 꺼짐 —
+      첫 질문 경로(backend/agent/pipeline.run_chat)만 True 로 넘긴다. 멀티턴(backend/agent/conversation)은 넘기지 않아 그대로
+    trust_item: [NEW 12-06] 모듈 3 항목 신뢰 (LLM 이 고른 항목을 지표 이름 규칙으로 바꾸거나 막지 않는다 · switches.TRUST_LLM_ITEM).
+      기본 꺼짐 — pick_views 와 같이 첫 질문 경로만 True 로 넘긴다"""
     from .qa_graph import graph
     notes = analysis.get("notes") if isinstance(analysis, dict) else None
     out = graph.invoke({"viewset": vs, "use_llm_chart": use_llm_chart, "draw": draw, "max_rows": max_rows,
-                        "decision": decision, "analysis_notes": list(notes or [])},
+                        "decision": decision, "analysis_notes": list(notes or []), "pick_views": bool(pick_views),
+                        "trust_item": bool(trust_item)},
                        config={"configurable": {"chat": chat, "mods": mods}, "recursion_limit": RECURSION_LIMIT})
     return out["result"]
 

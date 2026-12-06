@@ -61,11 +61,13 @@ backend/agent/draw_chart/
     ├── draw_chart_highlight.py   # 계산 강조: 최대 · 최소 · 순위 · 증감을 차트 위에 표시
     ├── draw_chart_tool.py        # ③ draw_chart(job) — precheck · 렌더러 · decorate (파일을 쓰지 않는 순수 함수)
     ├── draw_chart_renderers.py   # 렌더러 15종 + RENDERERS
+    ├── draw_chart_geo.py         # [NEW 12-04] 지도: 시군구 이름 맞추기 · 그릴 범위 · 경계 읽기 · 칸 배치 (그리기는 렌더러)
     ├── draw_chart_format.py      # 표시 헬퍼 (format_value, 축 이름, 축 범위, y 기준선 …)
     ├── draw_chart_save.py        # ④ 모아서 저장: json · PNG 일괄 · 질문 HTML
     ├── draw_chart_schema.py      # 상태 코드 · 15종 · 유형별 약속 · DrawJob · DrawResult · 경로
     ├── draw_chart_samples.py     # 15종 예시 데이터 + run_samples()
-    └── geo/                      # [NEW 12-02] 지도 차트용 시도 경계 sido.geojson + 만드는 스크립트 build_sido.py (geo/README.md)
+    └── geo/                      # 지도 경계 (geo/README.md): [NEW 12-02] 시도 sido.geojson · build_sido.py
+                                  #   [NEW 12-04] 시군구 sigungu.geojson · sigungu_lite.geojson · 지역 목록 regions.json · build_sigungu.py
 ```
 
 ## 2. 준비
@@ -199,7 +201,7 @@ START → load → prepare ─┬─ Send(draw) × 차트 수 ─┬→ save →
 | pie / donut | 이름+비율 표시. donut은 가운데 `options.center_text` | options.display_ref |
 | treemap | parent 아래 label, 부모 크기 = 자식 합계 | options.display_ref |
 | radar | 계열별 닫힌 다각형 | options.display_ref |
-| map | **시도 지도**: 시도 경계 위에 값만큼 초록 색칠 + 이름 · 값, 울릉도 · 독도는 작은 지도. 지도에 없는 지역(전국, 시군구)은 빼고 경고 (아래 '지도') | options.display_ref |
+| map | **시도 지도** 또는 **시군구 지도**(표의 지역이 시군구면 그 시도 · 시만 확대): 경계 위에 값만큼 초록 색칠 + 이름 · 값. 지도에 놓을 수 없는 지역은 빼고 경고, 대부분 놓을 수 없으면(읍면동) 값 순서 칸 (아래 '지도') | options.display_ref |
 | heatmap | x×y 칸 색이 값, 80칸 이하면 칸 안에 값 | (없음 → 원값) |
 | combo | `options.series_axis`로 지표별 축(y 왼쪽 / y2 오른쪽), `options.marks`로 막대/선 | axis.y, axis.y2 |
 | scatter | x·y 점, 20개 이하면 이름 표시 | axis.x, axis.y |
@@ -208,7 +210,17 @@ START → load → prepare ─┬─ Send(draw) × 차트 수 ─┬→ save →
 
 새 유형을 추가할 때는 렌더러 함수 `(df, content, displays) → (traces, layout, warnings)`를 만들어 `RENDERERS`에 등록하고, `draw_chart_schema.NUMERIC_ROLES`에 숫자 역할을 적는다.
 
-### 지도 (map) — [CHANGED 12-02] 칸 지도 → 실제 시도 지도
+### 지도 (map) — [CHANGED 12-02] 칸 지도 → 실제 시도 지도 · [NEW 12-04] 시군구 지도
+
+어떤 지도로 그릴지는 표의 지역 이름을 보고 정한다 (`options.geo_level` 은 쓰지 않는다 — 읍면동 행도 '시군구'로 오는 표가 있다).
+
+| 표의 지역 | 그림 |
+| --- | --- |
+| 시군구가 가장 많음 (서울의 구, 경기의 시군, 수원시의 구, 전국 시군구 …) | **시군구 지도** (아래 '시군구 지도') |
+| 시도가 가장 많음 | **시도 지도** (12-02 그대로, 바로 아래) |
+| 지도에서 찾은 지역이 적음 (읍면동 · 옛 지역 이름 등) | **값 순서 칸**: 지역마다 칸 하나, 값이 큰 순서 + 경고 `지도에서 찾은 지역이 적어 (…) 값 순서 칸으로 그림 (읍면동 지도는 아직 없음)` |
+
+#### 시도 지도
 
 - 경계: `geo/sido.geojson` — 국토교통부 센서스 시군구경계(2025-06-30 기준)를 시도 17곳으로 합치고 줄인 것 (190KB).
   출처 · 만드는 법 · 점검 결과는 [geo/README.md](geo/README.md). 처음 그릴 때 한 번만 읽는다.
@@ -226,13 +238,47 @@ START → load → prepare ─┬─ Send(draw) × 차트 수 ─┬→ save →
   | 표에 없는 시도 (예: 수도권 3곳만) | 회색 | 없음 |
   | 같은 시도의 행이 여럿 | 마지막 행 | `같은 시도의 행이 여럿 → 마지막 행으로 그림: …` |
   | `options.geo_level` 이 시도가 아님 | 시도 지도 | `geo_level=시군구: 시도 지도로 그림` |
-  | 칠할 수 있는 시도가 없음 | 그리지 않음 (failed) | 이유 `지도에 칠할 수 있는 시도가 없음 (시군구 지도는 아직 없음)` |
 
 - figure: `data[0]` = 색칠한 시도 (`locations` = 약칭, `z` = 값). 그 뒤에 회색 시도 · 이름 글씨 · 작은 지도 trace.
   경계는 trace 마다 그 trace 의 시도만 넣는다 → figure 하나가 약 230KB (예전 칸 지도 약 9KB).
 - 경계 파일을 읽지 못하면 예전 칸 지도(`SIDO_TILES`, 같은 초록)로 그리고 경고 `지도 경계 파일을 읽지 못해 칸 지도로 그림 (sido.geojson: …)`.
-- plotly.js 는 지도를 그릴 때 세계 지도 파일(`world_110m.json`)을 cdn.plot.ly 에서 받는다 (바다 · 나라 경계를 숨겨도 받는다).
-  사용자 화면 · 저장한 HTML · PNG 저장(kaleido) 모두 같다 → 인터넷이 막힌 곳에서는 파일을 따로 두고 `topojsonURL` 을 지정해야 지도가 나온다.
+
+#### 시군구 지도 [NEW 12-04]
+
+- 경계: `geo/sigungu.geojson` — 시도 지도와 같은 원본(국토교통부 센서스 시군구경계, 2025-06-30 기준)의 시군구 252곳 +
+  구가 있는 시 12곳(수원시 = 장안구 + 권선구 + 팔달구 + 영통구 …)을 합친 경계. 그릴 범위가 시도 4곳 이상이면 가벼운 판 `geo/sigungu_lite.geojson`.
+  지역 이름 · 글씨 자리는 `geo/regions.json`. 출처 · 만드는 법은 [geo/README.md](geo/README.md).
+- 그릴 범위: 표의 지역이 있는 시도 전체 (표에 없는 시군구는 회색 '자료 없음'). 한 시의 구들뿐이면 그 시의 구들만.
+  그 범위만 확대해 그린다. 그림 안에 통째로 들어오는 다른 시도(경기 안의 서울, 경북 안의 대구)는 옅은 테두리 + 이름.
+  울릉군은 다른 지역과 함께면 오른쪽 위 작은 지도 (독도는 점).
+- 글씨: 범위의 지역이 25곳 이하면 모두(값이 없는 곳은 이름만), 26~60곳이면 값이 가장 큰 곳 · 작은 곳만, 60곳 넘으면(전국 시군구) 없음.
+  마우스를 올리면 `서울특별시 종로구` + 값.
+- 이름 맞추기 (`draw_chart_geo`): 표마다 지역 코드 체계가 달라(통계청 11010 · 주민등록 11110) 이름으로 맞춘다.
+  앞 낱말은 상위 지역으로 본다 (`서울특별시 중구`, `포항시 남구`, `경기도 수원시`). 동 이름의 `제1동` 은 `1동` 으로 본다.
+
+  | 경우 | 그림 | 경고 |
+  | --- | --- | --- |
+  | 전국 · 시도 행 (구들과 함께 온 `서울특별시`) | 상위 합계로 보고 뺌 | `상위 지역 합계 행 1개 제외: 서울특별시` |
+  | 구가 있는 시와 그 구가 함께 + 다른 시군도 있음 (경기 시군별) | 시로 그리고 구 행을 뺌 | `구가 있는 시는 시 전체로 그림 (구 행 20개 제외: 수원시 4 · …)` |
+  | 구가 있는 시와 그 구들뿐 (수원시 구별) | 구로 그리고 시 행을 뺌 | `상위 지역 합계 행 1개 제외: 수원시` |
+  | 같은 이름이 여러 곳 (`중구` · `고성군`) | 다른 행들이 있는 시도로 정함. 그래도 모르면 뺌 | `같은 이름이 여러 곳이라 위치를 정하지 못해 제외: …` |
+  | 경계에 없는 이름 (옛 이름 `인천광역시 남구`, 2026년에 생긴 화성시의 구) | 뺌 | `지도에 없는 지역 1개 제외: …` |
+  | 값이 없는 지역 | 회색 '자료 없음' | `값이 없는 지역 1곳은 회색(자료 없음)으로 그림: …` |
+  | 칠할 수 있는 지역이 하나도 없음 | 값 순서 칸 | `지도에 칠할 수 있는 지역이 없어 값 순서 칸으로 그림` |
+
+- figure: `data[0]` = 색칠한 지역 (`locations` = 표의 지역 이름, `z` = 값). 크기: 서울 약 45KB, 경기 약 130KB, 전국 시군구 약 520KB.
+- 대신 그리기: 시군구 경계를 둘 다 못 읽으면 **칸 지도** (지역의 대략 위치를 격자 칸에 놓은 히트맵, 예전 시도 칸 지도와 같은 모양) +
+  경고 `지도 경계 파일을 읽지 못해 칸 지도로 그림 (sigungu.geojson: …)`. 지역 목록(`regions.json`)까지 못 읽으면 **값 순서 칸**.
+  칸이 60개를 넘으면 칸 안 글씨는 빼고 마우스로만 본다.
+
+#### 공통
+- plotly.js 는 지도를 그릴 때 세계 지도 파일(`world_110m.json`)을 받는다 (바다 · 나라 경계를 숨겨도 받는다). 기본 주소는 cdn.plot.ly.
+  - [CHANGED 12-04] 사용자 화면(frontend)은 이 파일을 앱이 직접 준다 (`frontend/web/public/plotly-topojson/`, `topojsonURL` 설정) → cdn.plot.ly 가 막혀도 지도가 나온다.
+  - 저장한 HTML · PNG 저장(kaleido)은 그대로 cdn.plot.ly 에서 받는다 → 인터넷이 막힌 곳에서는 지도가 빠질 수 있다.
+- [NEW 12-04] 화면용 예비 그림: 시도 지도 · 시군구 지도는 figure 의 `layout.meta.fallback` = `{data, layout}` 에 **칸 지도**를 함께 싣는다
+  (시도 지도 → 시도 칸 지도, 시군구 지도 → 대략 위치 칸 지도 · 값이 있는 지역만. 경계 파일을 읽지 못할 때 서버가 그리는 것과 같은 그림).
+  사용자 화면은 지도를 그리다 실패하면(지도 바탕 파일을 받지 못하는 등) '차트를 표시하지 못했어요' 대신 이 칸 지도를 그린다.
+  figure 가 1~12KB 커진다. 칸 지도를 만들다 실패하면 싣지 않는다 (지도는 그대로, 경고 없음). 값 순서 칸 · 칸 지도로 그린 figure 에는 없다.
 
 ### 공통 표시 규칙
 - 숫자 표시는 3번의 `format_value`를 쓴다 → 차트 숫자와 답변(6번) 숫자 모양이 같다.
@@ -324,8 +370,8 @@ out = run_samples(out_dir="원하는/폴더")   # 기본: backend/agent/draw_cha
 | 저장 위치 | 기본 저장 위치 `backend/agent/draw_chart/output/`은 .gitignore에 없다 → 결과 파일이 git에 섞이지 않게 `out_dir`을 지정하거나 .gitignore에 추가한다 |
 | PNG | kaleido + Chrome 필요. 리눅스 서버에서는 한글 폰트가 없으면 PNG의 한글이 깨질 수 있다 (HTML은 괜찮음) |
 | 노트북 표시 | `fig.show()`는 `nbformat` 패키지가 필요하다. 없으면 `display(HTML(fig.to_html(full_html=False, include_plotlyjs="cdn")))`로 표시한다 |
-| 지도 | 시도까지만 그린다 (시군구 지도는 아직 없음). 증감 · 증감률처럼 음수가 섞인 값도 한 가지 색 계열(옅은 → 진한 초록)로 칠한다. 세계 지도 파일을 cdn.plot.ly 에서 받는다 (위 '지도') |
-| 지도 평가 | `eval/generator/chart_extract.py` 는 지도를 칸 지도(Heatmap `z` 격자, `SIDO_TILES` 위치)로 읽는다 → 실제 지도(`data[0]` Choropleth `locations` · `z`)는 아직 읽지 못한다 |
+| 지도 | 시도 · 시군구까지 그린다. 읍면동 경계는 아직 없다 (원본 '센서스경계 행정동경계'가 변경금지 조건이라 보류) → 읍면동 표는 값 순서 칸. 경계 기준일이 2025-06-30 이라 그 뒤에 생긴 구(2026년 화성시의 구)는 빠진다. 증감 · 증감률처럼 음수가 섞인 값도 한 가지 색 계열(옅은 → 진한 초록)로 칠한다. 저장한 HTML · PNG 는 세계 지도 파일을 cdn.plot.ly 에서 받는다 (사용자 화면은 앱이 직접 준다, 위 '지도') |
+| 지도 평가 | `eval/generator/chart_extract.py` 는 시도 지도(`data[0]` Choropleth, 시도 약칭)와 시도 칸 지도만 읽는다 → 시군구 지도 · 시군구 칸 지도 · 값 순서 칸은 기대값과 맞지 않게 나온다 |
 | 표시 설정이 없는 유형 | 3번이 pyramid · heatmap에 display_ref를 넣지 않아 단위 없이 원값으로 표시된다 |
 | 3번 표시 자릿수 | 3번 displays 의 자릿수가 값에 비해 적으면(합계출산율 digits 0) 5번이 차트에서만 늘린다. 답변(6번) 숫자는 3번 displays 그대로라 차트와 자릿수가 다를 수 있다 |
 | 여러 계열의 축 이름 | 계열이 여럿이면 3번이 축 label을 `값`으로 준다 → `값(건)`처럼 나온다 |

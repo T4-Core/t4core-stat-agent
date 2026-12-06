@@ -109,9 +109,12 @@ def decide_node(state: Module3State, config: RunnableConfig) -> dict:
     return {"request": request, "decide": dt}
 
 
-def plan_node(state: Module3State) -> dict:
+def plan_node(state: Module3State, config: RunnableConfig = None) -> dict:
     request, dt = state["request"], state["decide"]
-    plan, displays = make_plan(request.charts, request.records, dt.decision, request.query_bundle)   # 2차 계산은 건너뛴다
+    # [NEW 12-06] 항목 신뢰 (pipeline.run_module3(trust_item=True) → config). 없으면 지금처럼 지표 이름 규칙으로 확인한다
+    trust = bool(((config or {}).get("configurable") or {}).get("trust_item"))
+    plan, displays = make_plan(request.charts, request.records, dt.decision, request.query_bundle,   # 2차 계산은 건너뛴다
+                               trust_item=trust)
     plan.notes = dt.notes + plan.notes
     return {"chart_plan": plan, "displays": displays, "stage2": split_stage2(dt.decision.answers)}
 
