@@ -7,6 +7,7 @@
   P0  pending 있음 + 보충 답변                              → pending 이어서 (supplement)
   R1  차트 표현 + 슬롯 값 없음 + 잔여 토큰 없음               → RECHART
   R2  슬롯 값 1~2개 + 잔여 토큰 없음 + 이어짐 표지            → REFILTER
+      [NEW KOS-68] 값 나열(`대구랑 제주만`)은 끝 표지로 연산을 정한다 — 끝이 교체 표지면 앞의 접속 조사는 나열로 본다
   R3  슬롯·차트 없음 + 잔여 토큰이 모두 측정 사전에 접지        → NEW (조각 질문 그대로)
   R5  병합어 + 슬롯 값·차트·합산어 없음 + 이력 연쇄             → REFILTER replace(합집합) 또는 CLARIFY 확인 (R6·R7 보다 먼저)
   P1  pending(slot) + 제외 표현                              → 대기 질문의 분석 상태에서 제외 (KOS-65)
@@ -31,6 +32,8 @@ from backend.schemas.conversation import ClarifyInfo, RefSpec, SlotChange, TurnP
 SLOTS = ("시점", "지역", "성별", "연령")
 ADD_MARKS = ("도", "랑", "이랑", "과", "와", "까지", "하고")
 REPLACE_MARKS = ("만", "대신", "은", "는", "으로", "로")
+# [NEW KOS-68] 값 나열 접속 조사 — ADD_MARKS 에도 남겨 둔다(_mark_after 탐색 · 끝 표지가 없는 `대구랑 제주` 의 add 유지)
+CONJ_MARKS = ("랑", "이랑", "과", "와", "하고")
 LEADS = ("그럼", "그러면", "그리고", "또", "이번엔", "이번에는")
 # A grouping and a calculation describe how to view a measure, rather than naming one.
 GROUPING_WORDS = {"연령별", "나이별", "성별", "지역별", "시도별", "연도별", "월별"}
@@ -178,9 +181,20 @@ def parse(question: str) -> Parsed:
     return Parsed(q, surfaces, residual, chart, lead, exclusions)
 
 
+def _effective_marks(ss: list[Surface]) -> set[str]:
+    """[NEW KOS-68] 연산 판정에 쓸 표지. 같은 슬롯 표면을 위치순으로 보고, 마지막 표면의 표지가 교체 표지이면
+    앞 표면들의 접속 조사(CONJ_MARKS)는 값 나열로 보고 뺀다.
+      대구(랑) 제주(만) → {만} → replace      대구(랑) 제주() → {랑, ""} → add (끝 표지 없음, 기존 동작)
+      서울(도) 부산(만) → {도, 만} → add       (`도`·`까지` 는 접속 조사가 아니다 — 충돌 표현은 기존 동작)"""
+    ordered = sorted(ss, key=lambda s: s.start)
+    if not ordered or ordered[-1].mark not in REPLACE_MARKS:
+        return {s.mark for s in ordered}
+    return {s.mark for s in ordered[:-1] if s.mark not in CONJ_MARKS} | {ordered[-1].mark}
+
+
 def op_of(surfaces: list[Surface]) -> str:
-    marks = {s.mark for s in surfaces}
-    return "add" if marks & set(ADD_MARKS) else "replace"
+    # [CHANGED KOS-68] 이전: marks = {s.mark for s in surfaces} — 나열의 `랑` 이 끝의 `만` 을 이겨 add 가 됐다
+    return "add" if _effective_marks(surfaces) & set(ADD_MARKS) else "replace"
 
 
 def _values(ss: list[Surface]) -> list[str]:
@@ -201,7 +215,8 @@ def slot_change(ss: list[Surface]) -> SlotChange | None:
     if not e:
         return SlotChange(op=op_of(ss), values=_values(ss), surfaces=[s.text for s in ss])
     kinds = {s.excl for s in e}
-    has_add = any(s.mark in ADD_MARKS for s in k)
+    # [CHANGED KOS-68] 이전: any(s.mark in ADD_MARKS for s in k) — `부산 빼고 대구랑 제주만` 을 판별하지 못했다
+    has_add = bool(_effective_marks(k) & set(ADD_MARKS))
     if kinds == {"pure"}:
         if not k:
             return SlotChange(op="remove", values=_values(e), surfaces=[s.text for s in e])

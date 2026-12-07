@@ -581,3 +581,50 @@ def test_pending_supplement_plan_with_a_new_measure_does_not_drop_the_confirmed_
     reply = dialog.send("2024년 부산 빼고 사망자수는?")
     assert reply["conversation"]["by"] == "pending" and len(dialog.data.qa_calls) == qa_calls
     assert dialog.saved("pending")["pending_id"] == first["pending_id"] and pending_regions(dialog) == BP
+
+
+# ── [KOS-68] 값 나열 + 교체 표지 ────────────────────────────────
+@pytest.mark.parametrize("question,slot,values", [
+    ("대구랑 제주만", "지역", ["대구광역시", "제주특별자치도"]),
+    ("서울이랑 부산만", "지역", ["서울특별시", "부산광역시"]),
+    ("서울하고 부산만 보여줘", "지역", ["서울특별시", "부산광역시"]),
+    ("서울과 부산만", "지역", ["서울특별시", "부산광역시"]),
+    ("대구랑 제주로 바꿔줘", "지역", ["대구광역시", "제주특별자치도"]),
+    ("대구랑 제주는?", "지역", ["대구광역시", "제주특별자치도"]),
+    ("2020년과 2024년만", "시점", ["2020년", "2024년"]),
+    ("남자하고 여자만", "성별", ["남자", "여자"]),
+])
+def test_enumeration_with_replace_mark_is_replace(question, slot, values):
+    plan, _ = classify(question)
+    assert (plan.action, plan.rule) == ("REFILTER", "R2")
+    assert ops(plan) == {slot: ("replace", values)}
+
+
+@pytest.mark.parametrize("question,op", [
+    ("서울이랑 부산도", "add"), ("서울이랑", "add"), ("대구랑 제주", "add"),       # 끝 표지가 교체 표지가 아님
+    ("서울도 부산만", "add"), ("대구까지 제주만", "add"),                          # 추가·교체 표지 충돌 — 기존 동작
+    ("서울, 부산만", "replace"), ("서울은", "replace"),
+])
+def test_enumeration_controls_keep_existing_op(question, op):
+    plan, _ = classify(question)
+    assert plan.rule == "R2" and plan.changed_slots["지역"].op == op
+
+
+def test_exclusion_with_enumerated_kept_values_is_replace():
+    plan, _ = classify("부산 빼고 대구랑 제주만")
+    assert plan.action == "REFILTER" and ops(plan) == {"지역": ("replace", ["대구광역시", "제주특별자치도"])}
+    plan, _ = classify("부산 빼고 대구도")                                          # 제거 + 추가는 기존대로 확인
+    assert plan.action == "CLARIFY"
+
+
+def test_reported_four_turn_flow_ends_with_enumerated_regions_only():
+    years = [str(y) for y in range(2015, 2025)]
+    state = {"raw_slots": {"시점": years, "지역": ["전국"], "지표": ["인구"], "비교축": ["연도"]}, "sub_slots": [],
+             "intents": ["추이"], "sub_intents": [], "bundle": {"intent": "추이", "rewritten": "최근 10년 전국 인구", "sub_questions": []}}
+    for q, regions in [("서울도", ["전국", "서울특별시"]), ("부산은?", ["부산광역시"]),
+                       ("대구랑 제주만", ["대구광역시", "제주특별자치도"])]:
+        lo = {"selected": [{"x": 1}], "completed_question": "q", "turn_no": 1, "analysis_state": state}
+        plan, _ = classify(q, lo)
+        assert plan.rule == "R2", q
+        state, codes = refilter_state(state, plan.changed_slots)
+        assert codes == [] and state["raw_slots"]["지역"] == regions, (q, state["raw_slots"]["지역"])
