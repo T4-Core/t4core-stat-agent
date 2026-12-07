@@ -1,10 +1,14 @@
 // [NEW] 멀티턴 페이지의 턴 하나: 사용자 입력 → 이해한 질문 → 답변 / 되묻기 / 표 선택 / 확인 (KOS-63)
-import { useMemo, useState } from 'react';
+// [CHANGED KOS-70] 이전: 말풍선 + 흰 상자(첫 차트·첫 표만) — 질문 알약 · 생성 중 화면 · 결과 페이지 카드 2열로 기존 흐름과 같은 모양
+import { useMemo, useState, type ReactNode } from 'react';
 import { toChoices, toClarifications, toResultView } from '../../api/adapters';
 import { conversationOf } from '../../api/conversation';
+import { Character, type CharacterMotion } from '../../character';
 import type { SendInput, Turn } from '../../store/conversations';
-import { EvidenceTable } from '../EvidenceTable';
-import { StatChart } from '../StatChart';
+import { QueryPill } from '../Layout';
+import { AnswerCard } from '../result/AnswerCard';
+import { VizCard } from '../result/VizCard';
+import { GeneratingTurn } from './GeneratingTurn';
 import { ProgressSteps } from './ProgressSteps';
 
 // [CHANGED] 이전: NEW '새로 검색' · REFILTER '조건만 바꿔 다시 계산' · RECHART '같은 자료로 차트만 변경' · CLARIFY '확인 필요' ·
@@ -28,28 +32,44 @@ export function TurnCard({ turn, active, onSend }: Props) {
   const cv = conversationOf(response);
   return (
     <article className="chat-turn">
-      <p className="chat-user">{turn.question}</p>
-      {turn.status === 'sending' && <ProgressSteps steps={turn.progress ?? []} live />}
-      {turn.status === 'error' && <p className="chat-error">{turn.error}</p>}
+      <QueryPill className="chat-pill" question={turn.question} />
+      {turn.status === 'sending' && <GeneratingTurn steps={turn.progress ?? []} />}
+      {turn.status === 'error' && <NoticeCard motion="error" title="답변을 만들지 못했어요"><p className="chat-error">{turn.error}</p></NoticeCard>}
       {response && (
-        <div className="chat-bot">
-          {!!cv?.progress?.length && <ProgressSteps steps={cv.progress} live={false} />}
-          {cv && (
-            <p className="chat-meta">
-              {cv.action && <span className="chat-badge">{badgeOf(turn, cv.action)}</span>}
-              {cv.completed_question && cv.completed_question !== turn.question && <>이렇게 이해했어요: <b>{cv.completed_question}</b></>}
-            </p>
-          )}
+        <>
           <Body turn={turn} active={active} onSend={onSend} />
-          {!!cv?.refs?.length && (
-            <p className="chat-meta">사용한 값: {cv.refs.map((r) => `${r.label} ${r.display}`).join(' · ')}</p>
-          )}
-          {cv?.commit_status === 'unconfirmed' && (
-            <p className="chat-warn">이 결과는 저장이 확정되지 않아 다음 질문은 새 채팅방에서 시작해요.</p>
-          )}
-        </div>
+          {/* [CHANGED KOS-70] 이전: 답변 위 · 아래에 나눠 표시 — 카드 아래 한 줄로 모으고 처리 과정은 접어 둔다 */}
+          <div className="chat-meta-row">
+            {cv && (
+              <p className="chat-meta">
+                {cv.action && <span className="chat-badge">{badgeOf(turn, cv.action)}</span>}
+                {cv.completed_question && cv.completed_question !== turn.question && <>이렇게 이해했어요: <b>{cv.completed_question}</b></>}
+              </p>
+            )}
+            {!!cv?.refs?.length && (
+              <p className="chat-meta">사용한 값: {cv.refs.map((r) => `${r.label} ${r.display}`).join(' · ')}</p>
+            )}
+            {!!cv?.progress?.length && <ProgressSteps steps={cv.progress} live={false} />}
+            {cv?.commit_status === 'unconfirmed' && (
+              <p className="chat-warn">이 결과는 저장이 확정되지 않아 다음 질문은 새 채팅방에서 시작해요.</p>
+            )}
+          </div>
+        </>
       )}
     </article>
+  );
+}
+
+// [NEW KOS-70] 되묻기·표 선택·확인·오류: 결과 카드와 같은 틀 + 나무늘보
+function NoticeCard({ motion, title, children }: { motion: CharacterMotion; title: string; children: ReactNode }) {
+  return (
+    <section className="result-card chat-notice">
+      <Character className="chat-notice-sloth" size="S" motion={motion} />
+      <div className="chat-notice-body">
+        <header className="card-head"><h2>{title}</h2></header>
+        {children}
+      </div>
+    </section>
   );
 }
 
@@ -58,10 +78,11 @@ function Body({ turn, active, onSend }: Props) {
   const cv = conversationOf(response);
   // [NEW] 선택지·확인 대기 없는 안내 (예: 병합에 필요한 값을 찾지 못함) — 문구만 보이고 이어갈 버튼은 두지 않는다
   if (response.status === 'needs_clarification' && cv?.confirm?.kind === 'choice' && !cv.confirm.options.length && !cv.pending_id) {
-    return <div className="chat-ask"><p>{cv.confirm.question}</p></div>;
+    return <NoticeCard motion="asking" title="안내"><div className="chat-ask"><p>{cv.confirm.question}</p></div></NoticeCard>;
   }
   if (response.status === 'needs_clarification' && cv?.confirm?.kind === 'choice') {
     return (
+      <NoticeCard motion="asking" title="확인이 필요해요">
       <div className="chat-ask">
         <p>{cv.confirm.question}</p>
         <div className="chat-options">
@@ -73,24 +94,21 @@ function Body({ turn, active, onSend }: Props) {
             onClick={() => onSend({ question: response.question, label: '그만두기', kind: 'confirm', confirm: 'cancel' })}>그만두기</button>
         </div>
       </div>
+      </NoticeCard>
     );
   }
-  if (response.status === 'needs_clarification') return <Clarify turn={turn} active={active} onSend={onSend} />;
-  if (response.status === 'needs_selection') return <Select turn={turn} active={active} onSend={onSend} />;
+  if (response.status === 'needs_clarification') return <NoticeCard motion="asking" title="조건을 알려 주세요"><Clarify turn={turn} active={active} onSend={onSend} /></NoticeCard>;
+  if (response.status === 'needs_selection') return <NoticeCard motion="judging" title="통계표를 골라 주세요"><Select turn={turn} active={active} onSend={onSend} /></NoticeCard>;
   return <Answer turn={turn} />;
 }
 
 function Answer({ turn }: { turn: Turn }) {
   const view = useMemo(() => toResultView([turn.response!]), [turn.response]);
-  const chart = view.charts[0];
-  const table = view.tables?.[0];
+  const [chartIndex, setChartIndex] = useState(0);
   return (
     <div className="chat-answer">
-      <p className="chat-text">{view.plainAnswer}</p>
-      {chart && <div className="chat-chart"><StatChart chart={chart} width={640} height={300} /></div>}
-      {view.charts.length > 1 && <p className="chat-more">차트 {view.charts.length}개 중 첫 번째를 보여 줘요.</p>}
-      {table && <EvidenceTable table={table} className="chat-table" />}
-      {!!view.caveats?.length && <ul className="chat-caveats">{view.caveats.map((c) => <li key={c}>{c}</li>)}</ul>}
+      <VizCard view={view} chartIndex={chartIndex} onChartIndex={setChartIndex} className="chat-viz" chartWidth={456} />
+      <AnswerCard view={view} className="chat-answer-card" />
     </div>
   );
 }
