@@ -8,9 +8,9 @@ import re
 
 from backend.agent.conversation.chart_norm import normalize, phrase_of
 from backend.agent.conversation.values import normalize_value
-from backend.schemas.conversation import TurnPlan
+from backend.schemas.conversation import MAX_DIGITS, TurnPlan
 
-ACTIONS = ("NEW", "REFILTER", "RECHART", "CLARIFY")
+ACTIONS = ("NEW", "REFILTER", "RECHART", "CLARIFY", "REPHRASE", "COMPUTE")
 SLOT_KEYS = ("시점", "지역", "성별", "연령", "국적", "조건", "대상", "지표")
 MEASURE = ("대상", "지표")
 # [NEW KOS-65] 제외(remove) 지원 슬롯. 연령은 범위 값(20~29세)이라 부분 제거의 의미를 따로 정해야 한다
@@ -19,6 +19,18 @@ REMOVE_SLOTS = ("지역", "성별", "시점")
 DETERMINISTIC = ("REMOVE_ABSENT", "REMOVE_ALL", "REMOVE_UNSUPPORTED", "REMOVE_NO_BASE")
 
 _MESSAGES = {
+    "UNSUPPORTED_DIGITS": f"소수점은 0~{MAX_DIGITS}자리까지 지원해요. 자릿수를 다시 알려 주세요.",
+    "NO_FACTS": "방금 보여 드린 답변에 다시 쓸 수 있는 값이 없어요. 구하려는 통계를 직접 물어봐 주세요.",
+    "NO_ANSWER": "다시 쓸 이전 답변이 없어요.",
+    "REF_COUNT": "비교할 값이 부족해요. 이전 답변에 값이 하나뿐이라 임의로 다른 값을 채우지 않았어요. 어떤 값과 비교할지 알려 주세요.",
+    "REF_AMBIGUOUS": "어느 값을 쓸지 정하지 못했어요. 아래에서 골라 주세요.",
+    "REF_UNIT_MISMATCH": "서로 단위나 항목이 다른 값이라 계산하지 않았어요. 같은 항목의 값끼리 물어봐 주세요.",
+    "REF_MULTI_TABLE": "서로 다른 통계표의 값이라 계산하지 않았어요. 같은 통계의 값끼리 물어봐 주세요.",
+    "REF_NOT_SAME_SERIES": "같은 항목에서 시점만 다른 두 값이 아니라 이 연산을 하지 않았어요. 구하려는 값을 직접 물어봐 주세요.",
+    "NO_PERIOD_ORDER": "두 값의 시점을 구분하지 못해 증감률의 기준을 정할 수 없어요.",
+    "UNSUPPORTED_OP": "아직 지원하지 않는 계산이에요. 증감률·차이·큰 값/작은 값만 계산해요.",
+    "STALE_FACT": "자료가 바뀌어 방금 보여 드린 값과 달라졌어요. 새 자료로 다시 계산할까요?",
+    "REQUERY_FAILED": "값을 다시 조회하지 못했어요. 새 자료로 다시 계산할까요?",
     "AMBIGUOUS_UNIT": "바꿀 조건이 질문의 여러 부분에 다르게 들어 있어요. 어느 쪽을 바꿀까요?",
     "REMOVE_ALL": "남길 값이 없어요. 어떤 값으로 볼지 알려 주세요.",
     "REMOVE_ABSENT": "현재 질문에 없는 값이라 뺄 수 없어요.",
@@ -122,8 +134,31 @@ def exclusion_not_applied(completed: str | None, exclusions) -> list[str]:
                    for s in surfaces)]
 
 
+def _ref_validate(plan: TurnPlan, history: list[dict] | None) -> list[str]:
+    """COMPUTE·REPHRASE 계획의 서버 검증 (KOS-66) — 모델이 낸 refs 도 규칙과 같은 기준으로 본다"""
+    from backend.agent.conversation.refs import SUPPORTED_OPS
+    errs = []
+    if plan.refs is None:
+        return ["BAD_REFS"]
+    if plan.refs.digits is not None and not 0 <= plan.refs.digits <= MAX_DIGITS:
+        return ["UNSUPPORTED_DIGITS"]
+    if plan.changed_slots or plan.chart:
+        errs.append("REF_WITH_SLOTS")                       # 새 조건이 필요한 요청은 이 action 이 아니다
+    digests = [h for h in history or [] if isinstance(h, dict)]
+    if plan.action == "COMPUTE":
+        if not plan.refs.ops or len(plan.refs.ops) > 3 or any(o not in SUPPORTED_OPS for o in plan.refs.ops):
+            errs.append("UNSUPPORTED_OP")
+        wanted = list(dict.fromkeys(plan.refs.turns))
+        pool = [h for h in digests if h.get("turn_no") in wanted] if wanted else digests[-1:]
+        if (wanted and len(pool) != len(wanted)) or not pool or not all(h.get("facts") for h in pool):
+            errs.append("NO_FACTS")
+    elif not digests or not (digests[-1].get("answer") or digests[-1].get("facts")):
+        errs.append("NO_ANSWER")
+    return errs
+
+
 def validate(plan: TurnPlan, residual: list[str], last_ok: dict | None, question: str | None = None,
-             exclusions=None) -> list[str]:
+             exclusions=None, history: list[dict] | None = None) -> list[str]:
     """question 을 주면 RECHART 가 질문의 실제 차트 표현에 근거하는지도 본다
     ('성별도 나눠서 보여줘' 를 HCX 가 누적 막대 RECHART 로 읽은 사례 — 분류 축 추가는 차트 변경이 아님)
     exclusions(rules.Exclusion 목록)를 주면 파서가 확인한 제외 표현과 계획의 연산·대상이 일치하는지 본다 (KOS-65).
@@ -131,6 +166,8 @@ def validate(plan: TurnPlan, residual: list[str], last_ok: dict | None, question
     errs = []
     if plan.action not in ACTIONS:
         return ["BAD_ACTION"]
+    if plan.action in ("COMPUTE", "REPHRASE"):
+        return _ref_validate(plan, history)
     for slot, ch in plan.changed_slots.items():
         if slot not in SLOT_KEYS:
             errs.append(f"UNKNOWN_SLOT:{slot}")

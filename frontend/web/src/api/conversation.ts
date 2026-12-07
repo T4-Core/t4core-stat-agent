@@ -25,7 +25,7 @@ export type ConversationInfo = {
   chat_id: string;
   rev: number;
   turn_no: number;
-  action?: 'NEW' | 'REFILTER' | 'RECHART' | 'CLARIFY' | null;
+  action?: 'NEW' | 'REFILTER' | 'RECHART' | 'CLARIFY' | 'REPHRASE' | 'COMPUTE' | null;
   by?: string | null;
   rerun: string[];
   skipped: string[];
@@ -38,6 +38,9 @@ export type ConversationInfo = {
   context?: string | null;
   compare?: { selection: SelectionItem; status: string; base: boolean }[] | null;
   progress?: ProgressStep[] | null;
+  // [NEW KOS-66] 직전 답변의 값을 참조한 턴 — 계산·재서술에 쓴 값과 이력 길이
+  refs?: { fact_id: string; turn_no: number; label: string; display: string }[];
+  history_turns?: number;
 };
 
 export type ConversationResponse = ChatResponse & { conversation?: ConversationInfo };

@@ -11,15 +11,16 @@ from __future__ import annotations
 
 import time
 
-from backend.agent.conversation import actions, progress, rules
+from backend.agent.conversation import actions, progress, refs, rules
 from backend.agent.conversation.plan_llm import Budget, classify_llm
 from backend.agent.conversation.state import promotable, turn_state_from
-from backend.agent.conversation.store import ContextStore, RedisStore, Snapshot, StoreError, body_hash, get_store
+from backend.agent.conversation.store import (ContextStore, RedisStore, Snapshot, StoreError, _size, body_hash, get_store,
+                                              history_limit, history_max_bytes, reference_enabled, state_max)
 from backend.agent.conversation.validate import (exclusion_not_applied, explain_codes, is_deterministic, unexplained,
                                                  validate)
 from backend.schemas.chat import ChatResponse
 from backend.schemas.conversation import (ChartRequestNorm, ClarifyInfo, ConversationChatRequest, ConversationInfo,
-                                          SlotChange, TurnPlan)
+                                          RefSpec, SlotChange, TurnPlan)
 
 _UNSET = object()
 
@@ -50,6 +51,10 @@ def _cancel(ctx, question):
     return r
 
 
+def _run_reference(ctx: actions.Ctx, plan: TurnPlan, q: str):
+    return actions.compute(ctx, plan, q) if plan.action == "COMPUTE" else actions.rephrase(ctx, plan, q)
+
+
 def _route(ctx: actions.Ctx):
     b, q = ctx.body, ctx.body.question
     if b.confirm:
@@ -62,6 +67,13 @@ def _route(ctx: actions.Ctx):
         if spec["action"] == "REFILTER":
             plan = TurnPlan.model_validate(spec["plan"]).model_copy(update={"by": "confirm"})
             return actions.refilter(ctx, plan, p["question"]), None
+        if spec["action"] == "COMPUTE":
+            # 후보 선택으로 재개 — 서버가 pending 에 보관한 허용 목록의 fact ID 만, 지금도 이력에 있는 값만 쓴다
+            plan = TurnPlan(action="COMPUTE", by="confirm", refs=RefSpec.model_validate(spec["refs"]))
+            picked = refs.pick_from_history(spec.get("fact_ids") or [], ctx.history)
+            if picked is None:       # 선택지를 만든 뒤 이력이 바뀌어 값이 사라짐
+                return actions._ref_clarify(ctx, plan, p["question"], actions.RefError("STALE_FACT")), None
+            return actions.compute(ctx, plan, p["question"], picked=picked), None
         if spec["action"] == "RECHART":
             from backend.agent.conversation.chart_norm import phrase_of
             plan = TurnPlan(action="RECHART", by="confirm", chart=ChartRequestNorm(
@@ -83,6 +95,15 @@ def _route(ctx: actions.Ctx):
     if b.selections:
         _need_pending(ctx, "slot")
         return actions.continue_slot(ctx, b.selections), None
+
+    if ctx.history and reference_enabled():
+        # 직전 답변·수치를 가리키는 요청(R6·R7) — 일반 판별 전에 참조 문맥을 정한다. 새 조건이 필요한 요청은 아래 기존 판별로 간다
+        rplan, rparsed = rules.classify_reference(q, True)
+        if rplan is not None:
+            errs = validate(rplan, rparsed.residual, ctx.last_ok, q, history=ctx.history)
+            if errs:
+                return actions._ref_clarify(ctx, rplan, q, actions.RefError(errs[0].split(":", 1)[0])), None
+            return _run_reference(ctx, rplan, q), None
 
     plan, parsed = rules.classify(q, ctx.last_ok, ctx.pending, today=b.today)
     if plan is not None and plan.rule == "P0":
@@ -111,9 +132,11 @@ def _route(ctx: actions.Ctx):
         if completed is not None:
             plan = TurnPlan(action="NEW", by="rule", reason="인구 구성비의 분류 축을 성별에서 연령으로 변경")
             return actions.new(ctx, plan, q, completed), None
+        use_history = ctx.history if reference_enabled() else None
         plan, _ = classify_llm(q, ctx.last_ok, ctx.pending,
-                               lambda pl: validate(pl, parsed.residual, ctx.last_ok, q, exclusions=parsed.exclusions),
-                               ctx.budget, ctx.chat_fn)
+                               lambda pl: validate(pl, parsed.residual, ctx.last_ok, q, exclusions=parsed.exclusions,
+                                                   history=use_history),
+                               ctx.budget, ctx.chat_fn, history=use_history)
         if plan.answers_pending and ctx.pending and ctx.pending.get("kind") == "slot" and plan.changed_slots:
             if any(ch.op == "remove" for ch in plan.changed_slots.values()):
                 # remove 의 values 는 채울 값이 아니라 뺄 값이다. 모델이 낸 제거도 규칙(P1)과 같은 서버 대조를 거친다
@@ -124,6 +147,8 @@ def _route(ctx: actions.Ctx):
             # 단, 확인된 제외 표현을 완성 질문에 반영하지 않은 NEW 는 제외를 잃으므로 실행하지 않고 확인한다
             if plan.action == "NEW" and parsed.exclusions and exclusion_not_applied(plan.completed_question, parsed.exclusions):
                 return actions.hold_pending(ctx, plan, explain_codes(["UNEXPLAINED_TOKEN"])), None
+    if plan.action in ("COMPUTE", "REPHRASE"):
+        return _run_reference(ctx, plan, q), None
     if plan.action == "REFILTER":
         return actions.refilter(ctx, plan, q), None
     if plan.action == "RECHART":
@@ -183,7 +208,8 @@ def handle(body: ConversationChatRequest, session: str, *, store=_UNSET, chat_fn
         snap = store.open(body.context, cid, session, body.expected_rev, pending_id)
     else:
         snap = Snapshot(mode="single")
-    ctx = actions.Ctx(body, snap.last_ok, snap.pending, Budget(), chat_fn, snap.extra.get("latest_response"))
+    ctx = actions.Ctx(body, snap.last_ok, snap.pending, Budget(), chat_fn, snap.extra.get("latest_response"),
+                      history=snap.history if reference_enabled() else [])
     t0 = time.time()
     prog = progress.Progress(chat_id, session, progress.sink_for(store))   # §16 진행 표시 (GET /progress/{chat_id})
     prog.start("classify")
@@ -201,8 +227,21 @@ def handle(body: ConversationChatRequest, session: str, *, store=_UNSET, chat_fn
     prog.end("classify", _classify_summary(res, ctx, body))
     prog.start("commit", auto_close=False)
     advance, why = promotable(res.out)
+    derived = res.derived if (res.derived and not advance) else None
     last_ok, pending = snap.last_ok, snap.pending
     turn_no = snap.turn_no
+    hist = list(snap.history or [])
+    if derived:
+        # COMPUTE·REPHRASE — 후속 질문 기준(last_ok)은 그대로 두고 이력에만 남긴다
+        turn_no += 1
+        pending = None
+        if reference_enabled():
+            hist = refs.push_history(hist, refs.digest_of(
+                res.out, turn_no=turn_no, kind="derived", question=body.question,
+                completed_question=res.completed_question, action=res.plan.action, analysis_state=None,
+                tbl_ids=[], facts=[refs.FactRef.model_validate(f) for f in derived["facts"]],
+                results=[refs.ResultRef.model_validate(r) for r in derived["results"]], answer=derived["answer"]),
+                history_limit())
     if advance:
         turn_no += 1
         last_ok = turn_state_from(res.out, conversation_id=cid, turn_no=turn_no, question=body.question,
@@ -214,12 +253,19 @@ def handle(body: ConversationChatRequest, session: str, *, store=_UNSET, chat_fn
         if res.query_id and not last_ok.get("query_id"):
             last_ok["query_id"] = res.query_id
         pending = None
+        if reference_enabled():
+            tbls = [t for s_ in last_ok.get("selected") or [] for t in s_.get("tbl_ids") or [] if t]
+            hist = refs.push_history(hist, refs.digest_of(
+                res.out, turn_no=turn_no, kind="data", question=body.question, completed_question=res.completed_question,
+                action=res.plan.action, analysis_state=last_ok.get("analysis_state"), tbl_ids=tbls),
+                history_limit())
     elif res.pending is not None:
         pending = res.pending
     elif getattr(res, "clear_pending", False):
         pending = None
+    hist = refs.fit_history(hist, _size(last_ok, pending), state_max(), history_max_bytes())
     notes = list(res.notes)
-    if not advance and not res.pending and res.out.get("status") == "ok":
+    if not advance and not derived and not res.pending and res.out.get("status") == "ok":
         notes.append(f"후속 질문 기준은 바뀌지 않음: {why}")
 
     out = ChatResponse.model_validate(res.out).model_dump(mode="json")
@@ -229,14 +275,16 @@ def handle(body: ConversationChatRequest, session: str, *, store=_UNSET, chat_fn
                             llm_calls=ctx.budget.used, completed_question=res.completed_question,
                             last_ok_advanced=advance, pending_id=(pending or {}).get("pending_id"),
                             confirm=(pending or {}).get("confirm") if res.pending else None,
-                            mode=snap.mode if store is not None else "single", compare=compare, notes=notes)
+                            mode=snap.mode if store is not None else "single", compare=compare, notes=notes,
+                            refs=(derived or {}).get("refs") or [], history_turns=len(hist))
     out["conversation"] = info.model_dump(mode="json")
     prog.end("commit", {"후속 질문 기준 갱신": advance, "저장": "확정 중"})
     out["conversation"]["progress"] = prog.view()      # 보관 응답(재전송·다시 열기)에도 단계 기록이 남게 확정 전에 넣음
     if isinstance(store, RedisStore):
-        rev, status = store.commit(cid, snap, chat_id, rh, last_ok, pending, out, advance, question=body.question)
+        rev, status = store.commit(cid, snap, chat_id, rh, last_ok, pending, out, advance or bool(derived),
+                                  question=body.question, history=hist)
     elif isinstance(store, ContextStore):
-        signed = store.sign(cid, session, snap.rev + 1, turn_no, last_ok, pending)
+        signed = store.sign(cid, session, snap.rev + 1, turn_no, last_ok, pending, history=hist)
         rev, status = (snap.rev + 1, "committed") if signed else (snap.rev, "unconfirmed")
         out["conversation"]["context"] = signed
     else:

@@ -11,7 +11,8 @@ from pydantic import BaseModel, Field
 from backend.schemas.chat import ChatRequest
 from backend.schemas.view import SelectionItem
 
-Action = Literal["NEW", "REFILTER", "RECHART", "CLARIFY"]
+Action = Literal["NEW", "REFILTER", "RECHART", "CLARIFY", "REPHRASE", "COMPUTE"]   # [NEW KOS-66] REPHRASE·COMPUTE = 직전 답변·수치 참조
+MAX_DIGITS = 6                    # 참조 연산 결과의 소수점 자릿수 상한
 ID_PATTERN = r"^[A-Za-z0-9_.:-]{8,100}$"
 
 
@@ -34,8 +35,19 @@ class ClarifyInfo(BaseModel):
     reason: str = ""
 
 
+class RefSpec(BaseModel):
+    """[NEW KOS-66] 직전 턴의 답변·수치를 참조하는 요청의 명세 (규칙 R6·R7 또는 HCX 판별이 채우고 서버가 검증한다)"""
+    ops: list[str] = Field(default_factory=list, description="COMPUTE 연산: growth_rate | diff | extreme_max | extreme_min (최대 3)")
+    count: int | None = Field(None, description="요청한 값 개수 (두 값 = 2). 비우면 연산이 정한다")
+    scope: Literal["last", "pair"] = Field("last", description="last = 직전 성공 답변의 값 · pair = 연속한 두 성공 답변의 값(`방금 두 값`)")
+    turns: list[int] = Field(default_factory=list, description="명시한 대상 턴 번호 (HCX 판별만)")
+    digits: int | None = Field(None, description=f"요청한 소수점 자릿수 (지원 범위 0~{MAX_DIGITS}, 범위 밖은 validate 가 UNSUPPORTED_DIGITS 로 확인)")
+    style: list[str] = Field(default_factory=list, description="REPHRASE: one_sentence | no_table | brief | plain")
+
+
 class TurnPlan(BaseModel):
     action: Action
+    refs: RefSpec | None = None
     completed_question: str | None = Field(None, description="NEW 문맥 해석 결과: 생략된 조건·대상을 복원한 독립 질문")
     by: Literal["rule", "hcx", "pending", "confirm", "fallback"] = "rule"
     rule: str | None = None
@@ -87,6 +99,49 @@ class TurnState(BaseModel):
     stitched: bool = False
 
 
+class FactRef(BaseModel):
+    """[NEW KOS-66] 사용자에게 보인 원값 하나 — 좌표(표·항목·key)와 표시 확인용 값. 연산 때 좌표로 다시 조회한다"""
+    fact_id: str                      # t{turn_no}.{n}
+    turn_no: int
+    label: str                        # "2024년 서울특별시 총인구수"
+    item: str | None = None
+    key: dict[str, Any] = Field(default_factory=dict, description="CalcInput.key — 이 값을 특정하는 열 값 ({'시점': '2024', …})")
+    value: float
+    display: str                      # "39,456명"
+    unit: str | None = None
+    tbl_id: str
+    org_id: str | None = None
+    prd_se: str | None = None
+    kosis_url: str | None = None
+    filters: dict[str, Any] = Field(default_factory=dict, description="값을 만든 View 의 단위 필터 (원문표현 제외)")
+    measure_sig: str = ""
+
+
+class ResultRef(BaseModel):
+    """[NEW KOS-66] 표시된 연산 결과 — 재서술이 쓸 숫자. 원값 참조(inputs)로 다시 계산할 수 있다"""
+    op: str
+    value: float | list | None = None
+    display: str
+    unit: str | None = None
+    inputs: list[str] = Field(default_factory=list, description="FactRef.fact_id")
+
+
+class TurnDigest(BaseModel):
+    """[NEW KOS-66] 채팅방 최근 성공 턴 요약 (이력). View 값은 두지 않고 표시된 사실의 좌표·값만 둔다"""
+    turn_no: int
+    kind: Literal["data", "derived"] = "data"     # derived = COMPUTE·REPHRASE 답변 (last_ok 를 바꾸지 않음)
+    question: str
+    completed_question: str
+    action: Action
+    slots: dict[str, list[str]] = Field(default_factory=dict)
+    measure_sig: str = ""
+    tbl_ids: list[str] = Field(default_factory=list)
+    answer: str = ""
+    facts: list[FactRef] = Field(default_factory=list)
+    results: list[ResultRef] = Field(default_factory=list)
+    caveats: list[str] = Field(default_factory=list)
+
+
 class PendingState(BaseModel):
     pending_id: str
     kind: Literal["slot", "choice", "selection"]
@@ -135,4 +190,6 @@ class ConversationInfo(BaseModel):
     context: str | None = None
     compare: list[dict[str, Any]] | None = None
     notes: list[str] = Field(default_factory=list)
+    refs: list[dict[str, Any]] = Field(default_factory=list, description="[KOS-66] COMPUTE·REPHRASE 가 쓴 값 [{fact_id, turn_no, label, display}]")
+    history_turns: int = Field(0, description="[KOS-66] 채팅방에 보관 중인 성공 턴 요약 수")
     progress: list[dict[str, Any]] | None = Field(None, description="단계별 진행·입출력 요약 (§16)")
