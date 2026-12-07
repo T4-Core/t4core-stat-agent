@@ -453,11 +453,13 @@ class TableSearch:
         table, dfmax = self.ch.value.table, int(fz.get("cond_df", 8))
         if not hasattr(self, "_titles"):
             self._titles = [norm(f.tbl_nm) for f in self.ch.facets]
-        cand = list(keys)
+        cand, wide = list(keys), {}
         for k in ("원문표현", "조건"):
             for v in (filters or {}).get(k) or []:
                 n = norm(v)
                 cand += [n] + list(self.ch.value.link(n))
+                if k == "조건":
+                    wide[n] = self._word_holders(v)
         from backend.rag.search.facets import AGE_NAME, SEX_NAME
         regions = self.ch.region_dict or set()
         # cond_dims_only: 분류 값으로 고르는 말만 — 지표·측정 말('혼인건수'·'가구의비율'·'이혼건수')은 항목 이름이 표마다 달라
@@ -471,10 +473,23 @@ class TableSearch:
                 continue
             if dims_only and (MEASURE_END_RE.search(key) or key in slot_keys):
                 continue
-            hold = set(table.get(key) or ()) | {i for i, t in enumerate(self._titles) if key in t}
+            hold = set(table.get(key) or ()) | wide.get(key, set()) | {i for i, t in enumerate(self._titles) if key in t}
             if hold and len(hold) <= dfmax:
                 out[key] = hold
         return out
+
+    def _word_holders(self, v):
+        """여러 낱말 조건을 낱말이 차례로 모두 든 값 이름으로 가진 표 ('화장실 2개' → '화장실시설_2개' 의 표).
+        글자 그대로 가진 표만 가진 표로 보면, 같은 조사의 이런 표가 조건 없는 표로 깎임"""
+        words = [norm(w) for w in str(v).split() if norm(w)]
+        if len(words) < 2:
+            return set()
+        cache = self.__dict__.setdefault("_word_hold", {})
+        key = tuple(words)
+        if key not in cache:
+            pat = re.compile(".*".join(map(re.escape, words)))
+            cache[key] = {i for name, ids in self.ch.value.table.items() if pat.search(name) for i in ids}
+        return cache[key]
 
     def _rerank_gate(self, ids, final, gate):
         """LLM 재정렬을 부를까 (rerank.gate_check)"""

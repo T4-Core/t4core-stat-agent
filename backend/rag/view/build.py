@@ -100,6 +100,36 @@ def extra_stems(f):
 
 
 COHORT_NAME_RE = re.compile(r"생년|출생\s*연도|출생\s*년도|년생|코호트")
+# 조건 끝의 수량 ('가구원 1인' 의 '1인' · '방 3개 이상' 의 '3개 이상')
+COND_QTY_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:개|인|명|대|실|칸|층|회|건|가구|호|채|동|곳)(?:\s*(?:이상|이하|미만|초과))?$")
+
+
+def resolve_conds(prof, f):
+    """여러 낱말 조건을 이 표의 값 이름에 맞춤. 글자 그대로 들어 있는 이름이 없을 때만:
+    낱말이 이름에 차례로 모두 있으면 그 이름 ('화장실 2개' → '화장실시설_2개'), 그것도 없으면 끝의 수량만 ('가구원 1인' → '1인')"""
+    conds = f.get("조건") or []
+    if not any(len(str(c).split()) > 1 for c in conds):
+        return f
+    names = [i["name"] for i in prof.get("items") or []]
+    names += [c["name"] for l in prof.get("levels") or [] if l.get("kind") not in ("regions", "sex", "ages", "scenario")
+              for c in l.get("codes") or [] if not c.get("is_total")]
+    sq = list(dict.fromkeys(n for n in names if squash(n)))
+    out = []
+    for c in conds:
+        words = [squash(w) for w in str(c).split() if squash(w)]
+        if len(words) < 2 or any(squash(c) in squash(n) for n in sq):
+            out.append(c)
+            continue
+        pat = re.compile(".*".join(map(re.escape, words)))
+        hit = [n for n in sq if pat.search(squash(n))]
+        m = COND_QTY_RE.search(str(c))
+        if hit:
+            out += hit
+        elif m and m.start() > 0:
+            out.append(m.group(0).strip())
+        else:
+            out.append(c)
+    return {**f, "조건": list(dict.fromkeys(out))}
 
 
 # ── 지역 ────────────────────────────────────────────────────────
@@ -781,6 +811,7 @@ def build_view(tbl_id, f, num, con=None, text=None, share=()):
         if prof is None:
             raise FileNotFoundError(f"원본 CSV 없음: {tbl_id}")
         f = age_by_subject(prof, f, notes)  # '고령자'(말로만) × 고령자 표 → 연령 조건 없이 표의 합계
+        f = resolve_conds(prof, f)  # '화장실 2개' → 이 표의 '화장실시설_2개'
         stems = term_stems((f.get("지표") or []) + (f.get("대상") or []))
         toks = text_match.tokens(text, f) if text else []
         outside, unavailable = {}, {}

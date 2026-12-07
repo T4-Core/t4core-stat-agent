@@ -21,7 +21,7 @@ from dataclasses import asdict, is_dataclass
 
 from backend.rag.ingestion.normalize import std_geo_name
 
-from .sentence import INTENT_WORD, slots_to_sentence
+from .sentence import INTENT_WORD, cond_text, slots_to_sentence
 from .slots import INTENTS
 from .values import parse_ages
 
@@ -135,10 +135,8 @@ def to_view_filters(f, intent=None, notes=None, label=""):
         if m:
             a, b = int(m[1]), int(m[2] or m[1])
             cohort += list(range(a, b + 1)) if 0 <= b - a <= 60 else [a]
-        elif "=" in str(c):
-            conds.append(str(c).split("=", 1)[1].strip())
         else:
-            conds.append(str(c))
+            conds.append(cond_text(c))  # '혼인상태=미혼' → '미혼' · 맨 수량이면 축을 살림 ('화장실 수=2개' → '화장실 2개')
     if cohort:
         out["출생연도"] = sorted(set(cohort))
     if conds:
