@@ -200,4 +200,20 @@ assert ok(c.get("/api/v1/conversation/rooms", headers={"X-Session-Id": "z" * 20}
 assert c.get("/api/v1/conversation/rooms").status_code == 401
 room = ok(c.get(f"/api/v1/conversation/rooms/{CID}", headers=H))
 assert room["latest_chat_id"] == cv5["chat_id"] and room["response"]["conversation"]["chat_id"] == cv5["chat_id"]
+# [NEW] R5 이력 병합 — 새 채팅방에서 시나리오 A (작년 전국 → 서울 → 부산도 → 다 합쳐줘 → 확인)
+CID = "conv-scenario-merge"
+STATE["rev"] = 0
+n_classify = CALLS["classify"]
+send("작년 전국 인구수")
+send("전국 말고 서울")
+send("부산도")
+oa, cva, _ = send("다 합쳐줘")
+assert cva["action"] == "CLARIFY" and cva["confirm"]["options"][0]["id"] == "merge", cva
+assert summary(cva, "classify")["규칙"] == "R5" and summary(cva, "classify")["판별 HCX 호출"] == 0, cva["progress"]
+pa = json.loads(REDIS.data[store.PREFIX + CID]["pending"])
+ob, cvb, _ = send("", confirm={"pending_id": pa["pending_id"], "choice": "merge"}, pending_id=pa["pending_id"])
+assert cvb["action"] == "REFILTER" and cvb["last_ok_advanced"], cvb
+assert last_ok()["analysis_state"]["raw_slots"]["지역"] == ["전국", "서울특별시", "부산광역시"], last_ok()["analysis_state"]
+assert summary(cvb, "classify")["합친 턴"] == [1, 2, 3] and CALLS["classify"] == n_classify, (cvb["progress"], CALLS)
+print("R5 merged:", cvb["completed_question"])
 print(json.dumps({"CONVERSATION": "PASS", "classify_calls": CALLS["classify"], "module3": CALLS["module3"]}))

@@ -39,6 +39,12 @@ _MESSAGES = {
     "EXCLUSION_UNCONFIRMED": "제외할 값을 확인하지 못했어요. '부산 빼고'처럼 제외할 값과 함께 알려 주세요.",
     "EXCLUSION_MISMATCH": "제외 표현과 해석이 달라 적용하지 않았어요. 제외할 값을 다시 알려 주세요.",
     "UNEXPLAINED_TOKEN": "제외 조건과 함께 반영하지 못한 표현이 있어요. 제외할 값과 새로 묻는 내용을 나눠서 알려 주세요.",
+    # [NEW] R5 병합 확인 버튼 실행 시 방어 검사
+    "STALE_CONFIRM": "확인 이후 대화가 바뀌었어요. 다시 요청해 주세요.",
+    "STALE_HISTORY": "대화 기록이 바뀌어 합칠 조건을 확인하지 못했어요. 다시 요청해 주세요.",
+    "MERGE_SCOPE_CHANGED": "요청하지 않은 질문의 조회 조건이 바뀐 결과라 함께 보여 드릴 수 없어요.",   # [NEW 20차]
+    "AMBIGUOUS_SCOPE": "어느 질문에 국적 조건을 적용할까요?",   # [NEW 19차]
+    "MERGE_MISSING_VALUE": "요청한 값 중 일부를 찾을 수 있는 표가 없어 함께 비교할 수 없어요. 비교할 값을 줄여서 다시 물어봐 주세요.",
 }
 
 
@@ -65,8 +71,11 @@ def _value_ok(slot, v) -> bool:
     return True
 
 
-def _sub_values_differ(state: dict, slot: str) -> bool:
+def _sub_values_differ(state: dict, slot: str, idx: list[int] | None = None) -> bool:
+    """idx 가 있으면 그 하위 질문끼리만 비교한다 ([NEW 20차] 국적 변경의 적용 범위)"""
     subs = (state or {}).get("sub_slots") or []
+    if idx is not None:
+        subs = [subs[i] for i in idx if 0 <= i < len(subs)]
     vals = {tuple(sorted(map(str, (s or {}).get(slot) or []))) for s in subs if (s or {}).get(slot)}
     return len(vals) > 1
 
@@ -179,8 +188,13 @@ def validate(plan: TurnPlan, residual: list[str], last_ok: dict | None, question
         if not (last_ok or {}).get("selected"):
             errs.append("NO_TABLE")
         state = (last_ok or {}).get("analysis_state") or {}
+        # [CHANGED 20차] 이전: 모든 하위 질문의 값을 비교 — 적용 범위를 먼저 정하고 범위 안에서만 비교한다.
+        #   범위가 모호한 국적 변경은 여기서 막지 않는다 (실행 단계 agent._refilter 의 AMBIGUOUS_SCOPE 확인이 정함)
+        from backend.agent.conversation import scope as scope_mod
+        sr = scope_mod.resolve(plan.changed_slots, state, question or "", merge=plan.rule == "R5")
         errs += ["AMBIGUOUS_UNIT" for s, ch in plan.changed_slots.items()
-                 if ch.op in ("replace", "remove") and _sub_values_differ(state, s)][:1]
+                 if ch.op in ("replace", "remove") and not (sr.ambiguous and s in scope_mod.SCOPED_SLOTS)
+                 and _sub_values_differ(state, s, sr.changes[s].scope)][:1]
         base = state.get("raw_slots") or {}
         errs += [e for s, ch in plan.changed_slots.items()
                  if ch.op == "remove" and (e := check_remove(s, ch, base))]

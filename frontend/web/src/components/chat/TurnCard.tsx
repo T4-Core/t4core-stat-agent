@@ -7,10 +7,19 @@ import { EvidenceTable } from '../EvidenceTable';
 import { StatChart } from '../StatChart';
 import { ProgressSteps } from './ProgressSteps';
 
+// [CHANGED] 이전: NEW '새로 검색' · REFILTER '조건만 바꿔 다시 계산' · RECHART '같은 자료로 차트만 변경' · CLARIFY '확인 필요' ·
+// COMPUTE '직전 답변의 값으로 계산' · REPHRASE '직전 답변을 다시 정리'
 const ACTION_LABEL: Record<string, string> = {
-  NEW: '새로 검색', REFILTER: '조건만 바꿔 다시 계산', RECHART: '같은 자료로 차트만 변경', CLARIFY: '확인 필요',
-  COMPUTE: '직전 답변의 값으로 계산', REPHRASE: '직전 답변을 다시 정리',
+  NEW: '새 통계 조회하기', REFILTER: '조회 조건 바꾸기', RECHART: '차트 모양 바꾸기', CLARIFY: '확인 요청하기',
+  COMPUTE: '이전 답변 값으로 계산하기', REPHRASE: '이전 답변 다시 정리하기',
 };
+const RESUME_LABEL = '대기 중인 작업 이어가기';
+
+// [NEW] 버튼·표 선택·조건 보충으로 이어간 턴은 대기 중이던 작업을 이어간 것으로 표시
+function badgeOf(turn: Turn, action: string) {
+  const name = ACTION_LABEL[action] ?? action;
+  return turn.kind === 'ask' ? name : `${RESUME_LABEL} · ${name}`;
+}
 
 type Props = { turn: Turn; active: boolean; onSend: (input: SendInput) => void };
 
@@ -27,7 +36,7 @@ export function TurnCard({ turn, active, onSend }: Props) {
           {!!cv?.progress?.length && <ProgressSteps steps={cv.progress} live={false} />}
           {cv && (
             <p className="chat-meta">
-              {cv.action && <span className="chat-badge">{ACTION_LABEL[cv.action] ?? cv.action}</span>}
+              {cv.action && <span className="chat-badge">{badgeOf(turn, cv.action)}</span>}
               {cv.completed_question && cv.completed_question !== turn.question && <>이렇게 이해했어요: <b>{cv.completed_question}</b></>}
             </p>
           )}
@@ -47,6 +56,10 @@ export function TurnCard({ turn, active, onSend }: Props) {
 function Body({ turn, active, onSend }: Props) {
   const response = turn.response!;
   const cv = conversationOf(response);
+  // [NEW] 선택지·확인 대기 없는 안내 (예: 병합에 필요한 값을 찾지 못함) — 문구만 보이고 이어갈 버튼은 두지 않는다
+  if (response.status === 'needs_clarification' && cv?.confirm?.kind === 'choice' && !cv.confirm.options.length && !cv.pending_id) {
+    return <div className="chat-ask"><p>{cv.confirm.question}</p></div>;
+  }
   if (response.status === 'needs_clarification' && cv?.confirm?.kind === 'choice') {
     return (
       <div className="chat-ask">
@@ -86,7 +99,12 @@ function Clarify({ turn, active, onSend }: Props) {
   const response = turn.response!;
   const groups = useMemo(() => toClarifications(response), [response]);
   const [picked, setPicked] = useState<Record<string, string[]>>({});
-  const complete = groups.every((g) => picked[g.slot]?.length);
+  // [CHANGED] 이전: groups.every(...) 만 — 보충할 조건이 없으면 빈 목록이라 true 가 되어 버튼이 켜졌다
+  const complete = groups.length > 0 && groups.every((g) => picked[g.slot]?.length);
+  if (!groups.length) {
+    const notes = (response.notes ?? []).filter((n) => n.startsWith('[대화]')).map((n) => n.replace(/^\[대화\]\s*/, ''));
+    return <div className="chat-ask"><p>{notes[0] ?? '더 진행할 수 없어요. 질문을 다시 입력해 주세요.'}</p></div>;
+  }
   const toggle = (slot: string, value: string, multi: boolean) => setPicked((cur) => {
     const has = cur[slot]?.includes(value);
     const next = multi ? (has ? cur[slot].filter((v) => v !== value) : [...(cur[slot] ?? []), value]) : [value];

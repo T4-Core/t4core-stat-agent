@@ -20,6 +20,8 @@ class SlotChange(BaseModel):
     op: Literal["add", "replace", "remove"]   # [NEW KOS-65] remove = 제외 (빼고·제외하고)
     values: list[str]
     surfaces: list[str] = Field(default_factory=list, description="사용자 입력에서 찾은 값의 표면 (완성 질문 치환용)")
+    # [NEW 19차] 하위 질문이 여럿인 상태에서 변경을 적용할 범위 — 실행(refilter_state)과 국적 누락 검증이 같은 범위를 쓴다
+    scope: list[int] | None = Field(None, description="변경을 적용할 하위 질문 번호 (analysis_state.sub_slots 0-based). None = 전체")
 
 
 class ChartRequestNorm(BaseModel):
@@ -135,6 +137,7 @@ class TurnDigest(BaseModel):
     action: Action
     slots: dict[str, list[str]] = Field(default_factory=dict)
     measure_sig: str = ""
+    merge_key: str | None = None                 # [NEW] R5 병합 연쇄 기준 (refs.merge_key_of). None = 측정 확정 불가 → 연쇄 중단
     tbl_ids: list[str] = Field(default_factory=list)
     answer: str = ""
     facts: list[FactRef] = Field(default_factory=list)
