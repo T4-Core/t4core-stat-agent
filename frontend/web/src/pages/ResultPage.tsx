@@ -1,71 +1,26 @@
 // 4. Result: 차트 한 개씩 / 한번에 보기, 답변, 크게 보기
+// [MOVED] '한 개씩' 시각화 카드와 답변 카드는 components/result/ 로 옮겼다 (KOS-70, 멀티턴 답변 턴과 공용)
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import answerIcon from '../assets/figma/answer-icon.svg';
-import bulb from '../assets/figma/bulb.svg';
 import bubbleTailless from '../assets/figma/chevron-right.svg';
-import copyButton from '../assets/figma/copy-button.svg';
 import expandButton from '../assets/figma/expand-button.svg';
 import moreButton from '../assets/figma/more-button.svg';
-import next from '../assets/figma/next-button.svg';
-import prev from '../assets/figma/prev-button.svg';
 import send from '../assets/figma/send-button-round.svg';
 import tableIcon from '../assets/figma/table.svg';
 import vizIcon from '../assets/figma/viz-icon.svg';
 import { Character } from '../character';
 import { Frame, QueryPill } from '../components/Layout';
-import { EvidenceTable } from '../components/EvidenceTable';
 import { badgeStyle } from '../components/chartColors';
 import { ResultDetailModal } from '../components/ResultDetailModal';
+import { AnswerCard } from '../components/result/AnswerCard';
+import { unitLine, VizCard } from '../components/result/VizCard';
 import { StatChart } from '../components/StatChart';
 import { chartCountForSuggestion } from '../data/examples';
-import type { ChartSpec, ResultView } from '../data/types';
+import type { ChartSpec } from '../data/types';
 import { useRunView } from '../store/agent';
 import { createRun, routeForRun, useRun } from '../store/history';
 
 const SUGGESTIONS = ['시도별로 나눠서 보여줘', '연령대별로는 어때?', '전체 가구 중 비율은?'];
-
-function AnswerBody({ view }: { view: ResultView }) {
-  return (
-    <div className={view.live ? 'answer-scroll' : 'answer-plain'}>
-      <div className="answer-paragraphs">
-        {view.paragraphs.map((paragraph, paragraphIndex) => (
-          <p key={paragraphIndex}>
-            {paragraph.parts.map((part, index) => <span key={index} className={part.tone ?? undefined}>{part.text}</span>)}
-            {paragraph.marker !== undefined && <i className="answer-marker">{paragraph.marker}</i>}
-          </p>
-        ))}
-      </div>
-      {view.summary.length > 0 && (
-        <section className="key-summary">
-          <h3><img src={bulb} alt="" width={18} height={18} />핵심 요약</h3>
-          {view.summary.map((row, index) => <div key={`${row.label}-${index}`}><span>{row.label}</span><b>{row.value}</b></div>)}
-        </section>
-      )}
-      {((view.caveats?.length ?? 0) > 0 || (view.notices?.length ?? 0) > 0) && (
-        <section className="answer-caveats">
-          <h3>주의사항</h3>
-          <ul>{[...(view.notices ?? []), ...(view.caveats ?? [])].map((item) => <li key={item}>{item}</li>)}</ul>
-        </section>
-      )}
-    </div>
-  );
-}
-
-function unitLine(chart: ChartSpec) {
-  const period = chart.figure ? chart.period : chart.period ?? '2015~2020년';
-  return [chart.unit ? `단위: ${chart.unit}` : '', period ? `${period}${period.endsWith('년') ? '' : '년'}` : ''].filter(Boolean).join(' · ');
-}
-
-function NoChartPanel({ view }: { view: ResultView }) {
-  const table = view.tables?.find((item) => item.kind === 'view') ?? view.tables?.[0];
-  return (
-    <div className="no-chart">
-      <p>이 답변은 차트 없이 표로 정리했어요.</p>
-      {table && <EvidenceTable table={table} />}
-    </div>
-  );
-}
 
 type MiniProps = { chart: ChartSpec; width: number; height: number; compact: boolean };
 
@@ -107,23 +62,13 @@ export function ResultPage() {
   const [mode, setMode] = useState<'one' | 'all'>('one');
   const [chartIndex, setChartIndex] = useState(0);
   const [detail, setDetail] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [followUp, setFollowUp] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  const tabsRef = useRef<HTMLDivElement>(null);
   const { view, loading } = useRunView(run);
 
   useEffect(() => {
     if (params.get('focus') === '1') inputRef.current?.focus();
   }, [params]);
-
-  // 차트 탭이 넘칠 때 지금 보는 차트의 탭이 가운데 오도록 가로로 스크롤합니다.
-  useEffect(() => {
-    const box = tabsRef.current;
-    const tab = box?.children[chartIndex] as HTMLElement | undefined;
-    if (!box || !tab || box.scrollWidth <= box.clientWidth) return;
-    box.scrollTo({ left: tab.offsetLeft - (box.clientWidth - tab.offsetWidth) / 2, behavior: 'smooth' });
-  }, [chartIndex, mode, view]);
 
   if (!run) return <Navigate to="/" replace />;
   if (run.status !== 'done') return <Navigate to={routeForRun(run)} replace />;
@@ -140,22 +85,10 @@ export function ResultPage() {
     event.preventDefault();
     ask(followUp);
   };
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(view.plainAnswer);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      setCopied(false);
-    }
-  };
-
-  const chart = view.charts[Math.min(chartIndex, view.charts.length - 1)];
   const total = view.charts.length;
   const pillTags = run.tags.slice(0, 3);
   // 시안처럼 왼쪽 열에 1·2, 오른쪽 열에 3·4 차트가 오도록 배치합니다.
   const gridCharts = total >= 4 ? [view.charts[0], view.charts[2], view.charts[1], view.charts[3], ...view.charts.slice(4)] : view.charts;
-  const copyLabel = copied ? '복사됨' : '답변 복사';
 
   return (
     <Frame variant={mode === 'one' ? 'result' : 'wide'}>
@@ -163,51 +96,14 @@ export function ResultPage() {
 
       {mode === 'one' ? (
         <>
-          <section className="result-card viz-card">
-            <header className="card-head">
-              <img src={vizIcon} alt="" width={34} height={34} />
-              <h2>시각화</h2>
-              {total > 0 && <span className="count-chip">{total}개</span>}
-              <span className="grow" />
-              {total > 1 && <ViewToggle mode={mode} onChange={setMode} />}
-              {total > 0 && <button type="button" className="icon-button" aria-label="차트 크게 보기" onClick={() => setDetail(true)}><img src={expandButton} alt="" width={32} height={32} /></button>}
-            </header>
-            {total > 0 ? <>
-            <div
-              ref={tabsRef}
-              className={total > 2 ? 'chart-tabs scroll' : 'chart-tabs'}
-              role="tablist"
-              onWheel={(event) => { if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) event.currentTarget.scrollLeft += event.deltaY; }}
-            >
-              {view.charts.map((item, index) => (
-                <button type="button" role="tab" key={item.id} title={item.title} aria-selected={chartIndex === index} className={chartIndex === index ? 'chart-tab on' : 'chart-tab'} onClick={() => setChartIndex(index)}>
-                  <span style={badgeStyle(item)}>{item.no}</span><b>{item.title}</b>
-                </button>
-              ))}
-            </div>
-            <h3 className="chart-heading">{chart.heading}</h3>
-            <p className="chart-unit">{unitLine(chart)}</p>
-            <StatChart chart={chart} width={424} height={275} />
-            <div className="pager result-pager">
-              <button type="button" aria-label="이전 차트" disabled={chartIndex === 0} onClick={() => setChartIndex(chartIndex - 1)}><img src={prev} alt="" width={30} height={30} /></button>
-              <span className="pager-dots" aria-hidden="true">{view.charts.map((item, index) => <i key={item.id} className={index === chartIndex ? 'on' : ''} />)}</span>
-              <span className="pager-text">{chartIndex + 1} / {total}</span>
-              <button type="button" aria-label="다음 차트" disabled={chartIndex >= total - 1} onClick={() => setChartIndex(chartIndex + 1)}><img src={next} alt="" width={30} height={30} /></button>
-            </div>
-            </> : <NoChartPanel view={view} />}
-            <footer className="card-foot"><span>{view.source}</span><a href={view.sourceUrl ?? 'https://kosis.kr'} target="_blank" rel="noreferrer">KOSIS에서 보기 ›</a></footer>
-          </section>
+          <VizCard view={view} chartIndex={chartIndex} onChartIndex={setChartIndex} actions={<>
+            {total > 1 && <ViewToggle mode={mode} onChange={setMode} />}
+            {total > 0 && <button type="button" className="icon-button" aria-label="차트 크게 보기" onClick={() => setDetail(true)}><img src={expandButton} alt="" width={32} height={32} /></button>}
+          </>} />
 
           <Character className="result-sloth" size="L" motion="success" />
 
-          <section className="result-card answer-card">
-            <header className="card-head">
-              <img src={answerIcon} alt="" width={34} height={34} />
-              <h2>답변</h2>
-              <span className="grow" />
-              <button type="button" className="icon-button" aria-label={copyLabel} title={copyLabel} onClick={copy}><img src={copyButton} alt="" width={32} height={32} /></button>
-            </header>
-            <AnswerBody view={view} />
+          <AnswerCard view={view}>
             {(!view.live || (view.details?.length ?? 0) > 0) && (
               <Link className="table-link" to={`/result/${run.id}/tables/1`}>
                 <img src={tableIcon} alt="" width={16} height={16} />
@@ -215,7 +111,7 @@ export function ResultPage() {
                 <img src={bubbleTailless} alt="" width={16} height={16} />
               </Link>
             )}
-          </section>
+          </AnswerCard>
         </>
       ) : (
         <>
@@ -247,16 +143,8 @@ export function ResultPage() {
             <p>오른쪽 위 버튼을 누르면 원래 크기로 돌아가요.</p>
           </div>
 
-          <section className="result-card wide-answer">
-            <header className="card-head">
-              <img src={answerIcon} alt="" width={34} height={34} />
-              <h2>답변</h2>
-              <span className="grow" />
-              <button type="button" className="icon-button" aria-label={copyLabel} title={copyLabel} onClick={copy}><img src={copyButton} alt="" width={32} height={32} /></button>
-              <button type="button" className="icon-button" aria-label="차트 크게 보기" onClick={() => setDetail(true)}><img src={moreButton} alt="" width={32} height={32} /></button>
-            </header>
-            <AnswerBody view={view} />
-          </section>
+          <AnswerCard view={view} className="wide-answer"
+            actions={<button type="button" className="icon-button" aria-label="차트 크게 보기" onClick={() => setDetail(true)}><img src={moreButton} alt="" width={32} height={32} /></button>} />
         </>
       )}
 

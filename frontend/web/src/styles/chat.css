@@ -1,7 +1,36 @@
 /* [NEW] 멀티턴 대화 페이지 (KOS-63) — 왼쪽 채팅방 목록 + 오른쪽 대화 */
-.chat-page { position: absolute; left: 40px; top: 120px; width: 1360px; height: 742px; display: flex; gap: 20px; font-family: var(--font); }
+/* [CHANGED KOS-70] 이전: .chat-page flex(목록 + 흰 카드) — 목록은 고정 위치, 오른쪽은 메인 첫 화면 · 결과 카드 스크롤 */
+.chat-rooms { position: absolute; left: 40px; top: 120px; z-index: 5; display: flex; flex-direction: column; width: 290px; height: 742px; padding: 16px; border: 1px solid var(--line-200); border-radius: 22px; background: #fff; font-family: var(--font); }
 
-.chat-rooms { display: flex; flex-direction: column; width: 290px; flex-shrink: 0; padding: 16px; border: 1px solid var(--line-200); border-radius: 22px; background: #fff; }
+/* 첫 화면: 메인 본체(1440 기준 절대 좌표)를 목록 오른쪽 영역(350~1400)의 가운데로 평행 이동 */
+.chat-home-stage { position: absolute; inset: 0; transform: translateX(155px); pointer-events: none; }
+.chat-home-stage > * { pointer-events: auto; }
+.chat-home-stage .float-charts, .chat-home-stage .main-content { pointer-events: none; }
+.chat-home-stage .main-content > * { pointer-events: auto; }
+
+/* 대화 중: 목록 오른쪽 영역 = 턴 스크롤 + 후속 입력창 */
+.chat-stage { position: absolute; left: 350px; top: 96px; width: 1050px; height: 776px; display: flex; flex-direction: column; font-family: var(--font); }
+.chat-stage .chat-thread { flex: 1; min-height: 0; overflow-y: auto; padding: 24px 12px 8px; scrollbar-width: thin; }
+.chat-stage .followup.chat-followup { position: static; flex: none; align-self: center; margin-top: 10px; }
+.chat-turn .query-pill.chat-pill { position: static; align-self: center; max-width: 900px; transform: none; white-space: normal; }
+.chat-turn .result-card { position: relative; left: auto; top: auto; }
+.chat-answer { display: flex; gap: 16px; }
+.chat-viz, .chat-answer-card { flex: 1; min-width: 0; height: 547px; padding: 22.6px; }
+.chat-meta-row { display: flex; flex-direction: column; gap: 4px; padding: 0 6px; }
+.chat-meta-row .chat-meta { margin: 0; }
+
+/* 전송 중: 생성 중 화면(flow.css)의 나무늘보 · 생각 풍선 · 진행 카드를 턴 안에 정적 배치 */
+.chat-generating { display: flex; align-items: center; justify-content: center; gap: 110px; padding: 30px 0 8px; }
+.chat-generating-sloth { position: relative; width: 224px; height: 241px; flex: none; }
+.chat-generating-bubble { position: absolute; right: -96px; top: -40px; }
+.chat-generating-body { display: flex; flex-direction: column; gap: 14px; }
+.chat-generating-title { color: var(--text-900); font-size: 20px; font-weight: 600; line-height: 30px; letter-spacing: -0.4px; }
+.progress-card.chat-progress-card { position: static; margin: 0; }
+
+/* 되묻기 · 표 선택 · 확인 · 오류 */
+.chat-turn .result-card.chat-notice { flex-direction: row; align-items: flex-start; gap: 18px; padding: 20px 22px; }
+.chat-notice-sloth { flex: none; }
+.chat-notice-body { display: flex; flex: 1; flex-direction: column; gap: 12px; min-width: 0; }
 .chat-new { display: block; padding: 11px 14px; border-radius: 12px; background: var(--primary-500); color: #fff; font-size: 14px; font-weight: 600; text-align: center; }
 .chat-new:hover { background: var(--primary-600); }
 .chat-room-scroll { flex: 1; margin-top: 12px; overflow-y: auto; }
@@ -14,27 +43,15 @@
 .chat-room-empty { padding: 12px 4px; line-height: 18px; }
 .chat-room-note { margin: 10px 2px 0; line-height: 16px; }
 
-.chat-main { position: relative; display: flex; flex-direction: column; flex: 1; min-width: 0; border: 1px solid var(--line-200); border-radius: 22px; background: #fff; }
-.chat-thread { flex: 1; overflow-y: auto; padding: 24px 32px 8px; }
-.chat-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--text-600); text-align: center; }
-.chat-empty h2 { margin: 0 0 8px; color: var(--text-900); font-size: 22px; }
-.chat-empty p { margin: 0; font-size: 14px; }
 
-.chat-turn { display: flex; flex-direction: column; gap: 10px; margin-bottom: 26px; }
-.chat-user { align-self: flex-end; max-width: 70%; margin: 0; padding: 10px 16px; border-radius: 16px 16px 4px 16px; background: var(--primary-500); color: #fff; font-size: 14.5px; line-height: 21px; }
+.chat-turn { display: flex; flex-direction: column; gap: 14px; margin-bottom: 34px; }
 .chat-wait { margin: 0; color: var(--text-500); font-size: 13.5px; }
 .chat-error { margin: 0; color: #c0392b; font-size: 13.5px; }
-.chat-bot { align-self: stretch; padding: 16px 18px; border: 1px solid var(--line-200); border-radius: 16px; background: var(--surface-50); }
 .chat-meta { margin: 0 0 10px; color: var(--text-500); font-size: 12.5px; line-height: 18px; }
 .chat-meta b { color: var(--text-850); font-weight: 600; }
 .chat-badge { display: inline-block; margin-right: 8px; padding: 1px 8px; border-radius: 999px; background: var(--surface-130); color: var(--text-700); font-size: 11.5px; }
-.chat-text { margin: 0; color: var(--text-900); font-size: 14.5px; line-height: 23px; white-space: pre-wrap; }
-.chat-chart { margin-top: 14px; }
-.chat-more { margin: 6px 0 0; color: var(--text-400); font-size: 12px; }
-.chat-table { margin-top: 14px; max-height: 260px; overflow: auto; }
-.chat-caveats { margin: 12px 0 0; padding-left: 18px; color: var(--text-500); font-size: 12.5px; line-height: 19px; }
 .chat-warn { margin: 10px 0 0; color: #a86400; font-size: 12.5px; }
-.chat-warn.bar { margin: 0 32px 8px; }
+.chat-warn.bar { margin: 4px 12px 0; }
 
 .chat-ask p { margin: 0 0 10px; color: var(--text-850); font-size: 14px; }
 .chat-group { margin-bottom: 10px; }
@@ -50,12 +67,6 @@
 .chat-choice b { font-size: 13.5px; }
 .chat-choice small, .chat-choice span { color: var(--text-500); font-size: 12px; }
 .chat-choice button { align-self: flex-start; margin-top: 6px; }
-
-.chat-composer { display: flex; align-items: center; gap: 12px; margin: 8px 24px 20px; padding: 8px 10px 8px 20px; border: 1px solid var(--line-300); border-radius: 18px; background: #fff; box-shadow: var(--shadow-composer); }
-.chat-composer input { flex: 1; min-width: 0; height: 40px; border: 0; background: transparent; color: var(--text-850); font-size: 14.5px; outline: none; }
-.chat-composer input::placeholder { color: var(--text-400); }
-.chat-composer button { padding: 0; border: 0; background: none; cursor: pointer; }
-.chat-composer button:disabled { cursor: default; opacity: 0.4; }
 
 /* 메인 화면 바로가기 */
 .chat-shortcut { position: absolute; right: 40px; top: 126px; z-index: 4; padding: 9px 16px; border: 1px solid var(--primary-500); border-radius: 999px; background: #fff; color: var(--primary-600); font-size: 13.5px; font-weight: 600; }
