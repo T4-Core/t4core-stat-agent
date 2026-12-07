@@ -12,7 +12,8 @@
   intent (의도 9종)                                 의도 4종 (VIEW_INTENT: 증감·증감률 → 추이, 구성비 → 비교, 합계 → 값 조회)
   sub_filters[i] (하위 질문마다 의도 하나)           sub_filters[i].의도 = 그 하위 질문의 의도 (sub_intents)
   intent '범위 밖' (통계 수치를 묻지 않는 질문)      filters None + notes '[의도] 범위 밖' → 검색하지 않음
-  filters.전출지·전입지·이동                        (View 슬롯 없음 → notes)
+  filters.전출지 ['서울'] · 전입지 · 이동 ['전출']   전출지 ['서울특별시'] · 전입지 · 이동  (지역 칸은 그대로. View 가 아직
+                                                    쓰지 않아 notes 도 남김 — 판정 모듈이 미지원 조건으로 읽음)
   rewritten '2025년 전국 1인가구 가구수'            rewritten 그대로 + search_text (검색 문장)
 """
 import re
@@ -114,6 +115,11 @@ def to_view_filters(f, intent=None, notes=None, label=""):
             notes.append(f"{tag}[지역] '전국'과 다른 지역을 함께 물음 → 전국 합계 행도 같이 조회")
     if regions:
         out["지역"] = regions
+    for k in ("전출지", "전입지"):    # 이동의 떠난 곳·들어온 곳 (출발지·도착지 표를 고르고 그 분류 값을 자를 때)
+        if f.get(k):
+            out[k] = list(dict.fromkeys(std_geo_name(r) for r in f[k]))
+    if f.get("이동"):
+        out["이동"] = list(dict.fromkeys(f["이동"]))
     for k in ("대상", "성별", "지표"):
         if f.get(k):
             out[k] = list(f[k])
