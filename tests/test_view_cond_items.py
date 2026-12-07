@@ -13,9 +13,9 @@ def items_of(names, unit="가구"):
     return [{"itm_id": f"T{i}", "name": n, "unit": unit, "is_total": False} for i, n in enumerate(names)]
 
 
-def pick(items, f, used_extra=()):
+def pick(items, f, used_extra=(), tbl_nm=""):
     stems = term_stems((f.get("지표") or []) + (f.get("대상") or []))
-    return [i["name"] for i in match_items({"items": items}, f, stems, False, [], used_extra=used_extra)]
+    return [i["name"] for i in match_items({"items": items, "tbl_nm": tbl_nm}, f, stems, False, [], used_extra=used_extra)]
 
 
 HH = items_of(["일반가구_계", "1인", "2인", "3인", "4인", "5인", "6인", "7인이상"])                  # 가구원수별 가구 - 읍면동
@@ -48,3 +48,19 @@ def test_concrete_word_wins():
     # 지표·대상의 구체적인 말이 이미 맞았으면 조건 말은 보지 않음
     items = items_of(["일반가구_계", "1인가구", "단독주택"])
     assert pick(items, {"대상": ["1인가구"], "조건": ["단독주택"]}) == ["1인가구"]
+
+
+# 거처의 종류 및 주거시설 형태별 가구(일반가구) - 시군구
+FACIL = items_of(["일반가구", "목욕시설_있음", "목욕시설_있음_단독사용", "목욕시설_있음_공동사용", "목욕시설_없음"])
+FACIL_NM = "거처의 종류 및 주거시설 형태별 가구(일반가구) - 시군구"
+
+
+def test_table_word_yields_to_condition():
+    # '목욕시설을 다른 가구와 함께 쓰는 일반가구' — 대상 '일반가구' 는 표 이름의 말(표 전체)이라 조건 항목으로
+    f = {"대상": ["일반가구"], "지표": ["가구수"], "조건": ["목욕시설_있음_공동사용"]}
+    assert pick(FACIL, f, tbl_nm=FACIL_NM) == ["목욕시설_있음_공동사용"]
+    # 조건이 없거나 어느 항목과도 안 맞으면 예전처럼 '일반가구'
+    assert pick(FACIL, {"대상": ["일반가구"], "지표": ["가구수"]}, tbl_nm=FACIL_NM) == ["일반가구"]
+    assert pick(FACIL, {**f, "조건": ["온돌"]}, tbl_nm=FACIL_NM) == ["일반가구"]
+    # 표 이름에 없는 대상 말은 구체적인 말 그대로 (조건을 보지 않음)
+    assert pick(FACIL, f, tbl_nm="주거시설 형태별 가구 - 시군구") == ["일반가구"]

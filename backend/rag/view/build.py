@@ -646,7 +646,15 @@ def _match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False, us
     plain = [i for i in items if not i.get("is_total")]
     direct = narrow_stems(names, stems)
     sel = [i for i in items if match_name(i["name"], direct)]
-    if not ({s for s in direct if any(s in squash(n) for n in names)} - GENERIC_STEMS):
+    hit = {s for s in direct if any(s in squash(n) for n in names)} - GENERIC_STEMS
+    title = squash(prof.get("tbl_nm"))
+    if hit and title and all(s in title for s in hit):
+        # 맞은 말이 모두 표 이름의 말 ('…가구(일반가구)' 의 '일반가구' = 표 전체) → 조건 말이 항목을 고르면 그 항목
+        # ('목욕시설을 함께 쓰는 일반가구' 의 조건 '목욕시설_있음_공동사용' 대신 '일반가구' 전체 값이 나오던 문제)
+        ex = extra_stems(f) - set(stems) - set(used_extra) - GENERIC_STEMS
+        if ex and any(match_name(n, ex) for n in names):
+            sel = group_total([i for i in items if match_name(i["name"], specific_stems(names, ex))], ex)
+    elif not hit:
         # 구체적인 단어가 이름에 직접 맞지 않았음 ('가구' 만 '일반가구_계' 에 걸림) → 이름 + 단위로 맞는 항목이 있으면 그쪽
         ctx = [i for i in items if unit_ctx_match(i, stems)]
         # 그것도 없으면 조건·원문표현의 구체적인 말 ('4인 가구' 의 '4인' · '단독주택') — 일반 단어가 먼저 골라 보조 단어를 보지 않던 문제
