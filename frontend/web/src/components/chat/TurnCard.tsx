@@ -9,6 +9,7 @@ import { ProgressSteps } from './ProgressSteps';
 
 const ACTION_LABEL: Record<string, string> = {
   NEW: '새로 검색', REFILTER: '조건만 바꿔 다시 계산', RECHART: '같은 자료로 차트만 변경', CLARIFY: '확인 필요',
+  COMPUTE: '직전 답변의 값으로 계산', REPHRASE: '직전 답변을 다시 정리',
 };
 
 type Props = { turn: Turn; active: boolean; onSend: (input: SendInput) => void };
@@ -31,6 +32,9 @@ export function TurnCard({ turn, active, onSend }: Props) {
             </p>
           )}
           <Body turn={turn} active={active} onSend={onSend} />
+          {!!cv?.refs?.length && (
+            <p className="chat-meta">사용한 값: {cv.refs.map((r) => `${r.label} ${r.display}`).join(' · ')}</p>
+          )}
           {cv?.commit_status === 'unconfirmed' && (
             <p className="chat-warn">이 결과는 저장이 확정되지 않아 다음 질문은 새 채팅방에서 시작해요.</p>
           )}

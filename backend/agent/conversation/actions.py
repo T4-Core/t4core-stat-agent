@@ -32,6 +32,7 @@ class TurnResult:
     notes: list[str] = field(default_factory=list)
     analysis_state: dict | None = None   # 상태 저장용 (응답 analysis 가 없을 때 — 표 선택 이어가기)
     query_id: str | None = None
+    derived: dict | None = None          # COMPUTE·REPHRASE 성공 — {facts, results, answer, refs}. last_ok 는 바꾸지 않고 이력에만 남긴다
 
 
 @dataclass
@@ -42,6 +43,7 @@ class Ctx:
     budget: object
     chat_fn: object = None
     latest_response: dict | None = None
+    history: list = field(default_factory=list)       # 최근 성공 턴 요약 (KOS-66, TurnDigest dict)
 
     def opts(self):
         b = self.body
@@ -426,3 +428,174 @@ def rechart(ctx: Ctx, plan: TurnPlan, question: str) -> TurnResult:
     return TurnResult(out, plan, completed_chart, rec.calls, cap.adopted((out.get("modules") or {}).get("module3")),
                       chart.model_dump(mode="json"), rerun=["views(pinned)", "chart_decision", "module3(calc)",
                                                             "module5", "module6"], skipped=skipped)
+
+
+# ── 직전 답변·수치 참조: COMPUTE · REPHRASE (KOS-66) ───────────────────
+class RefError(Exception):
+    """참조 연산을 진행할 수 없는 사유 — code 가 validate.explain_codes 의 문구 키"""
+
+    def __init__(self, code: str, candidates=None):
+        super().__init__(code)
+        self.code, self.candidates = code, candidates or []
+
+
+def _col(columns: list, name: str) -> int | None:
+    """CalcInput.key 의 열 이름 → View 열 번호. 정확히 같거나 앞부분이 같은 열이 하나뿐일 때만"""
+    if name in columns:
+        return columns.index(name)
+    hits = [i for i, c in enumerate(columns) if str(c).startswith(name) or name.startswith(str(c))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _union_filters(facts) -> dict:
+    """값마다 다른 슬롯(시점·지역·성별 …)은 합집합으로, 같은 슬롯은 그대로 — 한 View 로 다시 읽는다"""
+    out: dict = {}
+    for f in facts:
+        for k, v in (f.filters or {}).items():
+            if isinstance(v, list):
+                out[k] = list(dict.fromkeys([*out.get(k, []), *v]))
+            elif k not in out:
+                out[k] = v
+            elif out[k] != v:
+                raise RefError("REQUERY_FAILED")           # 합칠 수 없는 필터 (연령 구간 등)
+    return out
+
+
+def _requery(facts) -> dict:
+    """확정한 값의 좌표(표·필터)로 View 를 다시 만들고, 각 값이 저장된 값과 같은 행에 있는지 확인한다"""
+    from backend.rag.view.build import build_view
+    try:
+        rec, _notes = build_view(facts[0].tbl_id, _union_filters(facts), "ref-1")
+    except RefError:
+        raise
+    except Exception as e:  # noqa: BLE001 (원본 없음·생성 실패 → 확인 질문)
+        raise RefError("REQUERY_FAILED") from e
+    cols = rec["table"]["columns"]
+    for f in facts:
+        idx = {c: _col(cols, c) for c in f.key}
+        item_col = _col(cols, "항목")
+        hit = [row for row in rec["table"]["rows"]
+               if all(i is not None and str(row[i]) == str(f.key[c]) for c, i in idx.items())
+               and (item_col is None or f.item is None or str(row[item_col]) == str(f.item))]
+        if len(hit) != 1 or hit[0][-1] is None or abs(float(hit[0][-1]) - f.value) > 1e-6 * max(1.0, abs(f.value)):
+            raise RefError("STALE_FACT")
+    return rec
+
+
+def _ref_clarify(ctx: Ctx, plan: TurnPlan, question: str, err: RefError) -> TurnResult:
+    """참조를 확정하지 못했을 때 — 추측하지 않고 이유와 (있다면) 실행 가능한 선택지만 보여 준다"""
+    from backend.agent.conversation import refs as R
+    msg = explain_codes([err.code])
+    options, choices = [], {}
+    spec = plan.refs
+    if err.code == "REF_AMBIGUOUS" and spec and (spec.count or 2) == 2 and 2 <= len(err.candidates) <= 5:
+        import itertools
+        for i, pair in enumerate(itertools.combinations(err.candidates, 2), 1):
+            cid = f"pair{i}"
+            options.append({"id": cid, "label": " 와 ".join(f"{f.label} {f.display}" for f in pair)})
+            choices[cid] = {"action": "COMPUTE", "refs": spec.model_dump(mode="json"), "fact_ids": [f.fact_id for f in pair]}
+    if err.code in ("STALE_FACT", "REQUERY_FAILED") and spec:
+        facts = err.candidates
+        completed = R.completed_from_facts(spec.ops, facts) if facts else None
+        if completed:
+            options = [{"id": "refresh", "label": "새 자료로 다시 계산"}, {"id": "cancel", "label": "그만두기"}]
+            choices = {"refresh": {"action": "NEW", "question": completed}}
+    info = ClarifyInfo(kind="choice", question=msg, options=options, reason=err.code)
+    return clarify(ctx, plan.model_copy(update={"action": "CLARIFY", "clarify": info}), question, choices)
+
+
+def _answer_result(text: str, facts, calcs: list[dict], record_ids: list[str], caveats: list[str]) -> dict:
+    sources = list(dict.fromkeys(f.kosis_url for f in facts if f.kosis_url))
+    return {"answer": text, "summary": text, "key_points": [], "insufficient": False, "unverified_numbers": [],
+            "used_ids": record_ids, "chart_id": None, "chart": None, "sources": sources, "caveats": caveats,
+            "calculations": calcs}
+
+
+def _derived_out(question: str, result: dict, m3: dict | None, step_ids: list[str], notes: list[str]) -> dict:
+    return {"question": question, "status": "ok", "analysis": None, "views": None, "records": [], "result": result,
+            "notes": notes, "timings": {}, "saved": None,
+            "modules": {"charts": [], "chart_errors": [], "chart_plan": None, "records": [], "module3": m3,
+                        "drawn": [], "notes": [],
+                        "answer": {"answer": result["answer"], "insufficient": False, "method": "template", "tables": [],
+                                   "caveats": [], "used_step_ids": step_ids, "notes": []},
+                        "qa": {"message": "", "issues": [], "retries": [], "stopped_at": None}}}
+
+
+def compute(ctx: Ctx, plan: TurnPlan, question: str, picked=None) -> TurnResult:
+    """직전 답변에 보인 값으로 연산 — 값은 좌표로 다시 조회하고, 계산은 모듈 3(HCX 결정 없음), 답변은 서버 템플릿"""
+    from backend.agent.chart_calculate.pipeline import run_module3
+    from backend.agent.chart_calculate.planner import Decision
+    from backend.agent.conversation import refs as R
+    from backend.schemas.chart import Module3Request
+    from backend.schemas.query import QueryBundle
+    from backend.schemas.record import Record
+    spec = plan.refs
+    try:
+        if picked is None:
+            res = R.resolve(spec, ctx.history)
+            if res.error:
+                raise RefError(res.error, res.candidates)
+            facts = res.facts
+        else:
+            facts = picked
+        if err := R.check_series(spec.ops, facts):
+            raise RefError(err, facts)
+        try:
+            rec = _requery(facts)
+        except RefError as e:
+            e.candidates = facts
+            raise
+        record = Record.model_validate(rec)
+        decision = R.build_decision(spec.ops, facts, rec["id"])
+        bundle = QueryBundle(query_id=uuid.uuid4().hex[:8], original=question, sub_questions=[question])
+        out3 = run_module3(Module3Request(records=[record], query_bundle=bundle, charts=[]), Decision.model_validate(decision))
+    except RefError as e:
+        return _ref_clarify(ctx, plan, question, e)
+    m3 = out3.model_dump(mode="json")
+    calcs = m3.get("calc_results") or []
+    expected = R.recompute(spec.ops, facts)
+    values: dict = {}
+    problems = R.verify_inputs(calcs, facts)
+    for c in calcs:
+        v = c.get("value")
+        if c["op"] in expected and isinstance(v, (int, float)):
+            values[c["op"]] = float(v)
+            if not R.close(float(v), expected[c["op"]]):
+                problems.append(f"RECOMPUTE_MISMATCH:{c['op']}")
+        elif c["op"] == "extreme" and isinstance(v, list) and v:
+            want = max(facts, key=lambda f: f.value) if "extreme_max" in spec.ops else min(facts, key=lambda f: f.value)
+            if {str(k): str(x) for k, x in (v[0].get("key") or {}).items()} != {str(k): str(x) for k, x in want.key.items()}:
+                problems.append("RECOMPUTE_MISMATCH:extreme")
+    if any(op in ("growth_rate", "diff") and op not in values for op in spec.ops) or problems:
+        return _ref_clarify(ctx, plan, question, RefError("REQUERY_FAILED", facts))
+    text = R.render_compute(spec.ops, facts, values, spec.digits)
+    result = _answer_result(text, facts, calcs, [rec["id"]], [])
+    out = _derived_out(question, result, m3, [c["step_id"] for c in calcs],
+                       [f"[대화] 직전 답변의 값 {len(facts)}개를 좌표로 다시 조회해 계산: " + ", ".join(f"{f.label} {f.display}" for f in facts)])
+    results = [R.ResultRef(op=o, value=values[o], display=R.display_of(values[o], "%" if o == "growth_rate" else facts[0].unit, spec.digits if o == "growth_rate" else None),
+                           unit="%" if o == "growth_rate" else facts[0].unit, inputs=[f.fact_id for f in facts]) for o in ("growth_rate", "diff") if o in values]
+    derived = {"facts": [f.model_dump(mode="json") for f in facts], "results": [r.model_dump(mode="json") for r in results],
+               "answer": text, "refs": R.refs_info(facts), "caveats": []}
+    return TurnResult(out, plan, text, rerun=["view(좌표)", "module3(calc)", "template"], skipped=["rewrite", "search", "module3_llm", "chart"],
+                      derived=derived)
+
+
+def rephrase(ctx: Ctx, plan: TurnPlan, question: str) -> TurnResult:
+    """직전 성공 답변의 검증된 사실로 한 문장을 만든다 (표·차트 없음, 모델 호출 없음). 구조화된 사실이 없으면 이전 답변을 그대로 안내"""
+    from backend.agent.conversation import refs as R
+    digests = R._digests(ctx.history)
+    spec = plan.refs
+    target = next((d for d in reversed(digests) if not spec.turns or d.turn_no in spec.turns), None)
+    if target is None or not (target.answer or target.facts):
+        return _ref_clarify(ctx, plan, question, RefError("NO_ANSWER"))
+    text = R.render_rephrase(target, spec.digits)
+    if text is None:
+        result = _answer_result(target.answer, [], [], [], [*target.caveats, "한 문장으로 줄일 수 있는 구조화된 사실이 없어 이전 답변을 그대로 보여드려요."])
+        out = _derived_out(question, result, None, [], ["[대화] 재서술할 사실이 없어 이전 답변을 그대로 안내"])
+        return TurnResult(out, plan, target.completed_question, skipped=["all"])          # 성공 이력에 추가하지 않는다
+    facts = list(target.facts)
+    result = _answer_result(text, facts, [], [], list(target.caveats))
+    out = _derived_out(question, result, None, [], [f"[대화] {target.turn_no}번째 답변의 사실로 한 문장 재서술 (표·차트 없음)"])
+    derived = {"facts": [f.model_dump(mode="json") for f in facts], "results": [r.model_dump(mode="json") for r in target.results],
+               "answer": text, "refs": R.refs_info(facts), "caveats": list(target.caveats)}
+    return TurnResult(out, plan, target.completed_question, rerun=["template"], skipped=["analyze", "search", "modules"], derived=derived)

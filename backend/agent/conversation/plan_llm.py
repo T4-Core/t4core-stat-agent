@@ -10,7 +10,7 @@ import json
 
 from backend.agent.conversation.chart_norm import normalize, phrase_of
 from backend.agent.conversation.validate import explain_codes, is_deterministic
-from backend.schemas.conversation import ChartRequestNorm, ClarifyInfo, SlotChange, TurnPlan
+from backend.schemas.conversation import ChartRequestNorm, ClarifyInfo, RefSpec, SlotChange, TurnPlan
 
 MAX_CALLS = 2
 MAX_PROMPT_CHARS = 6000
@@ -21,6 +21,10 @@ SYSTEM = """너는 통계 질의 대화의 턴 판별기다. 이번 사용자 �
   'X 빼고'는 remove [X], 'X 말고 Y'·'X 대신 Y'는 replace [Y] (X 는 값에 넣지 않는다). 현재 조건에 없는 값을 remove 하지 않는다
 - RECHART: 같은 자료로 차트 유형만 바꾼다. chart.target 은 내부 코드(pie·bar·line·stacked_bar·area·scatter 등)
   메시지에 차트 이름(원·막대·꺾은선·누적 막대 등)이 있을 때만 RECHART 다. '나눠서 보여줘'·'X별로'는 차트 요청이 아니다
+- COMPUTE: 새 자료 없이 방금 답변에 보인 값으로 연산한다. refs.ops 에 growth_rate(증감률)·diff(차이)·extreme_max(더 큰 쪽)·extreme_min(더 작은 쪽),
+  refs.count 에 값 개수, '방금 두 값'이면 refs.scope=pair, '둘 중'이면 last, refs.digits 에 요청한 소수점 자릿수
+- REPHRASE: 방금 답변을 형식만 바꿔 다시 쓴다. refs.style 에 one_sentence·no_table·brief·plain
+  COMPUTE·REPHRASE 에는 changed_slots·chart 를 쓰지 않는다. 새 시점·지역·성별·지표가 필요하면 위 action 을 쓴다
 - CLARIFY: 위 중 하나로 정할 수 없다. clarify.question 에 물을 문장, kind 는 choice
 NEW도 이전 질문의 후속일 수 있다. NEW이면 completed_question에 독립적으로 분석 가능한 완성 질문을 쓴다.
 후속 질문은 생략된 시점·지역·통계 대상을 이전 상태에서 복원하되, 이번에 명시한 조건은 우선한다.
@@ -30,7 +34,7 @@ NEW도 이전 질문의 후속일 수 있다. NEW이면 completed_question에 �
 확인 중인 질문이 있으면 이번 메시지가 그 답인지 answers_pending 에 적는다.
 JSON 만 출력한다:
 {"action": "...", "changed_slots": {"슬롯": {"op": "add|replace|remove", "values": ["값"]}}, "chart": {"target": "코드", "removed": ["코드"]} | null,
- "completed_question": "NEW일 때 완성 질문, 그 외 null", "answers_pending": false, "clarify": {"kind": "choice", "question": "...", "options": [{"id": "...", "label": "..."}]} | null, "reason": "짧게"}"""
+ "completed_question": "NEW일 때 완성 질문, 그 외 null", "refs": {"ops": ["growth_rate"], "count": 2, "scope": "last|pair", "digits": 1, "style": ["one_sentence"]} | null, "answers_pending": false, "clarify": {"kind": "choice", "question": "...", "options": [{"id": "...", "label": "..."}]} | null, "reason": "짧게"}"""
 
 FEW_SHOT = [
     ("2025년 서울 남녀 인구 비율", "연령별 비율로 보면?", {"action": "NEW", "changed_slots": {},
@@ -39,6 +43,8 @@ FEW_SHOT = [
      "completed_question": "2025년 서울 연령별 성별 인구 비율"}),
     ("2023년 부산 출생아 수", "광주는?", {"action": "REFILTER", "changed_slots": {"지역": {"op": "replace", "values": ["광주광역시"]}}}),
     ("2023년 부산 출생아 수", "울산도 같이", {"action": "REFILTER", "changed_slots": {"지역": {"op": "add", "values": ["울산광역시"]}}}),
+    ("2022년 대전 출생아수 5,000명, 2023년 4,500명", "방금 두 값으로 증감률 알려줘", {"action": "COMPUTE", "refs": {"ops": ["growth_rate"], "count": 2, "scope": "pair"}}),
+    ("2023년 대전 광주 인구", "한 문장으로 짧게 정리해줘", {"action": "REPHRASE", "refs": {"style": ["one_sentence", "brief"]}}),
     ("2023년 대전 광주 울산 출생아 수", "광주 빼고", {"action": "REFILTER", "changed_slots": {"지역": {"op": "remove", "values": ["광주광역시"]}}}),
     ("2022년 대전 광주 출생아 수", "대전 말고 광주만", {"action": "REFILTER", "changed_slots": {"지역": {"op": "replace", "values": ["광주광역시"]}}}),
     ("2022년 전국 혼인 건수", "이혼 건수는?", {"action": "NEW", "changed_slots": {}}),
@@ -80,7 +86,22 @@ def summary_of(last_ok: dict | None) -> dict:
             "표": [s.get("source", {}).get("tbl_nm") or s.get("tbl_ids", [None])[0] for s in last_ok.get("selected") or []][:4]}
 
 
-def build_messages(question, last_ok, pending, errors=None):
+def history_block(history: list[dict] | None, limit_chars: int = 2000) -> str:
+    """[최근 대화] — 한 줄에 한 성공 턴: #번호 완성 질문 | 표시된 값 (최신부터 채워 상한을 넘으면 오래된 턴을 뺀다)"""
+    lines = []
+    for h in reversed(history or []):
+        facts = ", ".join(f"{f.get('label')} {f.get('display')}" for f in (h.get("facts") or [])[:4])
+        lines.append(f"#{h.get('turn_no')} {h.get('completed_question')}" + (f" | 값: {facts}" if facts else ""))
+    out, size = [], 0
+    for line in lines:
+        size += len(line) + 1
+        if size > limit_chars:
+            break
+        out.append(line)
+    return "\n".join(reversed(out))
+
+
+def build_messages(question, last_ok, pending, errors=None, history=None):
     from backend.rag.query_analyzer.slots import wrap_question
     msgs = [{"role": "system", "content": SYSTEM}]
     for prev, q, out in FEW_SHOT:
@@ -88,6 +109,8 @@ def build_messages(question, last_ok, pending, errors=None):
                  {"role": "assistant", "content": json.dumps(out, ensure_ascii=False)}]
     user = [f"[이전 질문] {(last_ok or {}).get('completed_question') or '(없음)'}",
             f"[이전 상태] {json.dumps(summary_of(last_ok), ensure_ascii=False)[:1500]}"]
+    if history:
+        user.append("[최근 대화]\n" + history_block(history))
     if pending:
         user.append(f"[확인 중] {pending.get('question') or ''} (kind={pending.get('kind')})")
     if errors:
@@ -121,12 +144,23 @@ def to_plan(out: dict) -> TurnPlan:
     clarify = ClarifyInfo(kind="choice", question=cl.get("question") or "어떻게 이어갈까요?",
                           options=[o for o in cl.get("options") or [] if isinstance(o, dict)]) if cl else None
     completed = out.get("completed_question")
-    return TurnPlan(action=out.get("action"), by="hcx", changed_slots=slots, chart=chart, clarify=clarify,
+    refs = None
+    if isinstance(out.get("refs"), dict):
+        r = out["refs"]
+        try:
+            refs = RefSpec(ops=[str(o) for o in r.get("ops") or []][:4], count=r.get("count"),
+                           scope=r.get("scope") if r.get("scope") in ("last", "pair") else "last",
+                           turns=[int(t) for t in r.get("turns") or []][:4], digits=r.get("digits"),
+                           style=[str(x) for x in r.get("style") or []][:4])
+        except (ValueError, TypeError) as e:
+            raise PlanFormatError(f"BAD_REFS:{e.__class__.__name__}") from e
+    return TurnPlan(action=out.get("action"), by="hcx", changed_slots=slots, chart=chart, clarify=clarify, refs=refs,
                     completed_question=completed.strip() or None if isinstance(completed, str) else None,
                     answers_pending=bool(out.get("answers_pending")), reason=str(out.get("reason") or "")[:200])
 
 
-def classify_llm(question, last_ok, pending, check, budget: Budget, chat_fn=None) -> tuple[TurnPlan, list[str]]:
+def classify_llm(question, last_ok, pending, check, budget: Budget, chat_fn=None,
+                 history=None) -> tuple[TurnPlan, list[str]]:
     """check(plan) → 실패 코드. 1회 재요청 후에도 실패하면 CLARIFY"""
     chat_fn = chat_fn or _default_chat
     errors: list[str] = []
@@ -134,7 +168,7 @@ def classify_llm(question, last_ok, pending, check, budget: Budget, chat_fn=None
         if not budget.take():
             break
         try:
-            plan = to_plan(chat_fn(build_messages(question, last_ok, pending, errors), schema=None, max_tokens=800))
+            plan = to_plan(chat_fn(build_messages(question, last_ok, pending, errors, history), schema=None, max_tokens=800))
             if plan.chart is None and plan.action == "RECHART":
                 plan.chart = normalize(question)
         except PlanFormatError as e:

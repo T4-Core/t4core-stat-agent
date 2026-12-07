@@ -9,6 +9,8 @@
   R2  슬롯 값 1~2개 + 잔여 토큰 없음 + 이어짐 표지            → REFILTER
   R3  슬롯·차트 없음 + 잔여 토큰이 모두 측정 사전에 접지        → NEW (조각 질문 그대로)
   P1  pending(slot) + 제외 표현                              → 대기 질문의 분석 상태에서 제외 (KOS-65)
+  R6  참조 표현 + 연산어 + 슬롯·차트 없음                      → COMPUTE (직전 답변의 값으로 연산, KOS-66)
+  R7  재서술어 + 슬롯·차트 없음                               → REPHRASE (직전 답변을 한 문장으로, KOS-66)
   그 외 → None (HCX)
 
 제외 표현 (KOS-65): 값 표면 바로 뒤의 `빼고`·`제외하고`(pure) · `말고`·`대신`(swap) 을 그 값에 붙인다.
@@ -23,7 +25,7 @@ import re
 from dataclasses import dataclass, field
 
 from backend.agent.conversation.chart_norm import chart_spans_re, normalize
-from backend.schemas.conversation import ClarifyInfo, SlotChange, TurnPlan
+from backend.schemas.conversation import ClarifyInfo, RefSpec, SlotChange, TurnPlan
 
 SLOTS = ("시점", "지역", "성별", "연령")
 ADD_MARKS = ("도", "랑", "이랑", "과", "와", "까지", "하고")
@@ -303,3 +305,65 @@ def classify(question: str, last_ok: dict | None, pending: dict | None = None,
     if not slots and not p.chart and p.residual and not axis_only and grounded(p.residual):
         return TurnPlan(action="NEW", by="rule", rule="R3", reason=f"측정어 변경: {p.residual}"), p
     return None, p
+
+
+# ── 직전 답변·수치 참조 (KOS-66) ──────────────────────────────────
+REF_RE = re.compile(r"방금|아까|직전|바로\s*(?:앞|전)|위(?:의|에서|에)?\s*(?:값|수치|결과|답)|이\s*(?:값|수치|결과)|그\s*(?:값|수치|결과)"
+                    r"|두\s*(?:값|수치)|세\s*(?:값|수치)|[둘셋]\s*중|그\s*중|앞(?:의|서)\s*(?:값|수치|결과)|지금\s*(?:본|보여준)")
+PAIR_RE = re.compile(r"[두세]\s*(?:값|수치)")
+PICK_RE = re.compile(r"([둘셋])\s*중")
+# 연산어 → 연산 (질문에 나온 순서대로 ops 에 담는다)
+OP_PATTERNS = (
+    ("growth_rate", re.compile(r"증감률|증가율|변화율|성장률")),
+    ("diff", re.compile(r"차이|격차|얼마나\s*(?:더|덜)")),
+    ("extreme_max", re.compile(r"(?:더|가장)\s*(?:많|높|크|큰)|(?:많|높)아|큰\s*쪽|최대")),
+    ("extreme_min", re.compile(r"(?:더|가장)\s*(?:적|낮|작)|(?:적|낮)아|작은\s*쪽|최소")),
+)
+DIGITS_RE = re.compile(r"소수점\s*(첫째|둘째|셋째|넷째|한|두|세|네|\d+)\s*(?:번째\s*)?자리")
+DIGITS = {"한": 1, "두": 2, "세": 3, "네": 4, "첫째": 1, "둘째": 2, "셋째": 3, "넷째": 4}
+REWRITE_RE = re.compile(r"요약|한\s*문장|짧게|간단(?:히|하게)|쉽게|다시\s*(?:써|말|설명|정리)|정리해|표\s*(?:없이|는\s*빼)|숫자만")
+STYLE_PATTERNS = (("one_sentence", re.compile(r"한\s*문장")), ("no_table", re.compile(r"표\s*(?:없이|는\s*빼)")),
+                  ("brief", re.compile(r"짧게|간단|요약|숫자만")), ("plain", re.compile(r"쉽게")))
+# 참조·연산·재서술 문장에서 잔여 토큰으로 남아도 설명되는 말 (이 밖의 내용어가 남으면 규칙으로 정하지 않고 판별기에 맡긴다)
+REF_VOCAB = {"방금", "아까", "직전", "수치", "결과", "증감률", "증가율", "변화율", "성장률", "차이", "격차", "얼마나", "많아", "높아",
+             "적어", "낮아", "어디", "어디가", "소수점", "자리", "반올림", "요약", "문장", "한문장", "짧게", "간단히", "간단하게",
+             "쉽게", "다시", "써줘", "정리해", "정리", "설명", "숫자만", "알려줘", "보여줘", "계산", "계산해", "구해", "구해줘",
+             "비교", "크게", "작게", "최대", "최소", "무엇", "뭐야", "뭐가", "표", "없이", "핵심", "기준", "답변", "내용", "말한",
+             "줄여줘", "줄여", "얼마야", "얼마인가", "그중", "가장", "첫째", "둘째", "셋째", "넷째", "큰", "건", "것"}
+
+
+def _covered(token: str) -> bool:
+    return token in REF_VOCAB or any(len(v) >= 2 and v in token for v in REF_VOCAB)
+
+
+def _reference_spec(question: str) -> tuple[RefSpec | None, str]:
+    """질문 → (참조 명세, 종류 'compute'|'rephrase'). 규칙으로 정할 수 없으면 (None, '')"""
+    q = question or ""
+    ops = [op for _, op in sorted((m.start(), name) for name, rx in OP_PATTERNS for m in [rx.search(q)] if m)]
+    digits = DIGITS_RE.search(q)
+    d = (DIGITS.get(digits.group(1)) if digits and digits.group(1) in DIGITS else int(digits.group(1))) if digits else None
+    if ops and REF_RE.search(q):
+        count = None
+        if pick := PICK_RE.search(q):
+            count = {"둘": 2, "셋": 3}[pick.group(1)]
+        pair = PAIR_RE.search(q)
+        if pair:
+            count = 2 if "두" in pair.group() else 3
+        return RefSpec(ops=ops, count=count, scope="pair" if pair else "last", digits=d), "compute"
+    if REWRITE_RE.search(q) and not ops:
+        return RefSpec(style=[name for name, rx in STYLE_PATTERNS if rx.search(q)] or ["one_sentence"], digits=d), "rephrase"
+    return None, ""
+
+
+def classify_reference(question: str, has_history: bool) -> tuple[TurnPlan | None, Parsed]:
+    """R6·R7: 직전 답변·수치를 가리키는 요청. 참조 표현과 연산어(또는 재서술어)가 있고 슬롯 표면·차트 표현이 없으며
+    남은 내용어가 모두 이 어휘로 설명될 때만 규칙으로 정한다. 새 조건이 필요한 요청(`서울이랑 대구 차이`)은 기존 판별기로 간다"""
+    p = parse(question)
+    if not has_history or p.surfaces or p.chart or p.exclusions or any(not _covered(t) for t in p.residual):
+        return None, p
+    spec, kind = _reference_spec(question)
+    if spec is None:
+        return None, p
+    if kind == "compute":
+        return TurnPlan(action="COMPUTE", by="rule", rule="R6", refs=spec, reason="직전 답변의 값으로 연산"), p
+    return TurnPlan(action="REPHRASE", by="rule", rule="R7", refs=spec, reason="직전 답변을 한 문장으로"), p

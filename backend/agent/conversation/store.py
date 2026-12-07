@@ -4,6 +4,7 @@
 
 채팅방 키 하나 = 대화 하나 (hash)
   last_ok · pending          직전 성공 TurnState · 확인 대기 PendingState (JSON, 없으면 "")
+  history                    최근 성공 턴 요약 TurnDigest 배열 (KOS-66, 최대 CONVERSATION_HISTORY_TURNS 개, 0 이면 보관 안 함)
   rev · turn_no              확정 버전 · 성공 턴 번호
   owner · generation         소유 세션 id 의 sha256 · 키 생성 난수 (만료 후 재생성 구분)
   title · last_question · updated_at   방 목록 표시용 (첫 질문 · 마지막 질문 · 마지막 확정 시각)
@@ -33,7 +34,8 @@ from backend.db import conn
 log = logging.getLogger("t4core.conversation")
 PREFIX = "t4:room:"
 ROOMS_PREFIX = "t4:session-rooms:"
-CONTEXT_VERSION = 1
+CONTEXT_VERSION = 2            # v2 = history 포함. v1 context(배포 직후 열린 탭)도 history=[] 로 받는다
+ACCEPTED_CONTEXT_VERSIONS = (1, 2)
 
 
 class StoreError(Exception):
@@ -66,6 +68,19 @@ def result_max():
 
 def rooms_max():
     return _env_int("CONVERSATION_ROOMS_MAX", 50)
+
+
+def history_limit():
+    """채팅방에 보관하는 최근 성공 턴 요약 수 (KOS-66). 0 이면 이력과 참조(COMPUTE·REPHRASE)를 쓰지 않는다 = 기존 동작"""
+    return max(0, _env_int("CONVERSATION_HISTORY_TURNS", 10))
+
+
+def history_max_bytes():
+    return _env_int("CONVERSATION_HISTORY_MAX_BYTES", 96 * 1024)
+
+
+def reference_enabled():
+    return history_limit() > 0 and conn.env("CONVERSATION_REFERENCE", "on").lower() not in ("0", "off", "false", "no")
 
 
 def request_deadline():
@@ -103,6 +118,7 @@ class Snapshot:
     pending: dict | None = None
     rev: int = 0
     turn_no: int = 0
+    history: list = field(default_factory=list)      # 최근 성공 턴 요약 (TurnDigest dict, 오래된 것부터)
     generation: str = ""
     replay: dict | None = None          # 같은 요청의 기존 결과 (있으면 실행하지 않음)
     running: bool = False               # 같은 요청이 아직 진행 중
@@ -137,13 +153,13 @@ class RedisStore:
                         raise StoreError("대화가 만료되었습니다. 새 대화를 시작해 주세요.", 410)
                     snap = Snapshot(generation=secrets.token_hex(8))
                     init = {"owner": digest(token), "generation": snap.generation, "rev": 0, "turn_no": 0,
-                            "last_ok": "", "pending": ""}
+                            "last_ok": "", "pending": "", "history": ""}
                 else:
                     if not hmac.compare_digest(d.get("owner", ""), digest(token)):
                         raise StoreError("이 세션의 채팅방이 아닙니다.", 403)
                     snap = Snapshot(last_ok=_loads(d.get("last_ok")), pending=_loads(d.get("pending")),
                                     rev=int(d.get("rev") or 0), turn_no=int(d.get("turn_no") or 0),
-                                    generation=d.get("generation", ""))
+                                    history=_loads(d.get("history")) or [], generation=d.get("generation", ""))
                     init = {}
                     latest = _loads(d.get("latest_request"))
                     if latest and latest.get("id") == chat_id:
@@ -177,11 +193,13 @@ class RedisStore:
             raise StoreError(f"대화 저장소(Redis)에 연결하지 못했습니다: {e.__class__.__name__}", 503) from e
 
     def commit(self, cid, snap: Snapshot, chat_id, rhash, last_ok, pending, response, advance,
-               question: str | None = None) -> tuple[int, str]:
-        """상태와 요청 결과를 함께 확정 → (rev, commit_status). 실패하면 기존 상태 유지 + unconfirmed"""
+               question: str | None = None, history=None) -> tuple[int, str]:
+        """상태와 요청 결과를 함께 확정 → (rev, commit_status). 실패하면 기존 상태 유지 + unconfirmed.
+        advance = 성공한 턴이라 turn_no 를 올릴지 (데이터 턴의 last_ok 승격과 COMPUTE·REPHRASE 답변 모두). history 를 주지 않으면 그대로"""
         import redis
         k = self._key(cid)
-        if _size(last_ok, pending) > state_max() or _size(response) > result_max():
+        history = snap.history if history is None else history
+        if _size(last_ok, pending, history) > state_max() or _size(response) > result_max():
             log.warning("대화 %s 상태·결과가 상한을 넘어 확정하지 않음", cid)
             self.release(cid, chat_id)
             return snap.rev, "unconfirmed"
@@ -198,7 +216,7 @@ class RedisStore:
                 turn_no = snap.turn_no + (1 if advance else 0)
                 p.multi()
                 p.hset(k, mapping={"last_ok": _dumps(last_ok), "pending": _dumps(pending), "rev": rev,
-                                   "turn_no": turn_no, "latest_request": _dumps(
+                                   "turn_no": turn_no, "history": _dumps(history), "latest_request": _dumps(
                                        {"id": chat_id, "hash": rhash, "rev": rev, "commit": "committed",
                                         "response": response})})
                 now = int(time.time())
@@ -295,9 +313,9 @@ class ContextStore:
     def __init__(self, key: str):
         self.key = key.encode()
 
-    def sign(self, cid, token, rev, turn_no, last_ok, pending):
+    def sign(self, cid, token, rev, turn_no, last_ok, pending, history=None):
         body = {"v": CONTEXT_VERSION, "cid": cid, "tok": digest(token), "exp": int(time.time()) + ttl(), "rev": rev,
-                "turn_no": turn_no, "last_ok": last_ok, "pending": pending}
+                "turn_no": turn_no, "last_ok": last_ok, "pending": pending, "history": history or []}
         raw = json.dumps(body, ensure_ascii=False, separators=(",", ":"), default=str).encode()
         if len(raw) > state_max():
             return None
@@ -319,7 +337,7 @@ class ContextStore:
         if not hmac.compare_digest(hmac.new(self.key, raw, hashlib.sha256).hexdigest(), mac):
             raise StoreError("context 서명이 맞지 않습니다.", 422)
         body = json.loads(raw)
-        if body.get("v") != CONTEXT_VERSION or body.get("cid") != cid or body.get("tok") != digest(token):
+        if body.get("v") not in ACCEPTED_CONTEXT_VERSIONS or body.get("cid") != cid or body.get("tok") != digest(token):
             raise StoreError("context 가 이 대화의 것이 아닙니다.", 422)
         if body.get("exp", 0) < time.time():
             raise StoreError("context 가 만료되었습니다. 새 대화를 시작해 주세요.", 410)
@@ -328,7 +346,7 @@ class ContextStore:
         if pending_id is not None and (body.get("pending") or {}).get("pending_id") != pending_id:
             raise StoreError("이미 처리된 확인 요청입니다.", 409)
         return Snapshot(last_ok=body.get("last_ok"), pending=body.get("pending"), rev=int(body["rev"]),
-                        turn_no=int(body.get("turn_no") or 0), mode="context")
+                        turn_no=int(body.get("turn_no") or 0), history=body.get("history") or [], mode="context")
 
 
 def get_store():
