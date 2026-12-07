@@ -797,9 +797,11 @@ def share_totals(dims, share):
         dims[i] = (l, [total, *sel])  # 사용자 주의사항이 아니라 메모는 남기지 않음
 
 
-def build_view(tbl_id, f, num, con=None, text=None, share=()):
+def build_view(tbl_id, f, num, con=None, text=None, share=(), pick=None):
     # text = 재작성 문장 (주면 슬롯이 약할 때 그 단어로 값을 고름 — text_match. run.py 가 설정 view_text_match 일 때만 넘김)
     # share = 비율 질문의 부분 슬롯 ({'연령'}) — 그 칸의 계도 함께 (share_totals. run.py 가 비율 질문일 때만 넘김)
+    # pick = 행·열 정의 문맥 {question, rewritten, model} — 규칙이 약하면 HCX 가 항목·분류 값을 다시 고름
+    #        (llm_pick.py. run.py 가 설정 view_llm_pick 일 때 단위의 첫 View 에만 넘김)
     # f = 슬롯 dict (연령은 {"from","to"}), num = id 번호 자리 ('질문ID-순위', 예: '12-1')
     # 반환: (record dict = 카드, notes = 못 맞춘 조건 메모 dict 목록 — record["notes"] 와 같은 것)
     # id = view::표key::주기::번호::종류 (예: view::101_DT_1B040A3::Y::12-1::trend)
@@ -848,6 +850,9 @@ def build_view(tbl_id, f, num, con=None, text=None, share=()):
         used = {w for n in notes if n["type"] == "text" for w in n["requested"] or []}
         items = match_items(prof, f, stems, sex_done, notes, miss, level_hit, used_extra, [t for t in toks if t not in used])
         target_missing(prof, f, notes, loose)
+        if pick:
+            from backend.rag.view.llm_pick import refine
+            dims, items = refine(prof, f, dims, items, notes, loose, miss, pick)
         labels = block_labels(items, prof["items"])  # 같은 이름이 여러 묶음에서 남으면 '65~69세_계 > …'
         itm_label = ("CASE itm_id " + " ".join(f"WHEN {sql_str(k)} THEN {sql_str(v)}" for k, v in labels.items())
                      + " ELSE itm_nm END") if labels else "itm_nm"
