@@ -1,8 +1,9 @@
-"""[NEW] HCX 턴 판별 · 완성 질문 요청 (KOS-63) — 규칙으로 정하지 못할 때만
+"""[NEW] 판별 LLM 턴 판별 · 완성 질문 요청 (KOS-63) — 규칙으로 정하지 못할 때만
+[CHANGED KOS-69] 이전: "HCX 턴 판별" — 호출은 core/llm.chat 이라 configs/llm.yaml 의 chat_model(HCX·GPT)을 따른다
 
 입력은 직전 완성 질문 · 상태 요약 · 확인 중 질문 · 이번 질문뿐이라 프롬프트 크기가 턴 수와 무관하다.
 출력은 후보다: validate.validate 가 실패 코드를 내면 그 코드를 붙여 1회만 다시 부르고, 또 실패하면 CLARIFY.
-턴당 HCX 호출은 판별 재요청과 완성 질문 요청을 합쳐 최대 2회 (Budget).
+턴당 판별 LLM 호출은 판별 재요청과 완성 질문 요청을 합쳐 최대 2회 (Budget).
 """
 from __future__ import annotations
 
@@ -17,6 +18,8 @@ MAX_PROMPT_CHARS = 6000
 
 SYSTEM = """너는 통계 질의 대화의 턴 판별기다. 이번 사용자 메시지가 직전 질문과 어떤 관계인지 하나의 action 으로 고른다.
 - NEW: 다른 통계(지표·대상)를 묻거나 이전 질문과 무관하다
+  [최근 대화]의 서로 다른 통계(표) 여러 개를 합쳐·같이·한 번에 보여 달라는 요청도 NEW 다. completed_question 에 그 턴들의 통계를 모두 넣고
+  공통 조건(시점·지역 등)은 한 번만 쓴다. 이 요청을 REPHRASE·COMPUTE 로 내면 MERGE_AS_REF 오류다 (두 action 은 직전 답변 하나만 다룬다)
 - REFILTER: 측정은 그대로이고 조건(시점·지역·성별·연령·국적·조건)만 바뀐다. op 는 add(도·랑·까지) · replace(만·은) · remove(빼고·제외하고)
   'X 빼고'는 remove [X], 'X 말고 Y'·'X 대신 Y'는 replace [Y] (X 는 값에 넣지 않는다). 현재 조건에 없는 값을 remove 하지 않는다
 - RECHART: 같은 자료로 차트 유형만 바꾼다. chart.target 은 내부 코드(pie·bar·line·stacked_bar·area·scatter 등)
@@ -56,6 +59,10 @@ FEW_SHOT = [
         "options": [{"id": "new", "label": "실업률"}, {"id": "refilter", "label": "2021년 고령인구비율"}]}}),
     ("2019년 제주 관광객 수", "그거 좋네", {"action": "CLARIFY", "clarify": {
         "kind": "choice", "question": "이어서 무엇을 볼까요?", "options": []}}),
+    # [NEW KOS-69] 4번째 항목 = [최근 대화] 블록. 다른 통계 두 턴을 합치는 요청은 이력이 있어야 의미가 있다
+    ("2020년 부산 사망자 수", "두 표 합쳐서 보여줘", {"action": "NEW", "changed_slots": {},
+     "completed_question": "2020년 부산 출생아 수와 사망자 수"},
+     "#1 2020년 부산 출생아 수\n#2 2020년 부산 사망자 수"),
 ]
 
 
@@ -104,8 +111,9 @@ def history_block(history: list[dict] | None, limit_chars: int = 2000) -> str:
 def build_messages(question, last_ok, pending, errors=None, history=None):
     from backend.rag.query_analyzer.slots import wrap_question
     msgs = [{"role": "system", "content": SYSTEM}]
-    for prev, q, out in FEW_SHOT:
-        msgs += [{"role": "user", "content": f"[이전 질문] {prev}\n{wrap_question(q)}"},
+    for prev, q, out, *hist in FEW_SHOT:                 # [CHANGED KOS-69] 이전: for prev, q, out in FEW_SHOT
+        block = f"[최근 대화]\n{hist[0]}\n" if hist else ""
+        msgs += [{"role": "user", "content": f"[이전 질문] {prev}\n{block}{wrap_question(q)}"},
                  {"role": "assistant", "content": json.dumps(out, ensure_ascii=False)}]
     user = [f"[이전 질문] {(last_ok or {}).get('completed_question') or '(없음)'}",
             f"[이전 상태] {json.dumps(summary_of(last_ok), ensure_ascii=False)[:1500]}"]

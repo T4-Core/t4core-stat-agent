@@ -16,8 +16,9 @@
     ④ 고른 View 를 1순위로 올린다 (나머지는 원래 순서). LLM 호출 · 해석이 실패하거나 번호를 읽지 못하면 검색 순서 그대로
     ⑤ 모듈 입력 사본의 rank 만 바꾼다 → 모듈 2 · 3 · 5 · 6 이 모두 같은 View 를 쓴다. 검색 결과(ViewSet)는 바꾸지 않는다
   켜는 곳
-    QA 실행 run_modules_with_qa(pick_views=True) 일 때만. 첫 질문 경로(backend/agent/pipeline.run_chat)만 켜서 넘기고,
-    멀티턴(backend/agent/conversation)은 넘기지 않아 지금처럼 돈다. 기능 전체는 switches.USE_VIEW_PICK 으로 끈다 (테스트 기본 끔)
+    QA 실행 run_modules_with_qa(pick_views=True) 일 때만. 첫 질문 경로(backend/agent/pipeline.run_chat)와
+    멀티턴(backend/agent/conversation)이 켜서 넘긴다 (표를 직접 고른 턴 · RECHART 는 끔). 기능 전체는 switches.USE_VIEW_PICK 으로 끈다 (테스트 기본 끔)
+    [CHANGED KOS-69] 이전: 첫 질문 경로만 켜서 넘기고, 멀티턴은 넘기지 않아 지금처럼 돈다
 
   pick_views(view_input, question, sub_questions=None, skip_units=(), chat=None) → (새 view_input, 메모)
 """

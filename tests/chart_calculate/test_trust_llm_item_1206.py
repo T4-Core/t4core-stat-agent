@@ -4,7 +4,8 @@
   '전체 출생아수(명)' 238,317 · '다문화 출생아수(명)' 13,416. 모듈 3 LLM 은 다문화 출생아수를 골랐는데, 지표 확인이
   지표 '출생아수' 와 다르다고 보고 전체 출생아수로 바꿨다 (12-05 '질문이 말한 앞말' 판정이 출생아수 → 출생아 동의어 때문에 빗나감).
   사용자 결정 (12-06): 규칙으로 잡지 않고 LLM 이 고른 것을 믿는다. 켜는 곳은 View 고르기와 같다 (첫 질문 경로만 ·
-  switches.TRUST_LLM_ITEM — 경로 시험은 tests/test_view_pick_1205.py). 멀티턴 · 단독 API 는 넘기지 않아 지금 규칙 그대로.
+  switches.TRUST_LLM_ITEM — 경로 시험은 tests/test_view_pick_1205.py). 단독 API 는 넘기지 않아 지금 규칙 그대로.
+  [CHANGED KOS-69] 멀티턴도 넘긴다 (경로 시험은 tests/conversation/test_switch_paths.py).
   모듈 3 은 결정(decision)을 직접 넣는다. LLM 은 부르지 않는다.
 """
 import pytest
@@ -62,7 +63,7 @@ def only(out, sid=SID):
 
 # ══ 골든셋 질문 ══════════════════════════════════════════════════════
 def test_without_trust_the_rule_still_swaps_the_item():
-    """trust_item 을 넘기지 않는 경로(멀티턴 · 단독 API · run_modules)는 지금 규칙 그대로 — 전체 출생아수로 바뀐다"""
+    """trust_item 을 넘기지 않는 경로(단독 API · run_modules)는 지금 규칙 그대로 — 전체 출생아수로 바뀐다"""
     a1 = only(birth_module3())
     assert (a1.value, [i.item for i in a1.inputs], a1.note) == (238317, [TOTAL], SWAPPED)
 

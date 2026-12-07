@@ -301,9 +301,10 @@ def _route(ctx: actions.Ctx):
 
 
 def _merge_summary(res, ctx) -> dict:
-    """[NEW] R5 판별 요약 — 판별 HCX 호출은 판별 단계까지의 예산 사용량 (확인 버튼 실행은 0)"""
+    """[NEW] R5 판별 요약 — 판별 LLM 호출은 판별 단계까지의 예산 사용량 (확인 버튼 실행은 0)
+    [CHANGED KOS-69] 이전 키: "판별 HCX 호출" — 판별 모델은 configs/llm.yaml 의 chat_model 이라 공급자 이름을 쓰지 않는다"""
     m = res.merge
-    return {"규칙": "R5", "판별 HCX 호출": ctx.classify_llm_calls or 0, "합친 턴": m.get("turns"),
+    return {"규칙": "R5", "판별 LLM 호출": ctx.classify_llm_calls or 0, "합친 턴": m.get("turns"),
             "합친 조건": m.get("changes"), "확인 사유": m.get("reason")}
 
 
@@ -315,7 +316,8 @@ def _classify_summary(res, ctx, body) -> dict:
         if res.merge:                                    # [NEW] 확인 버튼으로 실행한 R5 도 규칙·합친 턴을 남긴다
             out.update(_merge_summary(res, ctx))
         return out
-    out = {"action": plan.action, "판별 주체": plan.by, "규칙": plan.rule, "HCX 호출": ctx.budget.used,
+    # [CHANGED KOS-69] 이전 키: "HCX 호출" — 판별·완성 질문 생성이 공유하는 예산 사용량. 모델은 configs/llm.yaml 의 chat_model
+    out = {"action": plan.action, "판별 주체": plan.by, "규칙": plan.rule, "LLM 호출": ctx.budget.used,
            "이유": plan.reason or None}
     if plan.changed_slots:
         out["바뀐 조건"] = {k: f"{v.op} {v.values}" for k, v in plan.changed_slots.items()}

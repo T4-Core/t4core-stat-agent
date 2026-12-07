@@ -733,12 +733,17 @@ def rechart(ctx: Ctx, plan: TurnPlan, question: str) -> TurnResult:
     except Exception as e:  # noqa: BLE001 (입력 동등성을 보장할 수 없으면 decision=None)
         out["notes"].append(f"[대화] 모듈 2 사전 결정 실패 → Decision 재사용 안 함: {e.__class__.__name__}")
     from backend.agent.conversation.pipeline import run_modules_step
-    run_modules_step(out, vs, analysis, ctx.body.draw, ctx.body.max_rows, mapped, _mods(ctx, cap, extra))
+    # [CHANGED KOS-69] 이전: run_modules_step(…, mapped, _mods(ctx, cap, extra)) — 항목 신뢰(switches.TRUST_LLM_ITEM)만 켠다.
+    #   View 고르기는 끈다: 차트 표현을 바꾼 질문('막대그래프로')을 View 고르기 LLM 이 자료 요구로 읽어 다른 표를 고른 재현이 있었다
+    #   (로컬 HCX 2026-12-07, '2021년 부산 출생아수' → 2순위 표). RECHART 는 같은 자료로 차트만 바꾼다
+    run_modules_step(out, vs, analysis, ctx.body.draw, ctx.body.max_rows, mapped, _mods(ctx, cap, extra),
+                     pick_views=False, trust_item=True)
     if mapped is not None and not _chart_ok(out, chart.target):
         out["notes"].append("[대화] Decision 재사용 결과가 검증을 통과하지 못해 decision 없이 1회 다시 실행")
         out = {**out, "notes": list(out["notes"])}
         cap = Capture()
-        run_modules_step(out, vs, analysis, ctx.body.draw, ctx.body.max_rows, None, _mods(ctx, cap))
+        run_modules_step(out, vs, analysis, ctx.body.draw, ctx.body.max_rows, None, _mods(ctx, cap),
+                         pick_views=False, trust_item=True)             # [CHANGED KOS-69] 이전: (…, None, _mods(ctx, cap))
         mapped = None
     if mapped is not None:
         skipped.append("module3_llm")

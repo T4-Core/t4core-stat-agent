@@ -50,7 +50,8 @@ USE_RESULT_JUDGE = True
 #          고른 View 를 1순위로 올린다 (모듈 2 · 3 · 5 · 6 이 모두 그 View 를 쓴다)
 #          [CHANGED 12-06] 이전: LLM 은 View 마다 빠진 것만 적고, 1순위에 빠진 것이 있을 때만 빠진 것 없는 View 로 바꿨다
 #   False: 검색 순서 그대로 — LLM 을 더 부르지 않는다
-#   첫 질문 경로(backend/agent/pipeline.run_chat)에서만 돈다. 멀티턴(backend/agent/conversation)은 켜서 넘기지 않으므로 이 값과 상관없이 그대로
+#   첫 질문 경로(backend/agent/pipeline.run_chat)와 멀티턴(backend/agent/conversation) 모두 이 값을 따른다. 사용자가 표를 직접 고른 턴 · 멀티턴 RECHART(같은 자료로 차트만)는 끈다
+#   [CHANGED KOS-69] 이전: 첫 질문 경로에서만 돈다. 멀티턴은 켜서 넘기지 않으므로 이 값과 상관없이 그대로
 USE_VIEW_PICK = True
 
 # ⑥ [NEW 12-06] 모듈 3 항목 신뢰 (backend/agent/chart_calculate/planner.py 의 trust_picks · trust_rows)
@@ -59,7 +60,8 @@ USE_VIEW_PICK = True
 #          (예: '다문화 출생아수' 를 골랐는데 지표 '출생아수' 와 다르다며 '전체 출생아수' 로 바꾸던 규칙을 끈다)
 #          LLM 이 항목을 비워 둔 선택만 지금 규칙으로 채운다 (지표가 9가지 섞인 차트가 비지 않게 — 골든 T2-treemap)
 #   False: 지금처럼 지표 이름 규칙으로 확인한다 (다르면 맞는 항목으로 바꾸거나 계산을 보류)
-#   ⑤ 와 같이 첫 질문 경로에서만 돈다. 멀티턴은 켜서 넘기지 않으므로 이 값과 상관없이 지금 규칙 그대로
+#   ⑤ 와 같이 첫 질문 경로와 멀티턴 모두 이 값을 따른다 (멀티턴 COMPUTE 는 서버가 만든 Decision 으로 계산해 무관)
+#   [CHANGED KOS-69] 이전: ⑤ 와 같이 첫 질문 경로에서만 돈다. 멀티턴은 켜서 넘기지 않으므로 이 값과 상관없이 지금 규칙 그대로
 TRUST_LLM_ITEM = True
 
 # [NEW 12-02] 테스트는 내 PC 의 분기 값(위에서 바꾼 True/False)을 따라가지 않고 기본값으로 돈다 — tests/conftest.py 가 AGENT_SWITCHES=default 를 둔다

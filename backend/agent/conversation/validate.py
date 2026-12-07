@@ -143,7 +143,8 @@ def exclusion_not_applied(completed: str | None, exclusions) -> list[str]:
                    for s in surfaces)]
 
 
-def _ref_validate(plan: TurnPlan, history: list[dict] | None) -> list[str]:
+# [CHANGED KOS-69] 이전: def _ref_validate(plan, history) — 질문을 받아 병합 요청(MERGE_AS_REF)도 본다
+def _ref_validate(plan: TurnPlan, history: list[dict] | None, question: str | None = None) -> list[str]:
     """COMPUTE·REPHRASE 계획의 서버 검증 (KOS-66) — 모델이 낸 refs 도 규칙과 같은 기준으로 본다"""
     from backend.agent.conversation.refs import SUPPORTED_OPS
     errs = []
@@ -163,7 +164,18 @@ def _ref_validate(plan: TurnPlan, history: list[dict] | None) -> list[str]:
             errs.append("NO_FACTS")
     elif not digests or not (digests[-1].get("answer") or digests[-1].get("facts")):
         errs.append("NO_ANSWER")
+    if plan.by == "hcx" and merges_earlier_turns(question, digests):
+        errs.append("MERGE_AS_REF")
     return errs
+
+
+def merges_earlier_turns(question: str | None, digests: list[dict]) -> bool:
+    """[NEW KOS-69] 이전 데이터 턴 여럿을 합쳐 보자는 요청 — 직전 답변만 다루는 COMPUTE·REPHRASE 로는 처리할 수 없다.
+    규칙(R7) 출력은 대상이 아니다: 판별 LLM 이 '표를 합쳐'를 형식 변경으로 읽은 경우만 재요청으로 고친다"""
+    from backend.agent.conversation.rules import MERGE_RE, SUM_RE
+    q = question or ""
+    data = [h for h in digests if h.get("kind", "data") == "data"]
+    return bool(MERGE_RE.search(q)) and not SUM_RE.search(q) and len(data) >= 2
 
 
 def validate(plan: TurnPlan, residual: list[str], last_ok: dict | None, question: str | None = None,
@@ -176,7 +188,7 @@ def validate(plan: TurnPlan, residual: list[str], last_ok: dict | None, question
     if plan.action not in ACTIONS:
         return ["BAD_ACTION"]
     if plan.action in ("COMPUTE", "REPHRASE"):
-        return _ref_validate(plan, history)
+        return _ref_validate(plan, history, question)          # [CHANGED KOS-69] 이전: return _ref_validate(plan, history)
     for slot, ch in plan.changed_slots.items():
         if slot not in SLOT_KEYS:
             errs.append(f"UNKNOWN_SLOT:{slot}")

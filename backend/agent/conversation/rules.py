@@ -10,10 +10,11 @@
       [NEW KOS-68] 값 나열(`대구랑 제주만`)은 끝 표지로 연산을 정한다 — 끝이 교체 표지면 앞의 접속 조사는 나열로 본다
   R3  슬롯·차트 없음 + 잔여 토큰이 모두 측정 사전에 접지        → NEW (조각 질문 그대로)
   R5  병합어 + 슬롯 값·차트·합산어 없음 + 이력 연쇄             → REFILTER replace(합집합) 또는 CLARIFY 확인 (R6·R7 보다 먼저)
+      [NEW KOS-69] 연쇄가 없고 최근 두 데이터 턴의 측정이 다르면(`두 표를 합쳐줘`) 안내하지 않고 판별 LLM 으로 넘긴다
   P1  pending(slot) + 제외 표현                              → 대기 질문의 분석 상태에서 제외 (KOS-65)
   R6  참조 표현 + 연산어 + 슬롯·차트 없음                      → COMPUTE (직전 답변의 값으로 연산, KOS-66)
   R7  재서술어 + 슬롯·차트 없음                               → REPHRASE (직전 답변을 한 문장으로, KOS-66)
-  그 외 → None (HCX)
+  그 외 → None (판별 LLM — configs/llm.yaml 의 chat_model)   # [CHANGED KOS-69] 이전: 그 외 → None (HCX)
 
 제외 표현 (KOS-65): 값 표면 바로 뒤의 `빼고`·`제외하고`(pure) · `말고`·`대신`(swap) 을 그 값에 붙인다.
   부산 빼고                → remove [부산]
@@ -549,6 +550,12 @@ def _merge_confirm(question: str, res, last_ok: dict) -> tuple[str | None, str, 
     return f"지금까지 요청한 {res.combos}개 조합을 한 번에 보여드릴까요?", f"{res.combos}개 조합 보기", "여러 슬롯 병합"
 
 
+def _measure_differs(history: list[dict]) -> bool:
+    """[NEW KOS-69] 최근 데이터 턴 두 개의 측정(merge_key)이 모두 확정이고 서로 다르다"""
+    keys = [h.get("merge_key") for h in history or [] if h.get("kind", "data") == "data"][-2:]
+    return len(keys) == 2 and None not in keys and keys[0] != keys[1]
+
+
 def classify_merge(question: str, last_ok: dict | None, history: list[dict]):
     """R5 → (TurnPlan | None, Parsed, MergeResult | None). None 이면 R5 가 아니다 (기존 판별로)"""
     from backend.agent.conversation.refs import merge_chain
@@ -556,6 +563,8 @@ def classify_merge(question: str, last_ok: dict | None, history: list[dict]):
     if not ok or not last_ok:
         return None, p, None
     res = merge_chain(history, last_ok, merge_targets(question))
+    if res.error == "NO_CHAIN" and _measure_differs(history):
+        return None, p, None        # [NEW KOS-69] 다른 통계의 표를 합치는 요청 — R5 안내 대신 판별 LLM 이 NEW 완성 질문을 쓴다
     if res.error:
         return TurnPlan(action="CLARIFY", by="rule", rule="R5", reason=f"이력 병합 불가: {res.error}",
                         clarify=ClarifyInfo(kind="choice", question=merge_error_text(res), reason=res.error)), p, res
