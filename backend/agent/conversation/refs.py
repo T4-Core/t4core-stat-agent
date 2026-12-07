@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from backend.schemas.conversation import FactRef, RefSpec, ResultRef, TurnDigest
+from backend.schemas.conversation import FactRef, RefSpec, ResultRef, SlotChange, TurnDigest
 
 MAX_FACTS_PER_TURN = 12
 MAX_ANSWER_CHARS = 1500
@@ -328,7 +328,7 @@ def extract_facts(out: dict, turn_no: int) -> tuple[list[FactRef], list[ResultRe
 def digest_of(out: dict, *, turn_no: int, kind: str, question: str, completed_question: str, action: str,
               analysis_state: dict | None, tbl_ids: list[str], measure_sig: str = "",
               facts: list[FactRef] | None = None, results: list[ResultRef] | None = None,
-              answer: str | None = None) -> dict:
+              answer: str | None = None, merge_key: str | None = None) -> dict:
     """성공한 턴 하나의 이력 요약. 데이터 턴은 응답에서 사실을 뽑고, derived 턴(COMPUTE·REPHRASE)은 넘겨받은 사실을 쓴다"""
     if facts is None:
         facts, results = extract_facts(out, turn_no)
@@ -337,7 +337,7 @@ def digest_of(out: dict, *, turn_no: int, kind: str, question: str, completed_qu
     d = TurnDigest(
         turn_no=turn_no, kind=kind, question=question[:300], completed_question=completed_question[:300],
         action=action, slots={k: [str(x) for x in v] for k, v in raw.items() if v and k in ("시점", "지역", "성별", "연령", "국적", "조건", "지표", "대상")},
-        measure_sig=measure_sig, tbl_ids=tbl_ids[:4], answer=(answer if answer is not None else res.get("answer") or "")[:MAX_ANSWER_CHARS],
+        measure_sig=measure_sig, merge_key=merge_key, tbl_ids=tbl_ids[:4], answer=(answer if answer is not None else res.get("answer") or "")[:MAX_ANSWER_CHARS],
         facts=facts, results=results or [], caveats=[str(c)[:200] for c in (res.get("caveats") or [])][:3])
     return d.model_dump(mode="json")
 
@@ -358,6 +358,160 @@ def fit_history(history: list[dict], other_bytes: int, state_limit: int, own_lim
     while len(out) > 1 and (size(out) > own_limit or other_bytes + size(out) > state_limit):
         out.pop(0)
     return out
+
+
+# ── [NEW] R5 병합: 같은 측정을 조건만 바꿔 물어본 연속 턴의 슬롯 값 합치기 ──────────────
+MERGE_SLOTS = ("시점", "지역", "성별", "연령", "국적")
+CELL_SLOTS = MERGE_SLOTS                 # 셀 축. 조건은 View 가 항목을 찾는 보조 단어라 셀 수를 늘리지 않는다 (build.py extra_stems)
+LOOKUP_INTENTS = {"값 조회", "비교", "추이"}   # 조건 값 개수로만 서로 바뀌는 의도 (state._intent 와 같은 집합)
+MERGE_MAX_VALUES = 8
+MERGE_MAX_COMBOS = 40                    # 대화 파이프라인 답변 행 기본 상한(max_rows=40)과 같다
+OMITTED = "(생략)"
+
+
+def _as_list(v) -> list[str]:
+    if v is None or v == "":
+        return []
+    return [str(x) for x in v] if isinstance(v, (list, tuple)) else [str(v)]
+
+
+def _intent_key(intent) -> str:
+    return "lookup" if intent in LOOKUP_INTENTS or intent is None else str(intent)
+
+
+def merge_key_of(last_ok: dict | None) -> str | None:
+    """R5 연쇄 기준 — 전 단위의 (역할, 지표, 대상, 조건) + 연산 의미(값 조회·비교·추이 → lookup) + 분류 축(연도 포함, 정규화 없음).
+    어느 단위든 지표·대상이 모두 비면 측정을 확정할 수 없으므로 None"""
+    if not last_ok:
+        return None
+    st = last_ok.get("analysis_state") or {}
+    raw = st.get("raw_slots") or {}
+    filters = [u.get("filters") or {} for u in last_ok.get("units") or []]
+    if not filters:
+        filters = [raw, *(st.get("sub_slots") or [])]
+    units = []
+    for f in filters:
+        measure, target = sorted(_as_list(f.get("지표"))), sorted(_as_list(f.get("대상")))
+        if not measure and not target:
+            return None
+        units.append(("/".join(_as_list(f.get("역할"))) or "주", measure, target, sorted(_as_list(f.get("조건")))))
+    intents = list(st.get("intents") or [])
+    first = intents[0] if intents else (st.get("bundle") or {}).get("intent")
+    key = {"units": sorted(units), "intent": _intent_key(first),
+           "sub_intents": [_intent_key(i) for i in st.get("sub_intents") or []],
+           "axes": sorted(_as_list(raw.get("비교축")))}
+    import hashlib
+    import json
+    return hashlib.sha1(json.dumps(key, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+@dataclass
+class MergeResult:
+    apply: dict[str, SlotChange] = field(default_factory=dict)   # last_ok 와 달라지는 병합 슬롯 → replace
+    chain_varied: list[str] = field(default_factory=list)       # 연쇄 턴 사이에 상태(값 집합·생략)가 달라진 슬롯
+    mixed: list[str] = field(default_factory=list)              # 명시 턴과 생략 턴이 섞인 슬롯
+    fixed: list[str] = field(default_factory=list)              # 달라졌지만 병합하지 않고 last_ok 상태로 두는 슬롯
+    empty: list[str] = field(default_factory=list)              # 명시했지만 모든 턴에서 생략된 슬롯
+    merged: list[str] = field(default_factory=list)             # 병합 슬롯 S
+    union: dict[str, list[str]] = field(default_factory=dict)
+    unseen: list[dict[str, str]] = field(default_factory=list)  # 실행 조합 중 이전 요청에 없던 조합 (D = S ∪ fixed 위)
+    combos: int = 0                                             # 병합 후 요청 셀 수 (CELL_SLOTS 값 개수의 곱)
+    result_axes: dict[str, list[str]] = field(default_factory=dict)
+    turns: list[int] = field(default_factory=list)
+    error: str | None = None        # NO_CHAIN · STALE_HISTORY · TARGET_UNCHANGED · MIXED_SLOT · NOTHING_TO_MERGE · MERGE_TOO_WIDE
+
+
+def _state(d: dict, slot: str) -> tuple[str, ...] | None:
+    """턴 하나의 슬롯 상태 — 값 있음(정규화한 값 튜플) / 생략(None). 다이제스트는 빈 슬롯을 저장하지 않는다"""
+    from backend.agent.conversation.values import normalize_value
+    vals = (d.get("slots") or {}).get(slot)
+    if not vals:
+        return None
+    return tuple(sorted({normalize_value(slot, v) for v in vals}))
+
+
+def _ordered(slots) -> list[str]:
+    have = set(slots)
+    return [s for s in MERGE_SLOTS if s in have]
+
+
+def merge_chain(history: list[dict], last_ok: dict | None, target: set[str] | None = None,
+                *, _expand=None) -> MergeResult:
+    """이력의 최신 데이터 턴(= last_ok)부터 같은 merge_key 연쇄를 거꾸로 모아 병합 계획을 만든다 (결정적, 모델 호출 없음).
+    _expand 는 교차 조합 생성 함수 (테스트에서 호출 여부 확인용)"""
+    import itertools
+    from backend.agent.conversation.values import normalize_value
+    expand = _expand or itertools.product
+    data = [h for h in history or [] if h.get("kind", "data") == "data"]
+    if not last_ok or not data or data[-1].get("turn_no") != last_ok.get("turn_no"):
+        return MergeResult(error="STALE_HISTORY")
+    base = data[-1].get("merge_key")
+    if base is None:
+        return MergeResult(error="NO_CHAIN")
+    chain = []
+    for h in reversed(history):
+        if h.get("kind", "data") != "data":
+            continue                                   # COMPUTE·REPHRASE 는 last_ok 를 바꾸지 않았다
+        if h.get("merge_key") != base:
+            break
+        chain.append(h)
+    chain.reverse()
+    res = MergeResult(turns=[h["turn_no"] for h in chain])
+    if len(chain) < 2:
+        res.error = "NO_CHAIN"
+        return res
+    states = {s: [_state(h, s) for h in chain] for s in MERGE_SLOTS}
+    res.mixed = [s for s in MERGE_SLOTS if None in states[s] and any(x is not None for x in states[s])]
+    res.chain_varied = [s for s in MERGE_SLOTS if len(set(states[s])) > 1]
+    res.empty = _ordered(s for s in (target or ()) if s in states and all(x is None for x in states[s]))
+    S = _ordered(set(target) - set(res.empty)) if target else list(res.chain_varied)
+    res.merged = S
+    if target and (not S or not set(S) & set(res.chain_varied)):
+        res.error = "TARGET_UNCHANGED"
+        return res
+    if not S:
+        res.error = "NOTHING_TO_MERGE"
+        return res
+    for s in S:                                        # 오래된 턴부터 등장 순서대로 (MIXED_SLOT 안내에도 명시 값을 보인다)
+        seen_norm, vals = set(), []
+        for h in chain:
+            for v in (h.get("slots") or {}).get(s) or []:
+                n = normalize_value(s, v)
+                if n not in seen_norm:
+                    seen_norm.add(n)
+                    vals.append(str(v))
+        res.union[s] = vals
+    if set(S) & set(res.mixed):
+        res.error = "MIXED_SLOT"
+        return res
+    raw = (last_ok.get("analysis_state") or {}).get("raw_slots") or {}
+    res.fixed = [s for s in res.chain_varied if s not in S]
+    res.result_axes = {s: (res.union[s] if s in S else _as_list(raw.get(s)) or [OMITTED]) for s in CELL_SLOTS}
+    res.combos = 1
+    for vals in res.result_axes.values():
+        res.combos *= len(vals)
+    # 상한은 조합을 펼치기 전에 값 개수의 곱으로 검사한다
+    if any(len(v) > MERGE_MAX_VALUES for v in res.union.values()) or res.combos > MERGE_MAX_COMBOS:
+        res.error = "MERGE_TOO_WIDE"
+        return res
+    for s in S:
+        cur = {normalize_value(s, v) for v in _as_list(raw.get(s))}
+        if {normalize_value(s, v) for v in res.union[s]} != cur:
+            res.apply[s] = SlotChange(op="replace", values=res.union[s])
+    if not res.apply:
+        res.error = "NOTHING_TO_MERGE"
+        return res
+    D = _ordered([*S, *res.fixed])
+    last_state = {s: (_as_list(raw.get(s)) or [OMITTED]) for s in res.fixed}
+    run_axes = [res.union[s] if s in S else last_state[s] for s in D]
+    norm = lambda s, v: v if v == OMITTED else normalize_value(s, v)  # noqa: E731
+    seen = set()
+    for i, h in enumerate(chain):
+        axes = [[OMITTED] if states[s][i] is None else list(states[s][i]) for s in D]
+        seen.update(expand(*axes))
+    res.unseen = [dict(zip(D, combo)) for combo in expand(*run_axes)
+                  if tuple(norm(s, v) for s, v in zip(D, combo)) not in seen]
+    return res
 
 
 # ── 참조 해석 ────────────────────────────────────────────────────

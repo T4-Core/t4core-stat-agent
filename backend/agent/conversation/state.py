@@ -76,11 +76,15 @@ def refilter_state(prev_state: dict, changes: dict[str, SlotChange]) -> tuple[di
         if code:                           # 제거 기준 없음 · 제거 대상 없음 · 빈 결과 · 지원하지 않는 슬롯
             return prev_state, [code]
         raw[slot] = merged
-        have = [s.get(slot) for s in subs if s.get(slot)]
+        # [NEW 19차] 범위가 있으면 그 하위 슬롯에만 적용한다 (scope.resolve 가 정함, None = 전체)
+        # [CHANGED 19차] 이전: 모든 하위 슬롯 대상 — have = [s.get(slot) for s in subs if s.get(slot)]
+        idx = range(len(subs)) if ch.scope is None else [i for i in ch.scope if 0 <= i < len(subs)]
+        targets = [subs[i] for i in idx]
+        have = [s.get(slot) for s in targets if s.get(slot)]
         distinct = {tuple(map(str, v)) for v in have}
         if have and len(distinct) > 1 and ch.op in ("replace", "remove"):
             return prev_state, ["AMBIGUOUS_UNIT"]
-        for s in subs:                     # 같은 값 · 짝지어 나뉜 add · 조건 추가 모두 모든 하위 슬롯에
+        for s in targets:                  # 같은 값 · 짝지어 나뉜 add · 조건 추가 모두 범위 안 하위 슬롯에
             if ch.op == "remove" and not s.get(slot):
                 continue                   # 그 슬롯이 없는 하위 단위는 뺄 것이 없다
             s[slot], code = _apply(slot, s.get(slot), ch)

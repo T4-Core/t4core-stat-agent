@@ -8,6 +8,7 @@
   R1  차트 표현 + 슬롯 값 없음 + 잔여 토큰 없음               → RECHART
   R2  슬롯 값 1~2개 + 잔여 토큰 없음 + 이어짐 표지            → REFILTER
   R3  슬롯·차트 없음 + 잔여 토큰이 모두 측정 사전에 접지        → NEW (조각 질문 그대로)
+  R5  병합어 + 슬롯 값·차트·합산어 없음 + 이력 연쇄             → REFILTER replace(합집합) 또는 CLARIFY 확인 (R6·R7 보다 먼저)
   P1  pending(slot) + 제외 표현                              → 대기 질문의 분석 상태에서 제외 (KOS-65)
   R6  참조 표현 + 연산어 + 슬롯·차트 없음                      → COMPUTE (직전 답변의 값으로 연산, KOS-66)
   R7  재서술어 + 슬롯·차트 없음                               → REPHRASE (직전 답변을 한 문장으로, KOS-66)
@@ -367,3 +368,187 @@ def classify_reference(question: str, has_history: bool) -> tuple[TurnPlan | Non
     if kind == "compute":
         return TurnPlan(action="COMPUTE", by="rule", rule="R6", refs=spec, reason="직전 답변의 값으로 연산"), p
     return TurnPlan(action="REPHRASE", by="rule", rule="R7", refs=spec, reason="직전 답변을 한 문장으로"), p
+
+
+# ── [NEW] R5 이력 병합 ────────────────────────────────────────────
+# 같은 측정을 조건만 바꿔 물어본 연속 턴의 슬롯 값을 합친다 ("작년 전국 인구" → "전국 말고 서울" → "부산도" → "다 합쳐줘").
+# 판별은 규칙 + refs.merge_chain 의 결정적 합집합만 쓴다 (모델 호출 없음)
+MERGE_RE = re.compile(r"합쳐|모아(?:서)?\s*(?:보여|비교)|같이\s*(?:비교|보여)|함께\s*(?:비교|보여)|나란히|한꺼번에"
+                      r"|한\s*번에\s*(?:보여|비교)|지금까지\s*(?:본|나온|물어본)")
+DISPLAY_RE = re.compile(r"비교|나란히|같이\s*보여|함께\s*보여|한꺼번에\s*보여|각각")   # 함께 보기 의도가 분명한 표현
+SUM_RE = re.compile(r"합계|합산|더해|더하면|총합|모두\s*더")                       # 합산은 범위 밖 → 기존 판별
+# 병합 슬롯 명시어 — parse 의 잔여 토큰은 조사 제거·한 글자 소실(해를→해, 연도를→연)로 쓸 수 없어 원문에서 찾는다.
+# 앞이 한글이면 제외(비교해줘의 해), 뒤는 끝·구두점 또는 조사 + 경계만 허용(해줘의 해 제외)
+SLOT_WORD_RE = re.compile(r"(?<![가-힣])(지역|시도|연도|년도|시점|해|기간|성별|연령대?|나이(?:대)?|국적|나라)"
+                          r"(?=$|[\s,.?!·]|(?:을|를|은|는|이|가|과|와|이랑|랑|도|만|마다|별로?)(?=$|[\s,.?!·]))")
+SLOT_WORD_MAP = {"지역": "지역", "시도": "지역", "연도": "시점", "년도": "시점", "시점": "시점", "해": "시점", "기간": "시점",
+                 "성별": "성별", "연령": "연령", "연령대": "연령", "나이": "연령", "나이대": "연령", "국적": "국적", "나라": "국적"}
+# 잔여 토큰 허용어 — 실제 잔여 토큰 형태 (한 글자로 소실되는 다·본·해·연은 넣지 않는다)
+MERGE_VOCAB = {"합쳐", "합쳐줘", "합쳐서", "합쳐봐", "모아", "모아서", "모아줘", "같이", "함께", "나란히", "한꺼번", "한꺼번에",
+               "지금", "전부", "모두", "각각", "비교", "비교해", "비교해줘", "비교해서", "나온", "물어본", "보여줘", "보여",
+               "정리해줘", "정리해", "지역", "시도", "연도", "년도", "시점", "기간", "성별", "연령", "연령대", "나이", "나이대",
+               "국적", "나라", "해마다", "번에", "한번에"}
+SLOT_LABEL = {"시점": "시점", "지역": "지역", "성별": "성별", "연령": "연령", "국적": "국적"}
+
+
+def merge_targets(question: str) -> set[str] | None:
+    found = {SLOT_WORD_MAP[m.group(1)] for m in SLOT_WORD_RE.finditer(question or "")}
+    return found or None
+
+
+def _value_expr(question: str) -> bool:
+    """parse 가 표면으로 잡지 않는 값 표현 (남녀 등) — 값을 새로 지정하는 요청이라 R5 가 아니다"""
+    from backend.rag.query_analyzer.extract import SEX_BOTH
+    return any(w in (question or "") for w in SEX_BOTH)
+
+
+def _merge_covered(token: str) -> bool:
+    return token in MERGE_VOCAB or token in STOP
+
+
+def merge_applicable(question: str, has_history: bool) -> tuple[bool, Parsed]:
+    p = parse(question)
+    ok = (has_history and bool(MERGE_RE.search(question or "")) and not SUM_RE.search(question or "")
+          and not _value_expr(question) and not p.surfaces and not p.chart and not p.exclusions
+          and all(_merge_covered(t) for t in p.residual))
+    return ok, p
+
+
+def _disp(slot: str, v) -> str:
+    from backend.agent.conversation.refs import OMITTED, short_name
+    from backend.agent.conversation.values import normalize_value
+    if v == OMITTED:
+        return ""
+    if slot == "시점":
+        # [CHANGED] 이전: f"{normalize_value(slot, v)}년" — 월 값이 '2025년1월년' 이 됐다. 연도 단독만 '년' 을 붙이고 기간 표기는 보존
+        n = normalize_value(slot, v)
+        return f"{n}년" if re.fullmatch(r"\d{4}", n) else re.sub(r"년(?=\d)", "년 ", n)
+    return short_name(v) if slot == "지역" else str(v)
+
+
+def _vals(slot: str, values, compact: bool = False) -> str:
+    """compact: 시점이 모두 연도 단독이면 '년' 없이 (시점(2020·2025)). 월이 있으면 기간 표기 그대로"""
+    shown = [x for x in (_disp(slot, v) for v in values) if x]
+    if compact and slot == "시점" and all(re.fullmatch(r"\d{4}년", x) for x in shown):
+        shown = [x[:-1] for x in shown]
+    return "·".join(shown)
+
+
+def _slots_text(slots, pair=("을", "를")) -> str:
+    """['지역', '성별'] → '지역과 성별을' (pair 는 마지막 조사)"""
+    from backend.agent.conversation.refs import josa
+    names = [SLOT_LABEL.get(s, s) for s in slots]
+    if not names:
+        return ""
+    head = "".join(f"{n}{josa(n, ('과', '와'))} " for n in names[:-1])
+    return f"{head}{names[-1]}{josa(names[-1], pair) if pair else ''}"
+
+
+def _combo_text(combo: dict) -> str:
+    return " ".join(x for x in (_disp(s, v) for s, v in combo.items()) if x)
+
+
+def _measure_of(last_ok: dict | None) -> str:
+    raw = ((last_ok or {}).get("analysis_state") or {}).get("raw_slots") or {}
+    vals = list(raw.get("지표") or []) or list(raw.get("대상") or [])
+    return str(vals[0]) if vals else "통계"
+
+
+def merge_error_text(res) -> str:
+    from backend.agent.conversation.refs import MERGE_MAX_COMBOS, MERGE_MAX_VALUES, josa
+    code = res.error
+    if code == "NO_CHAIN":
+        return "합칠 수 있는 이전 조건이 없어요. 같은 통계를 조건만 바꿔 물어본 경우에 합칠 수 있어요."
+    if code == "TARGET_UNCHANGED":
+        parts = []
+        if res.empty:
+            parts.append(f"앞선 질문에서 {_slots_text(res.empty)} 지정하지 않았어요.")
+        rest = [s for s in res.merged if s not in res.chain_varied]
+        if rest:
+            parts.append(f"지금까지 질문에서 {_slots_text(rest, ('은', '는'))} 바뀌지 않았어요.")
+        changed = [s for s in res.chain_varied if s not in res.merged]
+        if changed:
+            last = SLOT_LABEL.get(changed[-1], changed[-1])
+            parts.append(f"바뀐 조건은 {_slots_text(changed, None)}{josa(last, ('이에요', '예요'))}.")
+        return " ".join(parts) or "지금까지 질문에서 그 조건은 바뀌지 않았어요."
+    if code == "MIXED_SLOT":
+        s = next(x for x in res.merged if x in res.mixed)
+        return (f"{_slots_text([s])} 지정한 질문({_vals(s, res.union.get(s) or [])})과 지정하지 않은 질문이 섞여 있어 "
+                "자동으로 합치지 않았어요. 원하는 조건을 직접 말해 주세요.")
+    if code == "NOTHING_TO_MERGE":
+        return "지금까지 본 조건이 이미 모두 들어 있어요."
+    if code == "MERGE_TOO_WIDE":
+        wide = next((s for s, v in res.union.items() if len(v) > MERGE_MAX_VALUES), None)
+        if wide:
+            return (f"합치면 {SLOT_LABEL.get(wide, wide)} 값이 {len(res.union[wide])}개라 한 번에 보여드리기 어려워요 "
+                    f"(한 조건에 최대 {MERGE_MAX_VALUES}개). 비교할 값을 줄여서 말해 주세요.")
+        return (f"합치면 조건 조합이 {res.combos}개라 한 번에 보여드리기 어려워요 (최대 {MERGE_MAX_COMBOS}개). "
+                "비교할 지역이나 시점을 줄여서 말해 주세요.")
+    return "대화 기록이 바뀌어 합칠 조건을 확인하지 못했어요. 다시 요청해 주세요."
+
+
+def _merge_confirm(question: str, res, last_ok: dict) -> tuple[str | None, str, str]:
+    """오류 없는 병합 결과 → (확인 문구 | None=바로 실행, 버튼 이름, 확인 사유)"""
+    from backend.agent.conversation.refs import josa
+    measure = _measure_of(last_ok)
+    S, fixed = res.merged, res.fixed
+    unseen = " 그중 {}{} 이전 요청에 없던 조합이에요.".format(
+        x := "·".join(_combo_text(c) for c in res.unseen[:2]), josa(x, ("은", "는"))) if res.unseen else ""
+
+    def fixed_text():
+        raw = (last_ok.get("analysis_state") or {}).get("raw_slots") or {}
+        parts = []
+        for s in fixed:
+            name = SLOT_LABEL.get(s, s)
+            v = _vals(s, raw.get(s) or [])
+            parts.append(f"{name}{josa(name, ('은', '는'))} 직전 질문의 {v}{josa(v, ('으로', '로'))}" if v
+                         else f"{name}{josa(name, ('은', '는'))} 직전 질문처럼 구분 없이")
+        return ", ".join(parts) + " 맞춰요."
+
+    def target_text():
+        cells = " ".join(_vals(s, res.result_axes.get(s) or []) for s in [*fixed, *S]
+                         if _vals(s, res.result_axes.get(s) or []))
+        return f"{cells} {measure}{josa(measure, ('을', '를'))} 볼까요?"
+
+    if res.empty:
+        head = f"앞선 질문에서 {_slots_text(res.empty)} 지정하지 않았어요. {_slots_text(S, ('만', '만'))} 비교할까요?"
+        extra = f" {fixed_text()}" if fixed else ""
+        return head + extra + unseen, "남은 조건만 비교", "명시 슬롯 값 없음"
+    if len(S) == 1 and not fixed:
+        if DISPLAY_RE.search(question or ""):
+            return None, "", "없음"
+        vals = _vals(S[0], res.union[S[0]])
+        return (f"{vals} {measure}{josa(measure, ('을', '를'))} 각각 나란히 비교해서 보여드릴까요? "
+                "합계 계산은 아직 지원하지 않아요."), "각각 비교해서 보기", "모호한 병합 표현"
+    if len(S) == 1:
+        vals = _vals(S[0], res.union[S[0]])
+        return (f"{vals}{josa(vals, ('을', '를'))} 합치고 {fixed_text()} {target_text()}{unseen}",
+                "합쳐서 보기", "고정 슬롯")
+    if res.unseen:
+        desc = [f"{SLOT_LABEL.get(s, s)}({_vals(s, res.union[s], compact=True)})" for s in S]
+        names = [SLOT_LABEL.get(s, s) for s in S]
+        joined = "".join(f"{d}{josa(n, ('과', '와'))} " for d, n in zip(desc[:-1], names[:-1])) + desc[-1]
+        ex = "·".join(_combo_text(c) for c in res.unseen[:2])
+        return (f"{joined}{josa(names[-1], ('이', '가'))} 모두 달라 합치면 {ex}처럼 이전 요청에 없던 조합도 함께 조회돼요. "
+                f"{res.combos}개 조합을 모두 볼까요?"), f"{res.combos}개 조합 모두 보기", "교차 조합"
+    return f"지금까지 요청한 {res.combos}개 조합을 한 번에 보여드릴까요?", f"{res.combos}개 조합 보기", "여러 슬롯 병합"
+
+
+def classify_merge(question: str, last_ok: dict | None, history: list[dict]):
+    """R5 → (TurnPlan | None, Parsed, MergeResult | None). None 이면 R5 가 아니다 (기존 판별로)"""
+    from backend.agent.conversation.refs import merge_chain
+    ok, p = merge_applicable(question, bool(history))
+    if not ok or not last_ok:
+        return None, p, None
+    res = merge_chain(history, last_ok, merge_targets(question))
+    if res.error:
+        return TurnPlan(action="CLARIFY", by="rule", rule="R5", reason=f"이력 병합 불가: {res.error}",
+                        clarify=ClarifyInfo(kind="choice", question=merge_error_text(res), reason=res.error)), p, res
+    text, label, why = _merge_confirm(question, res, last_ok)
+    if text is None:
+        return TurnPlan(action="REFILTER", by="rule", rule="R5", changed_slots=dict(res.apply),
+                        reason=f"이력 병합 (턴 {res.turns})"), p, res
+    return TurnPlan(action="CLARIFY", by="rule", rule="R5", changed_slots=dict(res.apply),
+                    reason=f"이력 병합 확인: {why}",
+                    clarify=ClarifyInfo(kind="choice", question=text, reason=why,
+                                        options=[{"id": "merge", "label": label}, {"id": "cancel", "label": "취소"}])), p, res

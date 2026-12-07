@@ -33,6 +33,7 @@ class TurnResult:
     analysis_state: dict | None = None   # 상태 저장용 (응답 analysis 가 없을 때 — 표 선택 이어가기)
     query_id: str | None = None
     derived: dict | None = None          # COMPUTE·REPHRASE 성공 — {facts, results, answer, refs}. last_ok 는 바꾸지 않고 이력에만 남긴다
+    merge: dict | None = None            # [NEW] R5 로 판별·실행한 턴의 요약 {turns, changes, reason} (진행 기록용)
 
 
 @dataclass
@@ -44,6 +45,7 @@ class Ctx:
     chat_fn: object = None
     latest_response: dict | None = None
     history: list = field(default_factory=list)       # 최근 성공 턴 요약 (KOS-66, TurnDigest dict)
+    classify_llm_calls: int | None = None             # [NEW] 판별이 끝난 시점의 budget.used — 실행 단계 compose_llm 과 구분
 
     def opts(self):
         b = self.body
@@ -230,7 +232,315 @@ def adopted_records(vs: dict) -> dict[str, list[dict]]:
     return out
 
 
-def check_refilter(out: dict, changes: dict) -> tuple[str, str]:
+NON_LABEL_COLS = ("시점", "항목", "값")
+
+
+def _role(filters: dict | None) -> str:
+    r = (filters or {}).get("역할")
+    return "/".join(map(str, r)) if isinstance(r, (list, tuple)) else (str(r) if r else "주")
+
+
+def _nation_names(value: str) -> set[str]:
+    """요청 국적 하나의 허용 이름 — 대표명 + 별칭 (rule_dict.json 국적). '중국' 과 '한국계 중국' 은 다른 국가다"""
+    from backend.rag.query_analyzer.extract import COUNTRY_ALIASES
+    import re
+    sq = lambda t: re.sub(r"\s+", "", str(t))  # noqa: E731
+    v = sq(value)
+    rep = next((c for c, names in COUNTRY_ALIASES.items() if v == sq(c) or v in {sq(n) for n in names}), None)
+    return {v} | ({sq(rep), *(sq(n) for n in COUNTRY_ALIASES[rep])} if rep else set())
+
+
+def _cell_name(cell) -> str:
+    """괄호 주석은 한글이 없는 것만 지운다 ('(Chinese)'·'(CHN)'). '(한국계)' 같은 한글 괄호는 분류 조건이라 보존 →
+    '중국(한국계)' ≠ '중국'. View 행에는 분류 코드가 없어(build.py 라벨 열만 조회) 이름으로만 비교한다"""
+    import re
+    s = re.sub(r"[(（]([^)）]*)[)）]", lambda m: m.group(0) if re.search(r"[가-힣]", m.group(1)) else "", str(cell))
+    return re.sub(r"\s+", "", s)
+
+
+def _period_match(label, requested) -> bool:
+    """시점 라벨(2025 · 2025.01 · 2025 1분기)과 요청 시점(2025 · 2025년 1월) — 연도, 요청에 월이 있으면 월간 라벨의 월까지"""
+    import re
+    got, want = re.findall(r"\d+", str(label)), re.findall(r"\d+", str(requested))
+    if not got or not want or got[0] != want[0]:
+        return False
+    if len(want) < 2:
+        return True
+    m = re.match(r"\s*\d{4}\.(\d{1,2})", str(label))
+    return bool(m) and int(m.group(1)) == int(want[1])
+
+
+def _has_value(v) -> bool:
+    return v is not None and not (isinstance(v, float) and v != v)
+
+
+def _expected_raw(changes: dict, base: dict | None) -> dict:
+    """실행한 상태의 슬롯 — 기준 상태에 같은 변경을 다시 적용 (refilter 가 실행한 것과 같은 refilter_state)"""
+    from backend.agent.conversation.state import refilter_state
+    st = (base or {}).get("analysis_state")
+    if st:
+        new, codes = refilter_state(st, changes)
+        if not codes:
+            return new.get("raw_slots") or {}
+    return {k: list(ch.values) for k, ch in changes.items() if ch.op != "remove"}
+
+
+def _age_range(v) -> tuple[int, int | None] | None:
+    """요청·표의 연령 표기 → (from, to). '20대' → (20, 29). 해석할 수 없으면 None (합계 '계' 포함)"""
+    import re
+    from backend.rag.ingestion.normalize import parse_age
+    f, t = parse_age(str(v))
+    if f is not None:
+        return f, t
+    m = re.fullmatch(r"\s*(\d+)\s*대\s*", str(v))
+    return (int(m.group(1)), int(m.group(1)) + 9) if m else None
+
+
+def _covers(ranges, lo: int, hi: int | None) -> bool:
+    """요청 범위 안에 드는 구간들이 범위를 빈틈없이 덮는가 (build.age_codes 의 덮기 판정과 같은 규칙)"""
+    # 상한 없는 구간(65세 이상 = (65, None))은 무한대로 정렬한다 — None 과 int 비교 TypeError 방지
+    inside = sorted(((f, t) for f, t in ranges if f >= lo and (hi is None or (t is not None and t <= hi))),
+                    key=lambda r: (r[0], float("inf") if r[1] is None else r[1]))
+    cur = lo
+    for f, t in inside:
+        if f > cur:
+            return False
+        cur = max(cur, (t if t is not None else 10**6) + 1)
+    return bool(inside) and (hi is None and cur >= 10**6 or hi is not None and cur > hi)
+
+
+def _unit_key(filters: dict | None) -> tuple[str, str]:
+    """[NEW 17차] 요청 단위 키 = (역할, 측정 서명). REFILTER 의 측정 변경 판정과 같은 state.measure_sig"""
+    from backend.agent.conversation.state import measure_sig
+    return _role(filters), measure_sig(filters)
+
+
+def _measure_name(filters: dict | None) -> str:
+    f = filters or {}
+    return "·".join(map(str, (f.get("지표") or []) + (f.get("대상") or []))) or _role(f)
+
+
+def _unit_slots(filters: dict | None, changes: dict, fallback: dict) -> dict:
+    """[NEW 18차] 단위가 실행한 슬롯(filters)에 병합 변경 적용 — refilter_state 가 하위 슬롯마다 하는 것과 같은 _apply.
+    remove 이면서 단위에 그 슬롯이 없으면 건너뛴다. _apply 가 오류 코드를 내면 전체 상태 기준 값(fallback)"""
+    from backend.agent.conversation.state import _apply
+    # 역할은 문자열일 수 있다 (분모) — 버리면 키가 주 역할로 바뀐다
+    slots = {k: (list(v) if isinstance(v, (list, tuple)) else v) for k, v in (filters or {}).items()}
+    for slot, ch in changes.items():
+        if ch.op == "remove" and not slots.get(slot):
+            continue
+        vals, code = _apply(slot, slots.get(slot), ch)
+        if code:
+            return fallback
+        slots[slot] = vals
+    return slots
+
+
+def _cells_of(slots: dict, need_nat: bool = True) -> list[tuple]:
+    """[NEW 18차] 기대 셀 = 시점 × 지역 × 성별 × 연령 × 국적 (값이 있는 슬롯만 축, 국적은 항상).
+    [NEW 21차] need_nat=False 면 국적 값이 없을 때 국적 축을 [None] 으로 (범위 밖 하위 질문 — 국적 조건 없는 셀)"""
+    import itertools
+    from backend.agent.conversation.values import normalize_value
+    axis = lambda k, f=str: [f(v) for v in slots.get(k) or []] or [None]  # noqa: E731
+    nat = [str(v) for v in slots.get("국적") or []] or ([] if need_nat else [None])
+    return list(itertools.product(axis("시점"), axis("지역"), axis("성별", lambda v: normalize_value("성별", v)),
+                                  axis("연령"), nat))
+
+
+def _expected_subs(changes: dict, base: dict | None) -> list[dict] | None:
+    """[NEW 20차] 갱신된 요청의 하위 질문별 슬롯 — refilter_state(기준 상태, 변경) 의 sub_slots (없으면 [raw_slots]).
+    실행과 같은 범위(SlotChange.scope)가 반영된다. 기준 분석 상태가 없거나 적용 오류면 None"""
+    from backend.agent.conversation.state import refilter_state
+    st = (base or {}).get("analysis_state")
+    if not st:
+        return None
+    expected, codes = refilter_state(st, changes)
+    if codes:
+        return None
+    return expected.get("sub_slots") or [expected.get("raw_slots") or {}]
+
+
+def _label_rows(records: list[dict], need_nat: bool = True) -> list[dict]:
+    """[MOVED 21차] nationality_missing 내부 rows_of → 모듈 함수 (scope_drift 와 공유).
+    채택 Record 의 행을 분류 축별 값으로 푼다. 분류 열은 수집 단계와 같은 normalize.level_kind 로 특정.
+    need_nat=True 면 국적 열이 없는 표는 건너뛴다 (국적 셀 검사)"""
+    from backend.agent.conversation.values import normalize_value
+    from backend.rag.ingestion.normalize import level_kind
+    from backend.rag.view.build import sex_name
+    rows = []
+    for r in records:
+        t = r.get("table") or {}
+        cols = list(t.get("columns") or [])
+        kind = {i: level_kind(c, []) for i, c in enumerate(cols) if c not in NON_LABEL_COLS}
+        nat_i = [i for i, k in kind.items() if k == "nationality"]
+        if need_nat and not nat_i:
+            continue
+        reg_i = [i for i, k in kind.items() if k == "regions"]
+        sex_i = [i for i, k in kind.items() if k == "sex"]
+        age_i = [i for i, k in kind.items() if k == "ages"]
+        idx = {c: (cols.index(c) if c in cols else None) for c in ("시점", "항목", "값")}
+        for row in t.get("rows") or []:
+            get = lambda i: row[i] if i is not None and i < len(row) else None  # noqa: E731
+            age = next((rg for i in age_i if (rg := _age_range(get(i))) is not None), None)
+            rows.append({
+                "nat": {_cell_name(get(i)) for i in nat_i if get(i) is not None},
+                "reg": {normalize_value("지역", get(i)) for i in reg_i if get(i) is not None} if reg_i else None,
+                "sex": {normalize_value("성별", sex_name(get(i))) for i in sex_i if get(i) is not None} if sex_i else None,
+                "item": get(idx["항목"]), "age": age, "has_age_col": bool(age_i),
+                "per": get(idx["시점"]), "val": get(idx["값"])})
+    return rows
+
+
+def _row_ok(row: dict, cell: tuple, names: dict) -> bool:
+    """[MOVED 21차] nationality_missing 내부 base_ok → 모듈 함수. 셀의 국적이 None 이면 국적 조건을 보지 않는다.
+    지역 열이 없는 표는 지역 분류가 없는 표라 요청이 전국일 때만 인정"""
+    from backend.agent.conversation.values import normalize_value
+    from backend.rag.view.build import asked_sex
+    p, rg, sx, _, n = cell
+    nationwide = normalize_value("지역", "전국")
+    return ((n is None or bool(row["nat"] & names[n]))
+            and (rg is None or (normalize_value("지역", rg) in row["reg"] if row["reg"] is not None
+                                else normalize_value("지역", rg) == nationwide))
+            and (sx is None or (sx in row["sex"] if row["sex"] is not None
+                                else row["item"] is not None and asked_sex(str(row["item"]), sx)))
+            and (p is None or _period_match(row["per"], p))
+            and _has_value(row["val"]))
+
+
+def _cell_covered(rows: list[dict], cell: tuple, names: dict) -> bool:
+    """[NEW 21차] 셀 하나에 유효한 값이 있는가 — 연령 요청이면 다른 축이 맞는 행들의 연령 구간이 요청 범위를 빈틈없이 덮어야 한다"""
+    cand = [row for row in rows if _row_ok(row, cell, names)]
+    if cell[3] is None:
+        return bool(cand)
+    want = _age_range(cell[3])
+    return want is not None and _covers([row["age"] for row in cand if row["age"] is not None], *want)
+
+
+TOTAL_LABELS = {"계", "합계", "전체", "소계", "총계"}
+DRIFT_SLOTS = ("시점", "지역", "성별", "연령", "국적")
+
+
+def scope_drift(out: dict, changes: dict, base: dict | None = None) -> list[str]:
+    """[NEW 20차] 국적 변경의 적용 범위 밖 하위 질문이 원래 조회 그대로인지 — 어긋난 하위 질문 라벨 목록.
+    범위 밖 하위 질문마다
+      (a) 대응 단위: 같은 키(역할 + 측정)의 결과 단위 중 filters 의 셀 슬롯이 기대 슬롯과 같은 단위. 없으면 어긋남
+          [CHANGED 21차] 이전: 키만으로 대응 — 같은 지표를 하위 질문마다 다른 지역으로 조회하면 다른 지역 단위까지 비교했다
+      (b) [NEW 21차] 대응 단위의 채택 행이 기대 셀(시점 × 지역 × 성별 × 연령 [× 국적])마다 유효한 값을 가져야 한다.
+          filters 는 재검색 요청 조건일 뿐 채택 표가 그 조건을 담는다는 보장이 없다. 채택 Record 가 없어도 어긋남
+      (c) 기대 국적이 없으면 채택 행의 국적 열이 모두 합계 라벨(집계 수준 유지)이어야 한다
+    범위가 전체(None)면 검사 대상 없음"""
+    import re
+    from backend.agent.conversation.scope import label_of
+    from backend.agent.conversation.values import normalize_value
+    from backend.rag.ingestion.normalize import level_kind
+    ch = changes.get("국적")
+    subs = _expected_subs(changes, base)
+    n_subs = len(((base or {}).get("analysis_state") or {}).get("sub_slots") or [])
+    if ch is None or ch.scope is None or subs is None or n_subs < 2:
+        return []
+    vs = out.get("views") or {}
+    adopted = adopted_records(vs)
+    norm = lambda slot, vals: {normalize_value(slot, v) if slot in ("시점", "지역", "성별") else re.sub(r"\s+", "", str(v))  # noqa: E731
+                               for v in vals or []}
+    drift = []
+    for i, e in enumerate(subs):
+        if i in ch.scope:
+            continue
+        # [CHANGED 21차] 이전: units = 키가 같은 결과 단위 전부 + 단위마다 filters 불일치면 어긋남
+        units = [u for u in vs.get("units") or [] if _unit_key(u.get("filters")) == _unit_key(e)
+                 and all(norm(sl, (u.get("filters") or {}).get(sl)) == norm(sl, e.get(sl)) for sl in DRIFT_SLOTS)]
+        bad = not units
+        cells = _cells_of(e, need_nat=False)
+        names = {c[4]: _nation_names(c[4]) for c in cells if c[4] is not None}
+        for u in units:
+            recs = adopted.get(u["unit_id"]) or []
+            rows = _label_rows(recs, need_nat=False)
+            if not recs or not all(_cell_covered(rows, c, names) for c in cells):
+                bad = True                     # [NEW 21차] 채택 표의 시점·지역·값이 기대 조회와 다르다
+            if e.get("국적"):
+                continue
+            for r in recs:
+                t = r.get("table") or {}
+                cols = list(t.get("columns") or [])
+                nat_i = [i2 for i2, c in enumerate(cols) if c not in NON_LABEL_COLS and level_kind(c, []) == "nationality"]
+                if any(_cell_name(row[j]) not in TOTAL_LABELS for row in t.get("rows") or [] for j in nat_i if j < len(row)):
+                    bad = True                     # 국적별로 나뉜 행 — 집계 수준이 바뀌었다
+        if bad:
+            drift.append(label_of(e, subs, i))
+    return drift
+
+
+def nationality_missing(out: dict, changes: dict, base: dict | None = None) -> list[str]:
+    """[NEW] 실행한 요청의 셀 중 최종 채택 View 에서 유효한 값으로 확인되지 않는 셀 (라벨 목록).
+    국적은 View 가 분류·항목을 찾는 보조 단어라(build.extra_stems) 빠져도 notes 에 남지 않는다 → 행을 직접 본다.
+      셀 축: 시점 × 지역 × 성별 × 연령 × 국적 중 값이 있는 슬롯 (result_axes 와 같은 축 집합).
+             기대 셀은 요청 단위마다 — 그 단위가 실행한 슬롯(기준 units[].filters) + 병합 변경 (18차, 하위 질문별 지역·시점)
+      검사 단위: 실행 전 기준 상태(base=last_ok)에서 국적 필터가 있던 단위의 (역할, 측정 서명) — 재검색이 국적 필터를 잃어도 검사.
+                 결과 단위는 같은 키로만 대응하고 요청 단위마다 독립 판정 (지표가 다른 행이 한 셀을 나눠 채우지 않게).
+                 키가 맞는 결과 단위·채택 Record 가 없으면(재검색이 지표·역할을 바꿈) 그 요청 단위의 셀 전부 누락.
+                 기준에 국적 단위가 없으면 국적 필터가 있는 결과 단위(없으면 주 역할) 각각을 따로 검사. 요청 단위가 2개 이상이면 라벨 앞에 측정 이름
+      행 대조 (분류 열은 수집 단계와 같은 normalize.level_kind 로 특정):
+        국적 — 국적 열 이름이 대표명·별칭과 정확히 같음 (한글 괄호 보존)
+        지역 — 지역 열과 일치. 지역 열이 없는 표는 지역 분류가 없는 표(View 는 모든 분류를 열로 낸다)라 요청이 전국일 때만
+        성별 — 성별 열과 일치, 없으면 항목 이름의 성별(build.asked_sex), 둘 다 없으면 불일치
+        연령 — 다른 축이 맞고 값이 있는 행들의 연령 구간이 요청 범위를 빈틈없이 덮음. 연령 열이 없거나 요청을 해석 못 하면 불일치
+        시점 — 라벨의 연도(월 요청이면 월간 라벨의 월) · 값 — None·NaN 아님"""
+    from backend.agent.conversation.rules import _disp
+    # [CHANGED 18차] 이전: raw = _expected_raw(changes, base) 로 전체 질문 셀을 한 번 만들어 모든 단위에 적용
+    #   → 하위 질문의 지역이 다르면(서울 인구 · 부산 가구) 요청에 없던 교차 셀(부산 인구)까지 요구했다
+    raw = _expected_raw(changes, base)
+
+    def label(c):
+        p, r, sx, a, n = c
+        return " ".join(x for x in (_disp("시점", p) if p else "", _disp("지역", r) if r else "", sx or "", a or "", n) if x)
+
+    vs = out.get("views") or {}
+    adopted = adopted_records(vs)
+    # [CHANGED 17차] 이전: by_role.setdefault(_role(u.get("filters")), []).extend(...) — 역할로만 묶어 지표가 다른 행을 함께 대조
+    by_key: dict[tuple[str, str], list[dict]] = {}
+    for u in vs.get("units") or []:
+        by_key.setdefault(_unit_key(u.get("filters")), []).extend(adopted.get(u["unit_id"]) or [])
+    targets: dict[tuple[str, str], tuple[str, list[tuple]]] = {}
+
+    def add_target(slots):
+        _, cells = targets.setdefault(_unit_key(slots), (_measure_name(slots), []))
+        cells.extend(c for c in _cells_of(slots) if c not in cells)     # 같은 키 하위 질문의 셀은 합집합 (교차 조합 없음)
+
+    # [CHANGED 19차] 기대값의 출처 = 갱신된 요청 상태 (refilter_state, SlotChange.scope 반영) — 실행과 같은 범위.
+    #   하위 질문이 있으면 sub_slots, 없으면 raw_slots 중 국적 값이 있는 것. 기준에 국적이 없던 하위 질문도 범위에 들면 검사한다.
+    #   이전: 기준에서 국적 필터가 있던 단위 + 단위별 _apply(18차), 없으면 결과 단위 filters(17차 보정) — 결과 필터 경로는 삭제
+    expected = _expected_subs(changes, base)
+    if expected is not None:
+        for slots in expected:
+            if (slots or {}).get("국적"):
+                add_target(slots)
+    elif base is not None:                  # 분석 상태가 없는 기준 — 기준 단위 filters + 변경 (18차 방식)
+        for u in base.get("units") or []:
+            if (u.get("filters") or {}).get("국적"):
+                add_target(_unit_slots(u.get("filters"), changes, raw))
+    else:                                   # 기준 없음(테스트 전용 호출) — 국적 필터가 있는 결과 단위(없으면 주 역할)
+        res_units = vs.get("units") or []
+        pick = [u for u in res_units if (u.get("filters") or {}).get("국적")] or [
+            u for u in res_units if _role(u.get("filters")) == "주"]
+        for u in pick:
+            add_target(_unit_slots(u.get("filters"), changes, raw))
+    if not targets:
+        targets = {("주", ""): ("주", _cells_of(raw))}
+    names = {v: _nation_names(v) for c in (c for _, cs in targets.values() for c in cs) for v in [c[4]]}
+    # [MOVED 21차] 행 파싱(rows_of)·셀 대조(base_ok)·연령 덮기 → _label_rows · _row_ok · _cell_covered (scope_drift 와 공유)
+    prefix = len(targets) > 1
+    missing: list[str] = []
+    for key, (measure, cells) in targets.items():
+        rows = _label_rows(by_key.get(key) or [])
+        for c in cells:
+            ok = _cell_covered(rows, c, names)
+            lab = f"{measure} {label(c)}" if prefix else label(c)
+            if not ok and lab not in missing:
+                missing.append(lab)
+    return missing
+
+
+def check_refilter(out: dict, changes: dict, base: dict | None = None) -> tuple[str, str]:
     """ok | selection | fallback (NEW 로 전환할 사유). 판정은 최종 채택 Record 만 본다 —
     채택된 자료 중 하나라도 바꾼 조건을 못 맞추면(대체 연도·값 없음) 그 자료로 답하지 않고 NEW 로 전환"""
     if out.get("status") == "needs_selection":
@@ -245,6 +555,14 @@ def check_refilter(out: dict, changes: dict) -> tuple[str, str]:
         miss = [r["id"] for r in recs if _unmet(r, changes)]
         if miss:
             return "fallback", f"단위 {uid} 의 채택 자료 {miss[:2]} 에 바꾼 조건이 반영되지 않음 (대체 연도·값 없음)"
+    # [NEW] 국적은 notes 로 누락이 드러나지 않는다 — 행 기준 확인
+    if "국적" in changes and changes["국적"].op != "remove":
+        drift = scope_drift(out, changes, base)          # [NEW 20차] 적용 범위 밖 조회 보존
+        if drift:
+            return "fallback", f"적용 범위 밖 {drift[:3]} 조회 조건 변경"
+        lost = nationality_missing(out, changes, base)
+        if lost:
+            return "fallback", f"채택 자료에 국적 조합 {lost[:3]} 값 없음"
     return "ok", ""
 
 
@@ -277,7 +595,7 @@ def refilter(ctx: Ctx, plan: TurnPlan, question: str) -> TurnResult:
     for u in (out.get("views") or {}).get("units") or []:
         if u["unit_id"] in prev_sigs and measure_sig(u.get("filters")) != prev_sigs[u["unit_id"]]:
             return new(ctx, plan, question, completed, note="측정 단위가 달라져 NEW 전환")
-    verdict, why = check_refilter(out, plan.changed_slots)
+    verdict, why = check_refilter(out, plan.changed_slots, lo)
     if verdict == "fallback":
         return new(ctx, plan, question, completed, note=f"REFILTER 미반영 → NEW 전환: {why}")
     pend = pending_from(out, plan, question, completed, lo.get("turn_no", 0), rec.calls)

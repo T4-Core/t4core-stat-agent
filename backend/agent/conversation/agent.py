@@ -11,13 +11,13 @@ from __future__ import annotations
 
 import time
 
-from backend.agent.conversation import actions, progress, refs, rules
+from backend.agent.conversation import actions, progress, refs, rules, scope
 from backend.agent.conversation.plan_llm import Budget, classify_llm
 from backend.agent.conversation.state import promotable, turn_state_from
 from backend.agent.conversation.store import (ContextStore, RedisStore, Snapshot, StoreError, _size, body_hash, get_store,
                                               history_limit, history_max_bytes, reference_enabled, state_max)
-from backend.agent.conversation.validate import (exclusion_not_applied, explain_codes, is_deterministic, unexplained,
-                                                 validate)
+from backend.agent.conversation.validate import (_MESSAGES, exclusion_not_applied, explain_codes, is_deterministic,
+                                                 unexplained, validate)
 from backend.schemas.chat import ChatResponse
 from backend.schemas.conversation import (ChartRequestNorm, ClarifyInfo, ConversationChatRequest, ConversationInfo,
                                           RefSpec, SlotChange, TurnPlan)
@@ -55,6 +55,121 @@ def _run_reference(ctx: actions.Ctx, plan: TurnPlan, q: str):
     return actions.compute(ctx, plan, q) if plan.action == "COMPUTE" else actions.rephrase(ctx, plan, q)
 
 
+def _merge_errors(plan: TurnPlan, ctx: actions.Ctx) -> list[str]:
+    """[NEW] R5 병합 계획의 실행 전 검증 — 바로 실행 · 버튼 생성 · 버튼 실행이 같은 검사를 거친다.
+    잔여 토큰은 넘기지 않는다 (병합어는 슬롯 값이 아니므로 UNEXPLAINED_TOKEN 대상이 아님)"""
+    return validate(plan, [], ctx.last_ok, ctx.body.question)
+
+
+def _merge_notice(ctx: actions.Ctx, plan: TurnPlan, q: str, errs: list[str]):
+    return actions.clarify(ctx, plan.model_copy(update={"action": "CLARIFY", "clarify": ClarifyInfo(
+        kind="choice", question=explain_codes(errs), reason=",".join(errs))}), q)
+
+
+def _changes_of(plan: TurnPlan) -> dict:
+    return {k: list(v.values) for k, v in plan.changed_slots.items()}
+
+
+def _merge_result_check(ctx: actions.Ctx, plan: TurnPlan, res, q: str):
+    """[NEW] 국적을 병합한 R5 결과의 사후 검사 — REFILTER 에서 빠진 국적은 check_refilter 가 NEW 전환(재검색)으로 보낸다.
+    NEW 에서도 빠지면 그 결과를 승격하지 않고 안내한다 (최종 View 행 기준)"""
+    ch = plan.changed_slots.get("국적")
+    if ch is None or not promotable(res.out)[0]:
+        return res
+    # [CHANGED 19차] 이전: plan.changed_slots — 실행 계획(res.plan)에는 _refilter 가 확정한 적용 범위(scope)가 있다
+    ran = res.plan if res.plan is not None and "국적" in (res.plan.changed_slots or {}) else plan
+    shown = lambda xs: ", ".join(xs[:3]) + (f" 외 {len(xs) - 3}개" if len(xs) > 3 else "")  # noqa: E731
+    # [NEW 20차] 적용 범위 밖 하위 질문의 조회 조건·집계 수준이 바뀐 결과는 요청과 다른 답이라 승격하지 않는다
+    drift = actions.scope_drift(res.out, ran.changed_slots, ctx.last_ok)
+    if drift:
+        msg = (f"요청하지 않은 {shown(drift)} 조회 조건이 바뀐 결과라 함께 보여 드릴 수 없어요. "
+               "국적을 적용할 질문을 지정해서 다시 물어봐 주세요.")
+        return _merge_notice_only(ctx, plan, q, msg, "MERGE_SCOPE_CHANGED", f"R5 결과의 범위 밖 {drift} 조회 변경 → 승격하지 않음")
+    lost = actions.nationality_missing(res.out, ran.changed_slots, ctx.last_ok)
+    if not lost:
+        return res
+    msg = (f"요청한 조합 중 {shown(lost)} 값을 찾을 수 있는 표가 없어 함께 비교할 수 없어요. "
+           "비교할 국적이나 조건을 줄여서 다시 물어봐 주세요.")
+    return _merge_notice_only(ctx, plan, q, msg, "MERGE_MISSING_VALUE", f"R5 결과에 국적 조합 {lost[:5]} 값 없음 → 승격하지 않음")
+
+
+def _merge_notice_only(ctx: actions.Ctx, plan: TurnPlan, q: str, msg: str, reason: str, note: str):
+    """선택지가 없는 안내 — 이어갈 확인 대기를 만들지 않고 last_ok 를 바꾸지 않는다 (16차 안내 표시 경로)"""
+    out = actions.clarify(ctx, plan.model_copy(update={"action": "CLARIFY", "clarify": ClarifyInfo(
+        kind="choice", question=msg, reason=reason)}), q)
+    out.pending = None
+    out.clear_pending = True
+    out.notes.append(note)
+    return out
+
+
+def _selection_checked(ctx: actions.Ctx, res):
+    """[NEW] 표 선택 재개 결과 — 선택 대기의 계획이 R5 면 같은 사후 검사를 거친다 (R5 REFILTER 가 표 선택으로 끝난 경우)"""
+    plan = TurnPlan.model_validate(ctx.pending["plan"])
+    return _merge_result_check(ctx, plan, res, ctx.pending["question"]) if plan.rule == "R5" else res
+
+
+def _refilter(ctx: actions.Ctx, plan: TurnPlan, q: str, extra: dict | None = None):
+    """[NEW 19차] REFILTER 실행 직전에 국적 변경의 하위 질문 적용 범위를 확정한다 (scope.resolve).
+    정할 수 없으면 하위 질문별 선택지로 확인 — 선택지는 범위를 채운 같은 계획이고, extra(R5 의 rule·turns·reason)를 실어
+    확인 버튼 실행도 원래 경로(_confirm_merge)를 거친다"""
+    st = (ctx.last_ok or {}).get("analysis_state") or {}
+    r = scope.resolve(plan.changed_slots, st, q, merge=plan.rule == "R5")
+    if not r.ambiguous:
+        return actions.refilter(ctx, plan.model_copy(update={"changed_slots": r.changes}), q)
+    choices = {}
+    for o in r.options:
+        scoped = {k: (ch.model_copy(update={"scope": o["scope"]}) if k in scope.SCOPED_SLOTS and ch.scope is None else ch)
+                  for k, ch in plan.changed_slots.items()}
+        choices[o["id"]] = {"action": "REFILTER", "plan": plan.model_copy(update={"changed_slots": scoped}).model_dump(mode="json"),
+                            **(extra or {})}
+    ask = plan.model_copy(update={"action": "CLARIFY", "clarify": ClarifyInfo(
+        kind="choice", question=_MESSAGES["AMBIGUOUS_SCOPE"], options=[{"id": o["id"], "label": o["label"]} for o in r.options],
+        reason="AMBIGUOUS_SCOPE")})
+    return actions.clarify(ctx, ask, q, choices)
+
+
+def _run_merge(ctx: actions.Ctx, plan: TurnPlan, mres, q: str):
+    """[NEW] R5 실행 — 바로 실행(REFILTER) · 확인 버튼(CLARIFY + merge 선택지) · 오류 안내(CLARIFY, 선택지 없음)"""
+    info = {"turns": list(mres.turns), "changes": _changes_of(plan),
+            "reason": plan.clarify.reason if plan.clarify else "없음"}
+    if plan.action == "REFILTER":
+        errs = _merge_errors(plan, ctx)
+        extra = {"rule": "R5", "turns": list(mres.turns), "reason": info["reason"]}
+        res = _merge_notice(ctx, plan, q, errs) if errs else _merge_result_check(ctx, plan, _refilter(ctx, plan, q, extra), q)
+    elif not plan.clarify.options:
+        res = actions.clarify(ctx, plan, q)
+    else:
+        candidate = TurnPlan(action="REFILTER", by="rule", rule="R5", changed_slots=plan.changed_slots, reason=plan.reason)
+        errs = _merge_errors(candidate, ctx)
+        if errs:                                       # 실행할 수 없는 계획에는 버튼을 만들지 않는다
+            res = _merge_notice(ctx, plan, q, errs)
+        else:
+            # 교차 조합 목록은 저장하지 않는다 — result_axes 의 곱으로 복원된다 (크기 ≤ 5슬롯 × 8값)
+            res = actions.clarify(ctx, plan, q, {"merge": {
+                "action": "REFILTER", "rule": "R5", "plan": candidate.model_dump(mode="json"), "turns": list(mres.turns),
+                "result_axes": mres.result_axes, "combos": mres.combos, "unseen_examples": mres.unseen[:2],
+                "reason": info["reason"]}})
+    res.merge = info
+    return res
+
+
+def _confirm_merge(ctx: actions.Ctx, p: dict, spec: dict, plan: TurnPlan):
+    """[NEW] R5 확인 버튼 실행 — 저장 이후 대화가 바뀌지 않았는지 확인하고 실행 전 검증을 다시 거친다"""
+    ctx.classify_llm_calls = 0                           # 판별 없이 저장된 계획을 실행
+    q = p["question"]
+    if p.get("base_turn_no") != (ctx.last_ok or {}).get("turn_no"):
+        errs = ["STALE_CONFIRM"]
+    elif not set(spec.get("turns") or []) <= {h.get("turn_no") for h in ctx.history}:
+        errs = ["STALE_HISTORY"]
+    else:
+        errs = _merge_errors(plan, ctx)
+    extra = {"rule": "R5", "turns": list(spec.get("turns") or []), "reason": spec.get("reason")}
+    res = _merge_notice(ctx, plan, q, errs) if errs else _merge_result_check(ctx, plan, _refilter(ctx, plan, q, extra), q)
+    res.merge = {"turns": list(spec.get("turns") or []), "changes": _changes_of(plan), "reason": spec.get("reason")}
+    return res
+
+
 def _route(ctx: actions.Ctx):
     b, q = ctx.body, ctx.body.question
     if b.confirm:
@@ -66,7 +181,9 @@ def _route(ctx: actions.Ctx):
             raise StoreError("실행할 수 없는 확인 선택입니다. 질문을 다시 입력해 주세요.", 409)
         if spec["action"] == "REFILTER":
             plan = TurnPlan.model_validate(spec["plan"]).model_copy(update={"by": "confirm"})
-            return actions.refilter(ctx, plan, p["question"]), None
+            if spec.get("rule") == "R5":                 # [NEW] 기존 refilter 선택지 동작은 바꾸지 않는다
+                return _confirm_merge(ctx, p, spec, plan), None
+            return _refilter(ctx, plan, p["question"]), None
         if spec["action"] == "COMPUTE":
             # 후보 선택으로 재개 — 서버가 pending 에 보관한 허용 목록의 fact ID 만, 지금도 이력에 있는 값만 쓴다
             plan = TurnPlan(action="COMPUTE", by="confirm", refs=RefSpec.model_validate(spec["refs"]))
@@ -83,7 +200,7 @@ def _route(ctx: actions.Ctx):
     if b.compare:
         _need_pending(ctx, "selection")
         prev = _previous_views(ctx)
-        results = [actions.continue_selection(ctx, [s.model_dump()], prev) for s in b.compare]
+        results = [_selection_checked(ctx, actions.continue_selection(ctx, [s.model_dump()], prev)) for s in b.compare]
         first = next((r for r in results if promotable(r.out)[0]), results[0])
         summary = [{"selection": s.model_dump(), "status": r.out.get("status"), "result": r.out.get("result"),
                     "records": [x.get("id") for x in r.out.get("records") or []], "base": r is first}
@@ -91,12 +208,18 @@ def _route(ctx: actions.Ctx):
         return first, summary
     if b.view_selections:
         _need_pending(ctx, "selection")
-        return actions.continue_selection(ctx, [s.model_dump() for s in b.view_selections], _previous_views(ctx)), None
+        return _selection_checked(ctx, actions.continue_selection(
+            ctx, [s.model_dump() for s in b.view_selections], _previous_views(ctx))), None
     if b.selections:
         _need_pending(ctx, "slot")
         return actions.continue_slot(ctx, b.selections), None
 
     if ctx.history and reference_enabled():
+        # [NEW] 이력 병합(R5) — R7 의 `정리해` 보다 먼저 본다 ("다 합쳐서 정리해줘")
+        mplan, _, mres = rules.classify_merge(q, ctx.last_ok, ctx.history)
+        if mplan is not None:
+            ctx.classify_llm_calls = ctx.budget.used
+            return _run_merge(ctx, mplan, mres, q), None
         # 직전 답변·수치를 가리키는 요청(R6·R7) — 일반 판별 전에 참조 문맥을 정한다. 새 조건이 필요한 요청은 아래 기존 판별로 간다
         rplan, rparsed = rules.classify_reference(q, True)
         if rplan is not None:
@@ -150,7 +273,7 @@ def _route(ctx: actions.Ctx):
     if plan.action in ("COMPUTE", "REPHRASE"):
         return _run_reference(ctx, plan, q), None
     if plan.action == "REFILTER":
-        return actions.refilter(ctx, plan, q), None
+        return _refilter(ctx, plan, q), None
     if plan.action == "RECHART":
         return actions.rechart(ctx, plan, q), None
     if plan.action == "CLARIFY":
@@ -177,18 +300,41 @@ def _route(ctx: actions.Ctx):
     return actions.new(ctx, plan, q, completed), None
 
 
+def _merge_summary(res, ctx) -> dict:
+    """[NEW] R5 판별 요약 — 판별 HCX 호출은 판별 단계까지의 예산 사용량 (확인 버튼 실행은 0)"""
+    m = res.merge
+    return {"규칙": "R5", "판별 HCX 호출": ctx.classify_llm_calls or 0, "합친 턴": m.get("turns"),
+            "합친 조건": m.get("changes"), "확인 사유": m.get("reason")}
+
+
 def _classify_summary(res, ctx, body) -> dict:
     plan = res.plan
     if body.confirm or body.selections or body.view_selections or body.compare:
         how = "확인 응답" if body.confirm else "표 비교" if body.compare else "표 선택" if body.view_selections else "되묻기 응답"
-        return {"판별": f"같은 턴 이어가기 ({how})", "action": plan.action}
+        out = {"판별": f"같은 턴 이어가기 ({how})", "action": plan.action}
+        if res.merge:                                    # [NEW] 확인 버튼으로 실행한 R5 도 규칙·합친 턴을 남긴다
+            out.update(_merge_summary(res, ctx))
+        return out
     out = {"action": plan.action, "판별 주체": plan.by, "규칙": plan.rule, "HCX 호출": ctx.budget.used,
            "이유": plan.reason or None}
     if plan.changed_slots:
         out["바뀐 조건"] = {k: f"{v.op} {v.values}" for k, v in plan.changed_slots.items()}
     if plan.chart:
         out["차트 요청"] = f"{plan.chart.phrase} ({plan.chart.target})"
+    if res.merge:
+        out.update(_merge_summary(res, ctx))
     return {k: v for k, v in out.items() if v not in (None, "", [])}
+
+
+def _confirm_of(res, pending) -> dict | None:
+    """응답 conversation.confirm — 확인 대기가 있으면 그 확인, 없어도 선택지 없는 안내(needs_clarification + plan.clarify)면
+    안내 문구를 싣는다 ([CHANGED] 이전: res.pending 이 있을 때만 — MERGE_MISSING_VALUE 안내가 응답에서 빠져 화면이
+    빈 조건 보충으로 처리했다)"""
+    if res.pending:
+        return (pending or {}).get("confirm")
+    if res.out.get("status") == "needs_clarification" and res.plan.clarify is not None:
+        return res.plan.clarify.model_dump(mode="json")
+    return None
 
 
 def handle(body: ConversationChatRequest, session: str, *, store=_UNSET, chat_fn=None) -> dict:
@@ -257,7 +403,8 @@ def handle(body: ConversationChatRequest, session: str, *, store=_UNSET, chat_fn
             tbls = [t for s_ in last_ok.get("selected") or [] for t in s_.get("tbl_ids") or [] if t]
             hist = refs.push_history(hist, refs.digest_of(
                 res.out, turn_no=turn_no, kind="data", question=body.question, completed_question=res.completed_question,
-                action=res.plan.action, analysis_state=last_ok.get("analysis_state"), tbl_ids=tbls),
+                action=res.plan.action, analysis_state=last_ok.get("analysis_state"), tbl_ids=tbls,
+                merge_key=refs.merge_key_of(last_ok)),
                 history_limit())
     elif res.pending is not None:
         pending = res.pending
@@ -274,7 +421,7 @@ def handle(body: ConversationChatRequest, session: str, *, store=_UNSET, chat_fn
                             action=res.plan.action, by=res.plan.by, rerun=res.rerun, skipped=res.skipped,
                             llm_calls=ctx.budget.used, completed_question=res.completed_question,
                             last_ok_advanced=advance, pending_id=(pending or {}).get("pending_id"),
-                            confirm=(pending or {}).get("confirm") if res.pending else None,
+                            confirm=_confirm_of(res, pending),
                             mode=snap.mode if store is not None else "single", compare=compare, notes=notes,
                             refs=(derived or {}).get("refs") or [], history_turns=len(hist))
     out["conversation"] = info.model_dump(mode="json")
