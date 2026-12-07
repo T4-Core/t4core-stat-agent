@@ -243,6 +243,10 @@ def fix_slots(s, q, rule_found, term_hits=(), main=True):
                 s["지역"] = list(dict.fromkeys(s["지역"])); log.append(f"지역 바꿈(코드가 찾음): {part} → {full}")
             else:
                 s["지역"].append(full); log.append(f"지역 채움(코드가 찾음): {full}")
+    # 이동의 떠난 곳·들어온 곳은 지역이기도 함 — HCX 가 전출지·전입지에만 넣으면 지역 칸이 비어 되묻기(필수 슬롯)가 지역을 다시 물음
+    if not s["지역"] and (s["전출지"] or s["전입지"]):
+        s["지역"] = list(dict.fromkeys(s["전출지"] + s["전입지"]))
+        log.append(f"{tag}지역 채움(전출지·전입지): {s['지역']}")
 
     # 국적: 질문에 있는 국가만
     nat = []
