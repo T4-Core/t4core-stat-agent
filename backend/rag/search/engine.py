@@ -312,8 +312,9 @@ class TableSearch:
         out = np.ones(self.ch.n)
         why = [None] * self.ch.n
         sub_cycle = {"M", "Q", "H"}
-        from backend.rag.search.movement import move_factor
+        from backend.rag.search.movement import move_factor, od_places
         from backend.rag.search.query import SUB_RE
+        od_q = bool(qv.move and qv.move.get("od"))  # 출발지 → 도착지 질문
         # 시군구 이름만 (읍면동·동읍면부 이름이 아니고, 읍면동 수준을 묻지 않음) → 읍면동까지 나뉜 표는 조금 뒤로
         finer = bool(qv.subs) and qv.axis != "읍면동" and fz.get("geo_finer", 1.0) < 1.0 \
             and all(SUB_RE.match(x) for x in qv.subs)
@@ -352,7 +353,11 @@ class TableSearch:
                 if note:
                     out[i] *= fac
                     notes.append(note)
-            if qv.subs:
+            # 출발지 → 도착지 질문의 지역은 행렬 표의 전출지·전입지 분류 값 (지역 분류가 따로 없음)
+            od_ok = od_q and self.move[i]["od"] and od_places(self.move[i], qv.sido + qv.subs)
+            if od_ok:
+                pass
+            elif qv.subs:
                 named = [s for s in qv.subs if s in f.regions]
                 if len(named) == len(qv.subs):
                     out[i] *= fz["sub_named"]
@@ -384,9 +389,10 @@ class TableSearch:
             if len(sv) >= 4 and (sv in qv.link or (len(sv) >= 6 and sv[:4] in qv.link)):
                 out[i] *= fz["survey_hit"]
             extra = 0
-            for kind, keys in self.ch.dim_keys[i]:
+            for j, (kind, keys) in enumerate(self.ch.dim_keys[i]):
                 used = (kind == "ages" and qv.want_age) or (kind == "sex" and qv.want_sex) \
-                    or (kind == "cohort" and qv.cohort) or bool(keys & linked) or kind == "scenario"
+                    or (kind == "cohort" and qv.cohort) or bool(keys & linked) or kind == "scenario" \
+                    or (od_q and j in self.move[i]["od_dims"])
                 extra += not used
             if extra:
                 out[i] *= max(fz["extra_dim_floor"], 1.0 / (1.0 + fz["extra_dim"] * extra))
