@@ -105,4 +105,11 @@ def concept_groups(targets, indicators):
             lacking[0]["지표"].append(g) if len(pending) > 1 else [c["지표"].append(g) for c in lacking]
         else:
             alone.append({"지표": [g], "대상": []})
+    # 지표 없이 남은 일반 대상('인구')은 구체 지표가 세는 대상 ('이동한 인구수' = 인구 + 이동자수 — 따로 나누면
+    # '인구' 하위 질의가 총인구를 답함). 분모('인구 천 명당')는 역할 분해(roles.py)가 원문에서 따로 단위를 더함
+    if concepts:
+        dangling = [c for c in free if not c["지표"] and all(is_generic(d) for d in c["대상"])]
+        for c in dangling:
+            concepts[0]["대상"] += c["대상"]
+        free = [c for c in free if c not in dangling]
     return [c for c in concepts + free + alone if c["지표"] or c["대상"]]
