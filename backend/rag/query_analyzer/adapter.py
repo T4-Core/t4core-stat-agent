@@ -12,8 +12,8 @@
   intent (의도 9종)                                 의도 4종 (VIEW_INTENT: 증감·증감률 → 추이, 구성비 → 비교, 합계 → 값 조회)
   sub_filters[i] (하위 질문마다 의도 하나)           sub_filters[i].의도 = 그 하위 질문의 의도 (sub_intents)
   intent '범위 밖' (통계 수치를 묻지 않는 질문)      filters None + notes '[의도] 범위 밖' → 검색하지 않음
-  filters.전출지 ['서울'] · 전입지 · 이동 ['전출']   전출지 ['서울특별시'] · 전입지 · 이동  (지역 칸은 그대로. View 가 아직
-                                                    쓰지 않아 notes 도 남김 — 판정 모듈이 미지원 조건으로 읽음)
+  filters.전출지 ['서울'] · 전입지 · 이동 ['전출']   전출지 ['서울특별시'] · 전입지 · 이동  (지역 칸은 그대로.
+                                                    검색 movement.py · View view/movement.py 가 씀)
   rewritten '2025년 전국 1인가구 가구수'            rewritten 그대로 + search_text (검색 문장)
 """
 import re
@@ -32,7 +32,6 @@ VIEW_INTENT = {"값 조회": "값 조회", "추이": "추이", "비교": "비교
 VIEW_INTENTS = ("값 조회", "추이", "비교", "순위")  # View 모듈(build_view.VIEW_TYPE)이 아는 의도
 OUT_OF_SCOPE = "범위 밖"
 GEO_AXES = ("시도", "시군구", "읍면동", "지역", "행정구역", "지자체")  # 비교축 중 지역 수준을 말하는 것
-UNSUPPORTED = ("전출지", "전입지", "이동")
 COHORT_COND_RE = re.compile(r"출생연도\s*=\s*((?:19|20)\d{2})(?:\s*~\s*((?:19|20)\d{2}))?")
 TIME_RE = re.compile(r"^((?:19|20)\d{2})\s*년?(?:\s*(\d{1,2})\s*월)?$")
 # 용어 사전은 연령이 뜻에 들어 있는 말을 대상 용어로 바꾼다 ('노인' → '고령자'). View 모듈은 연령 분류로
@@ -165,9 +164,6 @@ def to_view_filters(f, intent=None, notes=None, label=""):
             notes.append(f"{tag}[의도] 여러 개 {intents} 중 첫 번째만 사용 (View 모듈 Filters.의도 는 하나)")
         if out["의도"] != intents[0] and intents[0] != OUT_OF_SCOPE:
             notes.append(f"{tag}[의도] '{intents[0]}' → View 종류 '{out['의도']}'")
-    for k in UNSUPPORTED:
-        if f.get(k):
-            notes.append(f"{tag}[{k}] {f[k]} — View 모듈에 아직 없는 슬롯 (검색 문장에는 들어 있음)")
     return out
 
 

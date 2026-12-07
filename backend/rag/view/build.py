@@ -27,6 +27,7 @@ from backend.data_engine import stat_store
 from backend.data_engine.duckdb_client import connect
 from backend.rag.ingestion.normalize import ensure_normalized, parse_age
 from backend.rag.view import text_match
+from backend.rag.view.movement import move_items, od_codes, od_side
 
 MAX_ROWS = 5000  # View 하나의 최대 행 수 (넘으면 잘라내고 notes)
 SEX_ALIAS = {"남": "남자", "남성": "남자", "여": "여자", "여성": "여자"}
@@ -821,14 +822,17 @@ def build_view(tbl_id, f, num, con=None, text=None, share=(), pick=None):
         dims, miss, loose = {}, [], []
         for l in prof["levels"]:
             used = {w for n in notes if n["type"] == "text" for w in n["requested"] or []}  # 한 단어는 한 칸에서만
-            sel = match_level(l, f, stems, notes, miss, [t for t in toks if t not in used],
-                              loose if l["kind"] == "other" else None)
+            sel = od_codes(l, f, notes)  # 전출지 × 전입지 행렬의 칸 (출발지·도착지 슬롯이 있을 때만)
+            if sel is None:
+                sel = match_level(l, f, stems, notes, miss, [t for t in toks if t not in used],
+                                  loose if l["kind"] == "other" else None)
             dims[l["level"]] = (l, sel)
         share_totals(dims, share)  # 'X 중 75세 이상의 비율' → 연령 칸에 계도
         # 지역을 물었는데 이 표에 지역 분류가 없으면 메모 (
         # → 답변이 전국 값을 요청 지역 값처럼 말함). 메모가 있으면 답변 문맥 정렬에서 뒤로 가고, LLM 에도 경고로 전달됨
         want_geo = [r for r in (f.get("지역") or []) if r not in ("전국", "전체")]
-        if want_geo and not any(l["kind"] == "regions" for l in prof["levels"]):
+        od_geo = any(od_side(l) and any(not c["is_total"] for c in sel) for l, sel in dims.values())
+        if want_geo and not od_geo and not any(l["kind"] == "regions" for l in prof["levels"]):
             note(notes, "지역", "default", f"지역 {want_geo}: 이 표에는 지역 구분이 없음 → 전국 값",
                  requested=want_geo, applied=["전국"])
         # 성별 분류가 없는 표: 성별이 다른 분류의 코드 이름 끝에 있을 수 있음 ('기대수명 - 남')
@@ -849,6 +853,7 @@ def build_view(tbl_id, f, num, con=None, text=None, share=(), pick=None):
                       if l["kind"] in ("other", "nationality") and any(not c["is_total"] and s in squash(c["name"]) for c in sel)}
         used = {w for n in notes if n["type"] == "text" for w in n["requested"] or []}
         items = match_items(prof, f, stems, sex_done, notes, miss, level_hit, used_extra, [t for t in toks if t not in used])
+        items = move_items(items, f, notes)  # 이동 '전입' → '총전입' (순이동을 묻지 않았으면 순이동 항목 뺌)
         target_missing(prof, f, notes, loose)
         if pick:
             from backend.rag.view.llm_pick import refine

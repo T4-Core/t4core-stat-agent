@@ -36,3 +36,9 @@ def test_movement_slots_survive_schema():
 def test_no_movement_no_keys():
     out = to_view_filters({"시점": ["2023년"], "지역": ["서울특별시"], "지표": ["인구수"]})
     assert not {"전출지", "전입지", "이동"} & set(out)
+
+
+def test_no_unsupported_note():
+    # View 가 이 칸을 쓰므로 '아직 없는 슬롯' 안내를 남기지 않음 (판정 모듈이 미지원 조건으로 읽음)
+    _, notes = to_view_bundle(BUNDLE, "q1")
+    assert not any("아직 없는 슬롯" in n for n in notes)
