@@ -209,7 +209,7 @@ send("전국 말고 서울")
 send("부산도")
 oa, cva, _ = send("다 합쳐줘")
 assert cva["action"] == "CLARIFY" and cva["confirm"]["options"][0]["id"] == "merge", cva
-assert summary(cva, "classify")["규칙"] == "R5" and summary(cva, "classify")["판별 HCX 호출"] == 0, cva["progress"]
+assert summary(cva, "classify")["규칙"] == "R5" and summary(cva, "classify")["판별 LLM 호출"] == 0, cva["progress"]
 pa = json.loads(REDIS.data[store.PREFIX + CID]["pending"])
 ob, cvb, _ = send("", confirm={"pending_id": pa["pending_id"], "choice": "merge"}, pending_id=pa["pending_id"])
 assert cvb["action"] == "REFILTER" and cvb["last_ok_advanced"], cvb

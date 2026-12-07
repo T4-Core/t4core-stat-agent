@@ -42,8 +42,10 @@ def _answer_default(question, analysis, vs, max_rows):
                                groups=groups if len(units) > 1 else None)
 
 
-def run_modules_step(out, vs, analysis, draw, max_rows, decision=None, mods=None):
-    """모듈 2→3→5→6 (QA) → out["modules"] · out["result"]. run_chat 의 answer_mode=modules 와 같은 조립"""
+# [CHANGED KOS-69] 이전: def run_modules_step(out, vs, analysis, draw, max_rows, decision=None, mods=None)
+def run_modules_step(out, vs, analysis, draw, max_rows, decision=None, mods=None, pick_views=False, trust_item=False):
+    """모듈 2→3→5→6 (QA) → out["modules"] · out["result"]. run_chat 의 answer_mode=modules 와 같은 조립
+    pick_views · trust_item: [NEW KOS-69] QA 에 그대로 — 실제 켬 · 끔은 switches.USE_VIEW_PICK · TRUST_LLM_ITEM 을 QA 노드가 본다"""
     from backend.agent.conversation import progress
     from backend.agent.modules import as_answer_result
     from backend.agent.qa import run_modules_with_qa
@@ -51,7 +53,7 @@ def run_modules_step(out, vs, analysis, draw, max_rows, decision=None, mods=None
     if p is not None:                                  # 진행 표시: 모듈 교체 키를 감싸 단계 기록 (기록기 없으면 mods 그대로)
         mods = progress.wrap_mods(mods, p, decision is not None)
     out["modules"] = run_modules_with_qa(vs, analysis=analysis, draw=draw, max_rows=max_rows, decision=decision,
-                                         mods=mods)
+                                         mods=mods, pick_views=pick_views, trust_item=trust_item)  # [CHANGED KOS-69] 이전: mods=mods)
     qa = out["modules"]["qa"]
     if p is not None:
         p.end("qa", progress.qa_summary(qa))
@@ -69,9 +71,11 @@ def run_modules_step(out, vs, analysis, draw, max_rows, decision=None, mods=None
 def run_turn_pipeline(question, *, today=None, top_k=None, n_views=None, max_rows=40, auto_select=True,
                       overrides=None, previous=None, selections=None, view_selections=None, answer_mode="default",
                       draw=True, analysis_state=None, query_id=None, search_fn=None, on_ambiguous=None,
-                      decision=None, mods=None):
+                      decision=None, mods=None, pick_views=True, trust_item=True):
     """analysis_state 가 있으면 재작성 HCX 를 부르지 않는다(analyze(previous={"state": …})).
-    search_fn · on_ambiguous 로 검색 기록·고정 표·이전 선택 유지를 끼운다. decision · mods 는 QA 에 그대로"""
+    search_fn · on_ambiguous 로 검색 기록·고정 표·이전 선택 유지를 끼운다. decision · mods 는 QA 에 그대로
+    [NEW KOS-69] pick_views · trust_item: 첫 질문 경로(backend/agent/pipeline.run_chat)처럼 켜서 QA 에 넘긴다 (스위치가 꺼져 있으면 QA 가 끈다).
+      사용자가 표를 직접 고른 경우(view_selections)는 그 선택을 따르도록 View 고르기만 끈다 — run_chat 과 같은 규칙"""
     from backend.agent.conversation import progress
     from backend.rag.query_analyzer.analyze import analyze
     from backend.rag.view.viewset import apply_selections, build_viewset
@@ -125,7 +129,8 @@ def run_turn_pipeline(question, *, today=None, top_k=None, n_views=None, max_row
         out["status"] = "ok"
         return _finish(out, t0)
     if answer_mode == "modules":
-        run_modules_step(out, vs, analysis, draw, max_rows, decision, mods)
+        run_modules_step(out, vs, analysis, draw, max_rows, decision, mods,      # [CHANGED KOS-69] 이전: (…, decision, mods)
+                         pick_views=pick_views and not (view_selections and prev.get("views")), trust_item=trust_item)
     else:
         out["result"] = _answer_default(question, analysis, vs, max_rows)
     timings["answer"] = round(time.time() - t, 2)

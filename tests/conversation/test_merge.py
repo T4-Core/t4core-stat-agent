@@ -378,14 +378,14 @@ def test_scenario_a_confirm_then_refilter(dialog):
     asked = dialog.send("다 합쳐줘")
     info = asked["conversation"]
     assert info["action"] == "CLARIFY" and dialog.saved("pending")["kind"] == "choice"
-    assert classify_summary(asked)["규칙"] == "R5" and classify_summary(asked)["판별 HCX 호출"] == 0
+    assert classify_summary(asked)["규칙"] == "R5" and classify_summary(asked)["판별 LLM 호출"] == 0
     done = confirm(dialog)
     assert done["conversation"]["action"] == "REFILTER" and done["conversation"]["last_ok_advanced"]
     assert dialog.saved("last_ok")["analysis_state"]["raw_slots"]["지역"] == ["전국", "서울특별시", "부산광역시"]
     assert dialog.saved_view_regions() == {"전국", "서울", "부산"}
     summary = classify_summary(done)
     assert summary["판별"] == "같은 턴 이어가기 (확인 응답)" and summary["규칙"] == "R5"
-    assert summary["합친 턴"] == [1, 2, 3] and summary["판별 HCX 호출"] == 0
+    assert summary["합친 턴"] == [1, 2, 3] and summary["판별 LLM 호출"] == 0
 
 
 def test_scenario_a_cancel_keeps_last_ok(dialog):
@@ -452,7 +452,7 @@ def test_compose_fallback_is_counted_separately(dialog, monkeypatch):
     monkeypatch.setattr(actions, "compose_question", lambda *a, **k: None)
     body = dialog.send("지금까지 본 지역 같이 비교해줘")
     assert seen == [COMPOSE_SYSTEM] and SYSTEM not in seen
-    assert classify_summary(body)["판별 HCX 호출"] == 0 and body["conversation"]["llm_calls"] == 1
+    assert classify_summary(body)["판별 LLM 호출"] == 0 and body["conversation"]["llm_calls"] == 1
 
 
 def test_refilter_miss_falls_back_to_new(dialog):

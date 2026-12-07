@@ -332,7 +332,7 @@ def adapt(state: QAState) -> dict:
 # ── 모듈 3 (+ 메모 재시도) ───────────────────────────────────────
 def _trust_item(state: QAState) -> dict:
     """[NEW 12-06] 모듈 3 항목 신뢰 — trust_item=True 로 부른 경로(첫 질문)이고 switches.TRUST_LLM_ITEM 이 켜져 있으면 {'trust_item': True}.
-    아니면 {} → 모듈 3 을 지금과 같은 인자로 부른다 (멀티턴 · 시험용으로 바꿔 끼운 모듈 함수는 이 인자를 모른다)"""
+    아니면 {} → 모듈 3 을 지금과 같은 인자로 부른다 (시험용으로 바꿔 끼운 모듈 함수는 이 인자를 모른다. [CHANGED KOS-69] 멀티턴의 Capture 는 받는다)"""
     from backend.agent import switches
     return {"trust_item": True} if state.get("trust_item") and switches.TRUST_LLM_ITEM else {}
 

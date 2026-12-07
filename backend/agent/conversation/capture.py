@@ -23,11 +23,13 @@ class Capture:
         self.calls: list[tuple[dict | None, str]] = []
         self._run = run
 
-    def __call__(self, request, decision=None, chat=None):
+    # [CHANGED KOS-69] 이전: def __call__(self, request, decision=None, chat=None) — QA 가 항목 신뢰(switches.TRUST_LLM_ITEM)를
+    #   켜면 trust_item=True 를 키워드로 넘긴다. 꺼져 있으면 지금과 같은 인자로 부른다 (테스트가 끼우는 run 은 이 인자를 모른다)
+    def __call__(self, request, decision=None, chat=None, trust_item=False):
         run = self._run
         if run is None:
             from backend.agent.chart_calculate.pipeline import run_module3_trace as run
-        trace = run(request, decision, chat)
+        trace = run(request, decision, chat, trust_item=True) if trust_item else run(request, decision, chat)
         dec = trace.decide.decision if getattr(trace, "decide", None) is not None else None
         self.calls.append((dec.model_dump(mode="json") if hasattr(dec, "model_dump") else dec, output_hash(trace.output)))
         return trace.output

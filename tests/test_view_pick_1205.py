@@ -209,7 +209,9 @@ def test_qa_without_the_option_or_with_the_switch_off_keeps_rank_one(monkeypatch
     assert not any(n.startswith(view_pick.TAG) for n in out["notes"])         # 메모도 남기지 않는다
 
 
-# ── 경로: 첫 질문만 켜고 멀티턴은 넘기지 않는다 (View 고르기 · [NEW 12-06] 모듈 3 항목 신뢰) ────────────
+# ── 경로: 첫 질문 경로가 켠다 (View 고르기 · [NEW 12-06] 모듈 3 항목 신뢰) ────────────
+# [CHANGED KOS-69] 이전: 첫 질문만 켜고 멀티턴은 넘기지 않는다 — 멀티턴 경로 시험은 tests/conversation/test_switch_paths.py.
+#   run_modules_step 의 기본값은 여전히 끔이다 (부르는 쪽이 켜서 넘긴다)
 def fake_qa(calls):
     def run(vs, **kw):
         calls.append(kw)
