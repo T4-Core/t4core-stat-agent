@@ -50,6 +50,10 @@ class Filters(BaseModel):
     시점요청: list[str] | None = Field(None, description="['최신'] = '요즘·최근' (시점 없이 표마다 최신, 2020년 전에 끝난 표는 없음) / "
                                                     "['현재'] = '현재·지금' (시점의 그 해만, 없으면 없음)")
     지역: list[str] | None = Field(None, description="지역 표준명. None 이면 전국")
+    전출지: list[str] | None = Field(None, description="인구 이동의 떠난 곳 (지역 표준명). '서울에서 부산으로' → ['서울특별시']. "
+                                                   "지역 칸에도 같은 값이 있음")
+    전입지: list[str] | None = Field(None, description="인구 이동의 들어온 곳 (지역 표준명). '서울에서 부산으로' → ['부산광역시']")
+    이동: list[str] | None = Field(None, description="이동 종류: 전입 / 전출 / 순이동 / 입국 / 출국 / 국제순이동")
     연령요청: list[str] | None = Field(None, description="['말'] = 연령을 숫자 없이 말로만 물음 ('고령자' → 65세 이상). "
                                                     "표 자체가 그 연령대 표(…별 고령자)면 View 가 연령 조건 없이 표의 합계")
     대상: list[str] | None = Field(None, description="무엇에 대한 통계인가 (인구, 출생아, 가구 …)")

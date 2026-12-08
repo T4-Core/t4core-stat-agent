@@ -73,6 +73,8 @@ class Settings(BaseModel):
     view_keep_unusable: bool = True
     view_main_with_subs: bool = False
     view_text_match: bool = False                # View 가 슬롯으로 흔한 말만 맞췄거나 못 고르면 재작성 문장의 단어로 값 고르기 (view/text_match.py)
+    view_llm_pick: bool = False                  # 단위의 첫 View 에서 규칙이 약하면 HCX 가 항목·분류 값을 다시 고름 (view/llm_pick.py)
+    view_llm_pick_model: str = "HCX-007"
     view_first_only_when_same: bool = False      # View 2개의 겹치는 교차점 값이 모두 같고 2순위에만 있는 교차점이 없으면 1순위만
     view_stitch: bool = False                    # 검색 결과의 stitch(같은 통계의 다른 연도 표)로 View 를 더 만들어 함께 넘김
     view_records_per_unit: int = 0               # >0 = 검색 단위마다 답변으로 넘길 Record 를 이만큼 채움 (View 실패·요청 지표 없는 표는

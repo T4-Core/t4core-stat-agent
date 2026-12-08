@@ -27,6 +27,7 @@ from backend.data_engine import stat_store
 from backend.data_engine.duckdb_client import connect
 from backend.rag.ingestion.normalize import ensure_normalized, parse_age
 from backend.rag.view import text_match
+from backend.rag.view.movement import move_items, od_codes, od_side
 
 MAX_ROWS = 5000  # View 하나의 최대 행 수 (넘으면 잘라내고 notes)
 SEX_ALIAS = {"남": "남자", "남성": "남자", "여": "여자", "여성": "여자"}
@@ -100,6 +101,36 @@ def extra_stems(f):
 
 
 COHORT_NAME_RE = re.compile(r"생년|출생\s*연도|출생\s*년도|년생|코호트")
+# 조건 끝의 수량 ('가구원 1인' 의 '1인' · '방 3개 이상' 의 '3개 이상')
+COND_QTY_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:개|인|명|대|실|칸|층|회|건|가구|호|채|동|곳)(?:\s*(?:이상|이하|미만|초과))?$")
+
+
+def resolve_conds(prof, f):
+    """여러 낱말 조건을 이 표의 값 이름에 맞춤. 글자 그대로 들어 있는 이름이 없을 때만:
+    낱말이 이름에 차례로 모두 있으면 그 이름 ('화장실 2개' → '화장실시설_2개'), 그것도 없으면 끝의 수량만 ('가구원 1인' → '1인')"""
+    conds = f.get("조건") or []
+    if not any(len(str(c).split()) > 1 for c in conds):
+        return f
+    names = [i["name"] for i in prof.get("items") or []]
+    names += [c["name"] for l in prof.get("levels") or [] if l.get("kind") not in ("regions", "sex", "ages", "scenario")
+              for c in l.get("codes") or [] if not c.get("is_total")]
+    sq = list(dict.fromkeys(n for n in names if squash(n)))
+    out = []
+    for c in conds:
+        words = [squash(w) for w in str(c).split() if squash(w)]
+        if len(words) < 2 or any(squash(c) in squash(n) for n in sq):
+            out.append(c)
+            continue
+        pat = re.compile(".*".join(map(re.escape, words)))
+        hit = [n for n in sq if pat.search(squash(n))]
+        m = COND_QTY_RE.search(str(c))
+        if hit:
+            out += hit
+        elif m and m.start() > 0:
+            out.append(m.group(0).strip())
+        else:
+            out.append(c)
+    return {**f, "조건": list(dict.fromkeys(out))}
 
 
 # ── 지역 ────────────────────────────────────────────────────────
@@ -646,7 +677,15 @@ def _match_items(prof, f, stems, sex_done, notes, miss=None, level_hit=False, us
     plain = [i for i in items if not i.get("is_total")]
     direct = narrow_stems(names, stems)
     sel = [i for i in items if match_name(i["name"], direct)]
-    if not ({s for s in direct if any(s in squash(n) for n in names)} - GENERIC_STEMS):
+    hit = {s for s in direct if any(s in squash(n) for n in names)} - GENERIC_STEMS
+    title = squash(prof.get("tbl_nm"))
+    if hit and title and all(s in title for s in hit):
+        # 맞은 말이 모두 표 이름의 말 ('…가구(일반가구)' 의 '일반가구' = 표 전체) → 조건 말이 항목을 고르면 그 항목
+        # ('목욕시설을 함께 쓰는 일반가구' 의 조건 '목욕시설_있음_공동사용' 대신 '일반가구' 전체 값이 나오던 문제)
+        ex = extra_stems(f) - set(stems) - set(used_extra) - GENERIC_STEMS
+        if ex and any(match_name(n, ex) for n in names):
+            sel = group_total([i for i in items if match_name(i["name"], specific_stems(names, ex))], ex)
+    elif not hit:
         # 구체적인 단어가 이름에 직접 맞지 않았음 ('가구' 만 '일반가구_계' 에 걸림) → 이름 + 단위로 맞는 항목이 있으면 그쪽
         ctx = [i for i in items if unit_ctx_match(i, stems)]
         # 그것도 없으면 조건·원문표현의 구체적인 말 ('4인 가구' 의 '4인' · '단독주택') — 일반 단어가 먼저 골라 보조 단어를 보지 않던 문제
@@ -759,9 +798,11 @@ def share_totals(dims, share):
         dims[i] = (l, [total, *sel])  # 사용자 주의사항이 아니라 메모는 남기지 않음
 
 
-def build_view(tbl_id, f, num, con=None, text=None, share=()):
+def build_view(tbl_id, f, num, con=None, text=None, share=(), pick=None):
     # text = 재작성 문장 (주면 슬롯이 약할 때 그 단어로 값을 고름 — text_match. run.py 가 설정 view_text_match 일 때만 넘김)
     # share = 비율 질문의 부분 슬롯 ({'연령'}) — 그 칸의 계도 함께 (share_totals. run.py 가 비율 질문일 때만 넘김)
+    # pick = 행·열 정의 문맥 {question, rewritten, model} — 규칙이 약하면 HCX 가 항목·분류 값을 다시 고름
+    #        (llm_pick.py. run.py 가 설정 view_llm_pick 일 때 단위의 첫 View 에만 넘김)
     # f = 슬롯 dict (연령은 {"from","to"}), num = id 번호 자리 ('질문ID-순위', 예: '12-1')
     # 반환: (record dict = 카드, notes = 못 맞춘 조건 메모 dict 목록 — record["notes"] 와 같은 것)
     # id = view::표key::주기::번호::종류 (예: view::101_DT_1B040A3::Y::12-1::trend)
@@ -773,6 +814,7 @@ def build_view(tbl_id, f, num, con=None, text=None, share=()):
         if prof is None:
             raise FileNotFoundError(f"원본 CSV 없음: {tbl_id}")
         f = age_by_subject(prof, f, notes)  # '고령자'(말로만) × 고령자 표 → 연령 조건 없이 표의 합계
+        f = resolve_conds(prof, f)  # '화장실 2개' → 이 표의 '화장실시설_2개'
         stems = term_stems((f.get("지표") or []) + (f.get("대상") or []))
         toks = text_match.tokens(text, f) if text else []
         outside, unavailable = {}, {}
@@ -780,14 +822,17 @@ def build_view(tbl_id, f, num, con=None, text=None, share=()):
         dims, miss, loose = {}, [], []
         for l in prof["levels"]:
             used = {w for n in notes if n["type"] == "text" for w in n["requested"] or []}  # 한 단어는 한 칸에서만
-            sel = match_level(l, f, stems, notes, miss, [t for t in toks if t not in used],
-                              loose if l["kind"] == "other" else None)
+            sel = od_codes(l, f, notes)  # 전출지 × 전입지 행렬의 칸 (출발지·도착지 슬롯이 있을 때만)
+            if sel is None:
+                sel = match_level(l, f, stems, notes, miss, [t for t in toks if t not in used],
+                                  loose if l["kind"] == "other" else None)
             dims[l["level"]] = (l, sel)
         share_totals(dims, share)  # 'X 중 75세 이상의 비율' → 연령 칸에 계도
         # 지역을 물었는데 이 표에 지역 분류가 없으면 메모 (
         # → 답변이 전국 값을 요청 지역 값처럼 말함). 메모가 있으면 답변 문맥 정렬에서 뒤로 가고, LLM 에도 경고로 전달됨
         want_geo = [r for r in (f.get("지역") or []) if r not in ("전국", "전체")]
-        if want_geo and not any(l["kind"] == "regions" for l in prof["levels"]):
+        od_geo = any(od_side(l) and any(not c["is_total"] for c in sel) for l, sel in dims.values())
+        if want_geo and not od_geo and not any(l["kind"] == "regions" for l in prof["levels"]):
             note(notes, "지역", "default", f"지역 {want_geo}: 이 표에는 지역 구분이 없음 → 전국 값",
                  requested=want_geo, applied=["전국"])
         # 성별 분류가 없는 표: 성별이 다른 분류의 코드 이름 끝에 있을 수 있음 ('기대수명 - 남')
@@ -808,7 +853,11 @@ def build_view(tbl_id, f, num, con=None, text=None, share=()):
                       if l["kind"] in ("other", "nationality") and any(not c["is_total"] and s in squash(c["name"]) for c in sel)}
         used = {w for n in notes if n["type"] == "text" for w in n["requested"] or []}
         items = match_items(prof, f, stems, sex_done, notes, miss, level_hit, used_extra, [t for t in toks if t not in used])
+        items = move_items(items, f, notes)  # 이동 '전입' → '총전입' (순이동을 묻지 않았으면 순이동 항목 뺌)
         target_missing(prof, f, notes, loose)
+        if pick:
+            from backend.rag.view.llm_pick import refine
+            dims, items = refine(prof, f, dims, items, notes, loose, miss, pick)
         labels = block_labels(items, prof["items"])  # 같은 이름이 여러 묶음에서 남으면 '65~69세_계 > …'
         itm_label = ("CASE itm_id " + " ".join(f"WHEN {sql_str(k)} THEN {sql_str(v)}" for k, v in labels.items())
                      + " ELSE itm_nm END") if labels else "itm_nm"
