@@ -11,19 +11,7 @@ import { VizCard } from '../result/VizCard';
 import { GeneratingTurn } from './GeneratingTurn';
 import { ProgressSteps } from './ProgressSteps';
 
-// [CHANGED] 이전: NEW '새로 검색' · REFILTER '조건만 바꿔 다시 계산' · RECHART '같은 자료로 차트만 변경' · CLARIFY '확인 필요' ·
-// COMPUTE '직전 답변의 값으로 계산' · REPHRASE '직전 답변을 다시 정리'
-const ACTION_LABEL: Record<string, string> = {
-  NEW: '새 통계 조회하기', REFILTER: '조회 조건 바꾸기', RECHART: '차트 모양 바꾸기', CLARIFY: '확인 요청하기',
-  COMPUTE: '이전 답변 값으로 계산하기', REPHRASE: '이전 답변 다시 정리하기',
-};
-const RESUME_LABEL = '대기 중인 작업 이어가기';
-
-// [NEW] 버튼·표 선택·조건 보충으로 이어간 턴은 대기 중이던 작업을 이어간 것으로 표시
-function badgeOf(turn: Turn, action: string) {
-  const name = ACTION_LABEL[action] ?? action;
-  return turn.kind === 'ask' ? name : `${RESUME_LABEL} · ${name}`;
-}
+// [CHANGED] 이전: ACTION_LABEL · RESUME_LABEL · badgeOf — 동작 배지를 화면에서 빼면서 함께 삭제
 
 type Props = { turn: Turn; active: boolean; onSend: (input: SendInput) => void };
 
@@ -39,13 +27,8 @@ export function TurnCard({ turn, active, onSend }: Props) {
         <>
           <Body turn={turn} active={active} onSend={onSend} />
           {/* [CHANGED KOS-70] 이전: 답변 위 · 아래에 나눠 표시 — 카드 아래 한 줄로 모으고 처리 과정은 접어 둔다 */}
+          {/* [CHANGED] 이전: 동작 배지('새 통계 조회하기' 등) + "이렇게 이해했어요: …" 줄 — 화면에서 뺀다 */}
           <div className="chat-meta-row">
-            {cv && (
-              <p className="chat-meta">
-                {cv.action && <span className="chat-badge">{badgeOf(turn, cv.action)}</span>}
-                {cv.completed_question && cv.completed_question !== turn.question && <>이렇게 이해했어요: <b>{cv.completed_question}</b></>}
-              </p>
-            )}
             {!!cv?.refs?.length && (
               <p className="chat-meta">사용한 값: {cv.refs.map((r) => `${r.label} ${r.display}`).join(' · ')}</p>
             )}

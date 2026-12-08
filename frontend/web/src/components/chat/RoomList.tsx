@@ -1,5 +1,6 @@
 // [NEW] 멀티턴 페이지 왼쪽: 이 세션의 채팅방 목록 (KOS-63)
 import { Link } from 'react-router-dom';
+import { Character } from '../../character';
 import type { Room } from '../../store/conversations';
 
 function ago(ms: number) {
@@ -14,7 +15,10 @@ function ago(ms: number) {
 export function RoomList({ rooms, activeId }: { rooms: Room[]; activeId?: string }) {
   return (
     <aside className="chat-rooms" aria-label="채팅방 목록">
-      <Link className="chat-new" to="/chat">+ 새 대화</Link>
+      {/* [CHANGED] 이전: 맨 위에 "+ 새 대화" 버튼 — 그 자리에 나무늘보를 두고 버튼은 안내 문구 위로 옮김 */}
+      <Character className="chat-rooms-sloth" size="S" motion="success" />
+      {/* 상단 Agent/History 탭을 없앤 멀티턴 화면에서 이 목록이 History 역할을 한다 */}
+      <h2 className="chat-rooms-title">History</h2>
       <div className="chat-room-scroll">
         {rooms.length === 0 && <p className="chat-room-empty">아직 대화가 없어요. 오른쪽에 질문을 적어 시작해 보세요.</p>}
         {rooms.map((room) => (
@@ -30,6 +34,7 @@ export function RoomList({ rooms, activeId }: { rooms: Room[]; activeId?: string
           </Link>
         ))}
       </div>
+      <Link className="chat-new" to="/chat">+ 새 대화</Link>
       <p className="chat-room-note">채팅방은 마지막 대화 후 24시간 동안 이어서 질문할 수 있어요.</p>
     </aside>
   );
