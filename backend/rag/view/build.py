@@ -259,14 +259,18 @@ MEASURE_END_RE = re.compile(r"(?:수|율|률|비|액|량|비율|구성비|지수
 
 
 def measure_like(names):
-    """값들이 지표 이름인가 ('출생아수(명)'·'조출생률(천명당)'·'혼인건수(건)') — 이 분류·항목이 지표를 나눈다.
+    """값들이 지표 이름인가 ('출생아수(명)'·'조출생률(천명당)'·'혼인건수(건)'·'생산연령인구(천명): 계(15~64세)') — 이 분류·항목이 지표를 나눈다.
     '미혼·유배우·사별'(혼인상태) · '1인·2인'(가구원수) · '단독주택·아파트' 는 지표가 아님"""
     names = [str(n or "").strip() for n in names if str(n or "").strip()]
     if len(names) < 2:
         return False
-    hit = sum(bool(UNIT_TAIL_RE.search(n)) or bool(MEASURE_END_RE.search(re.sub(r"\s*\(.*\)\s*$", "", n)))
-              for n in names)
-    return hit / len(names) >= 0.6
+
+    def _is_measure(n):
+        parts = (n, n.split(":", 1)[0].strip()) if ":" in n else (n,)
+        return any(bool(UNIT_TAIL_RE.search(p)) or bool(MEASURE_END_RE.search(re.sub(r"\s*\(.*\)\s*$", "", p)))
+                   for p in parts if p)
+
+    return sum(_is_measure(n) for n in names) / len(names) >= 0.6
 
 
 def match_name_ctx(name, stems, context=""):
@@ -415,7 +419,57 @@ def text_pick(entries, names, toks, notes, dim, skip=()):
     return [e[0] for e in sel]
 
 
-def match_level(l, f, stems, notes, miss=None, toks=(), loose=None):
+RATIO_REQ_RE = re.compile(r"비율|구성비|비중|%")
+RATIO_LABEL_RE = re.compile(r"구성비|비율|비중|%")
+AGE_SPAN_RE = re.compile(r"(\d+)\s*(?:[-~]\s*(\d+)\s*세|세\s*(?:이상|\+))")
+
+
+def _age_span(name):
+    """라벨 끝의 연령 구간 폭 ('65세+' → 10**6-65, '15~64세' → 49). 없으면 None"""
+    tail = name.split(":", 1)[-1] if ":" in name else name
+    m = AGE_SPAN_RE.search(tail)
+    if not m:
+        return None
+    lo, hi = int(m.group(1)), m.group(2)
+    return (10**6 if hi is None else int(hi)) - lo
+
+
+def _match_indicator_core(codes, full, f, title=""):
+    """직접 일치가 없을 때 지표 핵심어('고령인구비율' → '고령인구')로 분류 코드 매칭.
+    비율 요청('비율'·'구성비'·'비중'·'%')이면 '구성비'/'비율'/'%' 코드와 가장 넓은 연령 구간(65세+)을 우선"""
+    from backend.rag.search.resolve import indicator_core
+    cores, want_ratio = set(), False
+    for t in f.get("지표") or []:
+        c = indicator_core(t)
+        if c and len(c) >= 2 and c not in GENERIC_STEMS and c != squash(t):
+            cores.add(c)
+            if RATIO_REQ_RE.search(str(t)):
+                want_ratio = True
+    if not cores:
+        return []
+    pairs = [(c, n) for c, n in zip(codes, full) if not c["is_total"] and match_name(n, cores)]
+    if not pairs:
+        return []
+    if title and all(c in title for c in cores) and all(squash(n) not in cores for _, n in pairs) and any(c["is_total"] for c in codes):
+        return []
+    if want_ratio:
+        ratio_pairs = [(c, n) for c, n in pairs if RATIO_LABEL_RE.search(n)]
+        if ratio_pairs:
+            pairs = ratio_pairs
+    else:
+        non_ratio = [(c, n) for c, n in pairs if not RATIO_LABEL_RE.search(n)]
+        if non_ratio:
+            pairs = non_ratio
+    if len(pairs) > 1 and not f.get("연령"):
+        spans = [(c, n, _age_span(n)) for c, n in pairs]
+        with_span = [x for x in spans if x[2] is not None]
+        if len(with_span) >= 2:
+            top = max(x[2] for x in with_span)
+            pairs = [(c, n) for c, n, sp in with_span if sp == top]
+    return [c for c, _ in pairs]
+
+
+def match_level(l, f, stems, notes, miss=None, toks=(), loose=None, tbl_nm=""):
     """miss: 요청 지표가 없는 '지표 분류' 이름을 담을 목록 (build_view 가 metadata.indicator_missing 으로)
     toks: 재작성 문장의 단어 — 슬롯으로 흔한 말만 맞았거나 못 골랐을 때 값 이름과 직접 맞춤 (text_match)
     loose: 구체적인 지표·대상 단어가 아니라 일반 단어로만 코드를 고른 분류('인구' → '총인구') 이름을 담을 목록
@@ -494,7 +548,17 @@ def match_level(l, f, stems, notes, miss=None, toks=(), loose=None):
         sel = [c for c, n in zip(codes, full) if not c["is_total"] and squash(n) in inside]
         if sel:
             return sel
-    sel = [c for c, n in zip(codes, full) if not c["is_total"] and match_name(n, direct)]
+    total = [c for c in codes if c["is_total"]]
+    title = squash(tbl_nm)
+    sel_pairs = [(c, n) for c, n in zip(codes, full) if not c["is_total"] and match_name(n, direct)]
+    title_guarded = False
+    if sel_pairs and total and title:
+        # 맞은 말이 모두 표 제목의 주제어('외국인주민')이고, 더 긴 하위 분류('외국인주민자녀' 등)만 걸리면 합계로
+        hit_stems = {s for s in direct if any(s in squash(n) for _, n in sel_pairs)}
+        if hit_stems and all(s in title for s in hit_stems) and all(squash(n) not in hit_stems for _, n in sel_pairs):
+            sel_pairs = []
+            title_guarded = True
+    sel = [c for c, _ in sel_pairs]
     plain = [(c, n) for c, n in zip(codes, full) if not c["is_total"]]
     by_text = []
     if sel and toks and generic:
@@ -509,6 +573,11 @@ def match_level(l, f, stems, notes, miss=None, toks=(), loose=None):
     sel = [c for c, n in zip(codes, full) if not c["is_total"] and match_name_ctx(n, stems, name)]
     if sel:
         return sel
+    # 직접 일치가 없으면 지표 핵심어('고령인구비율' → '고령인구')로 다시 찾음 (비율이면 구성비/%·가장 넓은 연령 우선)
+    if not title_guarded:
+        sel = _match_indicator_core(codes, full, f, title)
+        if sel:
+            return sel
     # 지표·대상으로 못 고르면 보조 단어(조건·국적·원문표현)로 — '보증부월세'·'재판이혼'·'슬레이트'·'베트남'
     extra = extra_stems(f) - set(stems)
     if extra:
@@ -520,7 +589,6 @@ def match_level(l, f, stems, notes, miss=None, toks=(), loose=None):
         sel = text_pick([c for c, _ in plain], [n for _, n in plain], toks, notes, name)
         if sel:
             return sel
-    total = [c for c in codes if c["is_total"]]
     if not total and stems and l["default_reason"] == "첫 코드" and measure_like(full):
         # 이 분류가 지표를 나누는데 요청 지표가 없음 → 첫 코드(다른 지표)는 답이 아니다
         if miss is not None:
@@ -798,6 +866,47 @@ def share_totals(dims, share):
         dims[i] = (l, [total, *sel])  # 사용자 주의사항이 아니라 메모는 남기지 않음
 
 
+POP_DENOM_NAMES = {"총인구", "주민등록인구"}
+POP_RATIO_RE = re.compile(r"인구\s*대비|비율|비중|구성비|%")
+NON_POP_DENOM_RE = re.compile(r"(?:가구|혼인|출생|주택|세대|건수)\s*대비")
+
+
+def _wants_pop_ratio(f, text=None):
+    """인구 대비 비율·비중·구성비 요청인가 (가구·혼인 대비 등 비인구 분모는 제외)"""
+    texts = [str(x) for k in ("지표", "대상", "조건", "원문표현") for x in (f.get(k) or [])]
+    if text:
+        texts.append(str(text))
+    joined = " ".join(texts)
+    if NON_POP_DENOM_RE.search(joined):
+        return False
+    return f.get("의도") == "구성비" or bool(POP_RATIO_RE.search(joined))
+
+
+def pop_ratio_slices(dims, f, text=None, tbl_nm=""):
+    """인구 대비 비율 요청(또는 '인구'로 총인구만 걸리고 조건에 표 주제어가 있는 경우)에
+    같은 분류의 총인구('총인구'·'주민등록인구')와 분자('합계' 등)를 함께 남김"""
+    want_ratio = _wants_pop_ratio(f, text)
+    title = squash(tbl_nm)
+    extra = extra_stems(f)
+    for i, (l, sel) in dims.items():
+        if l["kind"] != "other" or not sel:
+            continue
+        codes = l["codes"]
+        pop_codes = [c for c in codes if not c["is_total"] and squash(c["name"]) in POP_DENOM_NAMES]
+        if not pop_codes:
+            continue
+        sel_ids = {c["code"] for c in sel}
+        pop_ids = {c["code"] for c in pop_codes}
+        totals = [c for c in codes if c["is_total"]]
+        keep = set(sel_ids)
+        if want_ratio and not (sel_ids & pop_ids):
+            keep.add(pop_codes[0]["code"])
+        elif sel_ids <= pop_ids and totals and (want_ratio or (title and any(s in title for s in extra))):
+            keep.add(totals[0]["code"])
+        if keep != sel_ids:
+            dims[i] = (l, [c for c in codes if c["code"] in keep])
+
+
 def build_view(tbl_id, f, num, con=None, text=None, share=(), pick=None):
     # text = 재작성 문장 (주면 슬롯이 약할 때 그 단어로 값을 고름 — text_match. run.py 가 설정 view_text_match 일 때만 넘김)
     # share = 비율 질문의 부분 슬롯 ({'연령'}) — 그 칸의 계도 함께 (share_totals. run.py 가 비율 질문일 때만 넘김)
@@ -825,9 +934,10 @@ def build_view(tbl_id, f, num, con=None, text=None, share=(), pick=None):
             sel = od_codes(l, f, notes)  # 전출지 × 전입지 행렬의 칸 (출발지·도착지 슬롯이 있을 때만)
             if sel is None:
                 sel = match_level(l, f, stems, notes, miss, [t for t in toks if t not in used],
-                                  loose if l["kind"] == "other" else None)
+                                  loose if l["kind"] == "other" else None, tbl_nm=prof.get("tbl_nm") or "")
             dims[l["level"]] = (l, sel)
         share_totals(dims, share)  # 'X 중 75세 이상의 비율' → 연령 칸에 계도
+        pop_ratio_slices(dims, f, text, prof.get("tbl_nm") or "")  # 인구 대비 비율 → 분자 + 총인구/주민등록인구 함께
         # 지역을 물었는데 이 표에 지역 분류가 없으면 메모 (
         # → 답변이 전국 값을 요청 지역 값처럼 말함). 메모가 있으면 답변 문맥 정렬에서 뒤로 가고, LLM 에도 경고로 전달됨
         want_geo = [r for r in (f.get("지역") or []) if r not in ("전국", "전체")]
