@@ -222,10 +222,12 @@ def _pick_views(state: QAState, config: RunnableConfig | None, vs: dict, vb: dic
     from backend.agent import switches
     if not (state.get("pick_views") and switches.USE_VIEW_PICK):
         return view_input, []
+    from backend.agent.modules import split_roles_linked
     from backend.agent.view_pick import pick_views
     chat, _ = _cfg(config)
     skip = {u.get("unit_id") for u in vs.get("units") or [] if u.get("selected") or u.get("stitched")}
-    return pick_views(view_input, vb.get("original") or "", vb.get("sub_questions"), skip, chat=chat)
+    _, _, role_views, _ = split_roles_linked(vb, view_input)
+    return pick_views(view_input, vb.get("original") or "", vb.get("sub_questions"), skip, chat=chat, role_views=role_views)
 
 
 def prepare_m2(state: QAState, config: RunnableConfig = None) -> dict:
@@ -233,6 +235,7 @@ def prepare_m2(state: QAState, config: RunnableConfig = None) -> dict:
     role_links: 질문에서 뺀 역할 단위(분모·조건)가 어느 본 질문을 지원하는지 — 모듈 3 · 6 에 그대로 넘긴다 (KOS-26)
     [NEW 12-05] pick_views=True 면 view_input_of 바로 뒤에서 View 순서를 다시 고른다 (모듈 2 · 3 · 5 · 6 이 모두 이 입력을 쓴다)"""
     from backend.agent.modules import split_roles_linked, view_input_of
+    from backend.agent.view_pick import RATE_SUPPORT
     from backend.schemas.query import QueryBundle
     vs = state["viewset"]
     vb = dict(vs.get("view_bundle") or {})
@@ -240,6 +243,7 @@ def prepare_m2(state: QAState, config: RunnableConfig = None) -> dict:
     vb.setdefault("original", vs.get("original") or "")
     all_sub_ids = {f"{vb.get('query_id')}-{i}" for i in range(1, len(vb.get("sub_questions") or []) + 1)}
     view_input, pick_notes = _pick_views(state, config, vs, vb, view_input_of(vs))
+    rate_support = view_input.pop(RATE_SUPPORT, {})  # 모듈 2 에는 대표 View 만 쓰고 분모는 모듈 3 세트에 붙인다.
     vb, view_input, role_views, role_links = split_roles_linked(vb, view_input)
     kept_sub_ids = {f"{vb.get('query_id')}-{i}" for i in range(1, len(vb.get("sub_questions") or []) + 1)}
     upd, val = judge(state, "M2-in", lambda v: v, lambda v: v, False, value={"query_bundle": vb, "view_input": view_input})
@@ -248,7 +252,8 @@ def prepare_m2(state: QAState, config: RunnableConfig = None) -> dict:
     if upd["routes"]["M2-in"] != "ok":
         return {**upd, "stopped_at": "M2-in"}
     return {**upd, "bundle": QueryBundle.model_validate(val["query_bundle"]), "view_input": val["view_input"],
-            "role_views": role_views, "role_links": role_links, "role_unit_ids": sorted(all_sub_ids - kept_sub_ids)}
+            "role_views": role_views, "role_links": role_links, "role_unit_ids": sorted(all_sub_ids - kept_sub_ids),
+            "rate_support_ids": rate_support}
 
 
 # ── 모듈 2 ──────────────────────────────────────────────────────
@@ -311,6 +316,16 @@ def adapt(state: QAState) -> dict:
             if c.view_ids:
                 c.view_ids = list(dict.fromkeys([*c.view_ids, *extra_ids]))
         _add(upd, notes=[f"역할 단위(분모·조건)의 View 를 세트에 붙임: {extra_ids}"])
+    if support := state.get("rate_support_ids"):
+        by_id = {v["record"]["id"]: v["record"] for u in view_input["units"] for v in u.get("views") or []}
+        have = {r.id for r in records}
+        for c in charts:
+            ids = [support[rid] for rid in c.view_ids if rid in support and support[rid] in by_id]
+            c.view_ids = list(dict.fromkeys([*c.view_ids, *ids]))
+            for rid in ids:
+                if rid not in have:
+                    records.append(Record.model_validate(by_id[rid]))
+                    have.add(rid)
     upd.update(charts=charts, records=records, chart_errors=errors, charts_dump=[c.model_dump(mode="json") for c in charts])
     req3 = Module3Request.model_construct(records=records, query_bundle=bundle, charts=charts,
                                           role_links=state.get("role_links") or [])

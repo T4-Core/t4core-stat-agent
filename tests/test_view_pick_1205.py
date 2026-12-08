@@ -167,6 +167,88 @@ def test_sub_question_text_goes_with_its_unit():
     assert "[하위 질문 U1] 2017년 한국인 아내 외국인 남편 혼인건수" in calls[0][1]["content"]
 
 
+RATE_QUESTION = "2022년 서울과 경기의 1인가구 비율과 고령인구 비율을 함께 비교해줘"
+RATE_SUBS = ["2022년 서울특별시 경기도 1인가구 가구수", "2022년 서울특별시 경기도 고령인구비율 비교"]
+
+
+def rate_viewset(*, complete=False):
+    cols = ["시점", "행정구역별(읍면동)", "항목", "값"]
+    total = [["2022", "서울특별시", "일반가구_계", 4098818], ["2022", "경기도", "일반가구_계", 5406963]]
+    part = [["2022", "서울특별시", "1인가구", 1564187], ["2022", "경기도", "1인가구", 1634147]]
+    vs = viewset()
+    first, second, elderly = vs["records"]
+    for rec, rows, unit in ((first, total + ([r[:2] + ["1인", r[-1]] for r in part] if complete else []), "가구"),
+                            (second, part, "가구"), (elderly, [["2022", "서울특별시", "고령인구비율(%)", 17.1]], "%")):
+        rec["table"] = {"columns": cols, "rows": rows}
+        rec["metadata"].update(unit=unit, prd_from="2022", prd_to="2022")
+    shared = {"시점": [2022], "지역": ["서울특별시", "경기도"]}
+    filters = [{**shared, "지표": ["가구수"]}, {**shared, "지표": ["고령인구비율"]}]
+    u = vs["units"][0]
+    vs["units"] = [{**u, "unit_id": f"{QID}-1", "query": RATE_SUBS[0], "filters": filters[0], "views": u["views"][:2]},
+                   {**u, "unit_id": f"{QID}-2", "query": RATE_SUBS[1], "filters": filters[1], "views": u["views"][2:]}]
+    vs["original"] = RATE_QUESTION
+    vs["view_bundle"].update(original=RATE_QUESTION, rewritten=RATE_QUESTION, filters=shared,
+                             sub_questions=RATE_SUBS, sub_filters=filters)
+    return vs
+
+
+def test_rate_selection_keeps_the_complete_view_despite_llm_pick():
+    view_input = view_input_of(rate_viewset(complete=True))
+    out, notes = view_pick.pick_views(view_input, RATE_QUESTION, RATE_SUBS, chat=fake_chat(verdict(2)))
+    assert first_view_ids(out) == [R1, R3]
+    assert "분자·분모" in notes[0]
+
+
+def test_rate_selection_prefers_a_complete_view_below_both_incomplete_choices():
+    view_input = view_input_of(rate_viewset(complete=True))
+    views = view_input["units"][0]["views"]
+    complete = views[0]
+    other = copy.deepcopy(views[1])
+    other["record"]["id"] = "other"
+    views[:] = [{**other, "rank": 1}, {**views[1], "rank": 2}, {**complete, "rank": 3}]
+    out, _ = view_pick.pick_views(view_input, RATE_QUESTION, RATE_SUBS, chat=fake_chat(verdict(1)))
+    assert first_view_ids(out) == [R1, R3]
+
+
+@pytest.mark.parametrize("as_role", [False, True])
+def test_qa_keeps_a_compatible_household_total_in_the_rate_chart_set(monkeypatch, as_role):
+    from backend.agent.chart_calculate.pipeline import run_module3
+    from backend.agent.chart_calculate.planner import Decision
+    from backend.agent.qa import run_modules_with_qa
+
+    vs = rate_viewset()
+    if as_role:
+        u = vs["units"][0]
+        total = u["views"][0]
+        role = {"역할": "분모", "지표": ["일반가구"]}
+        vs["view_bundle"].update(sub_questions=[*RATE_SUBS, "일반가구"],
+                                 sub_filters=[*vs["view_bundle"]["sub_filters"], role])
+        vs["units"].append({**u, "unit_id": f"{QID}-3", "query": "일반가구", "filters": role, "views": [total]})
+        # 두 대상을 견주는 경로에서도 이미 넘겨 줄 분모를 다시 붙이지 않는지 본다.
+        old = copy.deepcopy(total)
+        old["record"]["id"] = "stale"
+        old["record"]["table"]["rows"] = [["2021", *r[1:]] for r in old["record"]["table"]["rows"]]
+        vs["records"].append(old["record"])
+        u["views"][0] = old
+    monkeypatch.setattr(switches, "USE_VIEW_PICK", True)
+    seen = {}
+    mods = capture_mods(seen)
+
+    def capture(request, **kwargs):
+        seen["request"] = request
+        raise RuntimeError("모듈 3 입력만 확인")
+
+    mods["module3"] = capture
+    run_modules_with_qa(vs, use_llm_chart=False, draw=False, pick_views=True, chat=fake_chat(verdict(2)), mods=mods)
+    req = seen["request"]
+    assert seen["m2"] == R2
+    assert req.charts[0].view_ids == [R2, R1]
+    assert [r.id for r in req.records].count(R1) == 1
+    output = run_module3(req, decision=Decision())
+    result = next(r for r in output.calc_results if r.op == "share")
+    assert [r["value"] for r in result.value] == pytest.approx([38.1619, 30.2230], abs=0.0001)
+
+
 # ── QA: 모듈 2 · 3 이 같은 View 를 받는다 ─────────────────────────────────
 def capture_mods(seen):
     def module2(query_bundle, view_input, use_llm=True):

@@ -10,8 +10,18 @@ from typing import Any
 
 from backend.schemas.chart import Display
 
-from backend.agent.chart_calculate.select import INDICATOR_HINTS, ITEM_COL
+from backend.agent.chart_calculate.select import INDICATOR_HINTS, ITEM_COL, Selection
 from backend.core.korean import UNIT_TAIL as _UNIT, strip_unit, unit_tail  # noqa: F401  [MOVED 11-17] core/korean.py
+
+_PERCENT_DETAIL = re.compile(r"[(（]\s*%\s*[)）]\s*[:：]")
+
+
+def selected_percent(sel: Selection) -> str | None:
+    """고른 행이 모두 '구성비(%): 65세+'처럼 지표 분류에 % 단위를 명시할 때만 쓴다."""
+    axes = [i for i, col in enumerate(sel.columns) if any(h in col for h in INDICATOR_HINTS)]
+    if sel.rows and all(any(_PERCENT_DETAIL.search(str(row[i])) for i in axes) for row in sel.rows):
+        return "%"
+    return None
 
 
 def indicator_name(item: str | None, coords: dict[str, Any] | None) -> str | None:
@@ -59,6 +69,8 @@ def unit_of(item: str | None, fallback: str | None = None) -> str | None:
     """
     if unit := unit_tail(item):       # [CHANGED 11-18] 이전: 끝 괄호를 모두 단위로 읽음 ('인구(1세이상)' → '1세이상')
         return unit
+    if item and _PERCENT_DETAIL.search(item):
+        return "%"
     units = (fallback or "").split()
     if len(units) == 1:
         return units[0]
@@ -77,6 +89,10 @@ def ratio_unit(a: str | None, b: str | None) -> str | None:
     if a == b:
         return RESULT_UNIT["ratio"]
     return f"{a}/{b}" if a and b else None
+
+
+def population_rate_unit(numerator_unit: str | None, scale: int) -> str:
+    return f"{numerator_unit or ''}(인구 {scale:,}명당)"
 
 
 def result_unit(op: str, unit: str | None) -> str | None:

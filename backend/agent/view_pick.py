@@ -13,7 +13,8 @@
        열 이름 · 열마다 행 이름 (질문의 말과 겹치는 이름 먼저, MAX_VALUES 개까지) · 검색이 남긴 표시. 값(숫자)은 보이지 않는다
     ③ LLM 은 View 마다 '질문에 답하는 데 필요한데 없는 것' 을 적고, 질문에 가장 정확하게 답하는 View 하나(best)와 이유(reason)를 적는다.
        똑같이 맞으면 번호가 작은 것(검색 순위가 높은 것)
-    ④ 고른 View 를 1순위로 올린다 (나머지는 원래 순서). LLM 호출 · 해석이 실패하거나 번호를 읽지 못하면 검색 순서 그대로
+    ④ 고른 View 를 1순위로 올린다. 비율은 분자·분모를 함께 쓸 수 있는 View 를 우선하고 필요하면 같은 단위의 분모 View 를 보존한다.
+       LLM 호출 · 해석이 실패하거나 번호를 읽지 못하면 검색 순서 그대로
     ⑤ 모듈 입력 사본의 rank 만 바꾼다 → 모듈 2 · 3 · 5 · 6 이 모두 같은 View 를 쓴다. 검색 결과(ViewSet)는 바꾸지 않는다
   켜는 곳
     QA 실행 run_modules_with_qa(pick_views=True) 일 때만. 첫 질문 경로(backend/agent/pipeline.run_chat)와
@@ -26,9 +27,14 @@ import json
 import re
 from typing import Any, Callable
 
+from pydantic import ValidationError
+
 from backend.agent import switches
+from backend.agent.chart_calculate import rate
+from backend.schemas.record import Record
 
 TAG = "[View 선택]"
+RATE_SUPPORT = "rate_support_ids"
 MAX_TOKENS = 1200        # [CHANGED 12-06] 이전 800 — 하위 질문마다 고른 번호 · 이유가 더 붙는다
 MAX_VALUES = 15          # 열마다 보여 줄 행 이름 수 (넘으면 '… 외 N개')
 MAX_YEARS = 6            # 시점이 이보다 많으면 '처음~끝 (N개)'
@@ -224,9 +230,36 @@ def _usable(view: dict) -> bool:
     return ((view.get("record") or {}).get("match") or {}).get("selected", True) is not False
 
 
+def _record(view: dict) -> Record | None:
+    try:
+        return Record.model_validate(view.get("record"))
+    except ValidationError:
+        return None  # 모듈 입력 검사에서 처리할 View 는 비율 후보로 쓰지 않는다.
+
+
+def _rate_pick(views: list[dict], chosen: int, filters: dict, request: rate.RateRequest,
+               years: list[str], regions: list[str], role_records: list[Record]) -> tuple[int, str | None]:
+    """이미 넘길 View 로 계산이 되면 그대로 두고, 부족할 때만 순위 또는 분모를 보정한다."""
+    records = {i: rec for i, v in enumerate(views, 1) if (rec := _record(v)) is not None}
+    axis = filters.get("비교축")
+    area_axis = axis if axis in ("시군구", "읍면동") else None
+    ordered = [(i, records[i]) for i in (chosen, *(i for i in records if i != chosen)) if i in records]
+    for i, rec in ordered:
+        if rate.bind_rate(request, [rec, *role_records], years, regions, area_axis):
+            return i, None
+    pair = rate.bind_rate(request, [*(rec for _, rec in ordered), *role_records], years, regions, area_axis)
+    if not pair:
+        return chosen, None
+    part, total = (candidate.operand.record_id for candidate in pair)
+    for i, rec in records.items():
+        if rec.id == part:
+            return i, total
+    return chosen, None
+
+
 def pick_views(view_input: dict[str, Any], question: str, sub_questions: list[str] | None = None,
-               skip_units=(), chat: Callable[..., Any] | None = None) -> tuple[dict[str, Any], list[str]]:
-    """모듈 2 입력(view_input_of 결과) → (View 순서를 바꾼 사본, 메모). 바꿀 것이 없으면 받은 것을 그대로 돌려준다"""
+               skip_units=(), chat: Callable[..., Any] | None = None, *, role_views=()) -> tuple[dict[str, Any], list[str]]:
+    """View 순서를 바꾼 사본과 메모를 돌려준다. 별도 분모는 RATE_SUPPORT 에 대표 ID 와 짝지어 넘긴다."""
     skip = set(skip_units or ())
     targets, where = [], {}
     for idx, u in enumerate(view_input.get("units") or []):
@@ -252,7 +285,10 @@ def pick_views(view_input: dict[str, Any], question: str, sub_questions: list[st
         return view_input, [f"{TAG} LLM 응답을 읽지 못함 → 검색 순서 그대로"]
 
     units, notes, changed = list(view_input.get("units") or []), [], 0
-    for label, _, views, names in targets:
+    support_ids = {}
+    role_records = [rec for v in role_views if _usable(v) and (rec := _record(v)) is not None]
+    single = sum(not (u.get("filters") or {}).get(ROLE_KEY) for u in units) <= 1
+    for label, sub, views, names in targets:
         idx, uid = where[label]
         verdict = got.get(label)
         if verdict is None:
@@ -262,6 +298,22 @@ def pick_views(view_input: dict[str, Any], question: str, sub_questions: list[st
         if k is None:
             notes.append(f"{TAG} {uid}: LLM 이 고른 View 번호를 읽지 못함 → 검색 순서 그대로")
             continue
+        filters = units[idx].get("filters") or {}
+        regions = list(filters.get("지역") or [])
+        request = rate.request_for_unit(question, sub, regions, single=single)
+        if request:
+            years = [str(y) for y in filters.get(TIME_COLUMN) or []] or rate.named_years(sub)
+            guarded, total_id = _rate_pick(views, k, filters, request, years, regions, role_records)
+            if total_id:
+                support_ids[views[guarded - 1]["record"]["id"]] = total_id
+                notes.append(f"{TAG} {uid}: 비율 계산에 쓸 분모 View 를 함께 넘김 ({total_id})")
+            if guarded != k:
+                k = guarded
+                notes.append(f"{TAG} {uid}: 분자·분모를 함께 쓸 수 있는 {k}순위 '{table_name(views[k - 1], names)}' 사용")
+                if k != 1:
+                    units[idx] = {**units[idx], "views": _reorder(views, k)}
+                    changed += 1
+                continue
         first = f"1순위 '{table_name(views[0], names)}'"
         reason = f" · 이유: {why}" if why else ""
         if k == 1:
@@ -272,4 +324,8 @@ def pick_views(view_input: dict[str, Any], question: str, sub_questions: list[st
         lack = verdict["missing"].get(1) or []
         lack_text = f" · 1순위에 없음: {', '.join(lack)}" if lack else ""
         notes.append(f"{TAG} {uid}: LLM 이 {k}순위 '{table_name(views[k - 1], names)}' 를 고름 ({first} 대신{lack_text}{reason})")
-    return ({**view_input, "units": units} if changed else view_input), notes
+    if changed or support_ids:
+        view_input = {**view_input, "units": units}
+        if support_ids:
+            view_input[RATE_SUPPORT] = support_ids
+    return view_input, notes

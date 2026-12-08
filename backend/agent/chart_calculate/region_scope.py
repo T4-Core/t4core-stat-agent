@@ -11,6 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from backend.agent.chart_calculate.select import region_key
 from backend.core.config import VIEW_OUT_DIR
 from backend.schemas.record import Record
 
@@ -67,3 +68,23 @@ def within(rec: Record, regions: list[str]) -> bool:
             if cur is None:
                 return False
     return checked
+
+
+def city_districts(rec: Record, column: str, regions: set[str]) -> set[str]:
+    """고른 지역 중 상위 시가 함께 있는 구를 프로필의 상위 코드로 찾는다."""
+    source = rec.source or {}
+    profile = load_profile(str(source.get("table_key") or "")) or {}
+    for level in profile.get("levels") or []:
+        if level.get("kind") != "regions" or level.get("obj_nm") != column:
+            continue
+        selected = set(((source.get("dims") or {}).get(f"c{level['level']}") or {}).get("codes") or [])
+        matches: dict[str, list[dict]] = {}
+        for code in level.get("codes") or []:
+            if code["code"] in selected:
+                name = region_key(code.get("label") or code["name"])
+                if name in regions:
+                    matches.setdefault(name, []).append(code)
+        unique = {name: codes[0] for name, codes in matches.items() if len(codes) == 1}
+        cities = {c["code"] for c in unique.values() if c.get("geo_type") == "시군구" and c["name"].endswith("시")}
+        return {name for name, c in unique.items() if c["name"].endswith("구") and c.get("parent") in cities}
+    return set()

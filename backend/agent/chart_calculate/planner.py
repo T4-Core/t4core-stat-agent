@@ -24,6 +24,7 @@
       (2026-11-11 '최근 2년 미취학아동수': HCX 가 나이마다 raw 를 하나씩 6개 만들어 응답이 출력 한도에서 끊겼다)
     - [NEW 11-26] 차트 단계가 '가장 ○○한 것 하나'(순위 1개 · 최댓값 · 최솟값)면 → 차트에는 비교 대상 전체 (widen_single_pick).
       답은 질문용 계산(extreme)이 내고 모듈 5 가 그 점을 강조한다
+    - 질문이 지정한 비율의 두 계열을 View 에서 확인하면 비율을 먼저 계산하고 그 결과를 비교하거나 순위를 매긴다.
     (2026-11-10 테스트 화면 첫 실행에서 나온 실수들. tests/chart_calculate/test_hcx_regression.py)
 
   검증 방침: HCX 가 없는 열·값을 골라도 계획에서 빼지 않는다. 그대로 실행하면 계산 단계가 None + 사유로 처리하고
@@ -36,16 +37,16 @@ from typing import Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.agent import switches
-from backend.agent.chart_calculate import region_scope
+from backend.agent.chart_calculate import rate, region_scope
 from backend.agent.chart_calculate.condition import find_axis, item_column_value, selected_values
 from backend.agent.chart_calculate.indicator import (SPOUSE_SEX, correspondence, is_category_label, matches, matches_any,
                                                      measure_compatible)
-from backend.agent.chart_calculate.calculate import SELECTED_LABEL, TIME_COL, _only_unit_added, step_key
+from backend.agent.chart_calculate.calculate import SELECTED_LABEL, TIME_COL, _only_unit_added, run_steps, step_key
 from backend.agent.chart_calculate.validate import TOTAL_LABELS, totals_in
-from backend.agent.chart_calculate.display import (STANDARD_UNITS, data_digits, make_display, ratio_unit, register, result_unit,
-                                                   unit_of)
+from backend.agent.chart_calculate.display import (STANDARD_UNITS, data_digits, make_display, population_rate_unit, ratio_unit,
+                                                   register, result_unit, selected_percent, unit_of)
 from backend.agent.chart_calculate.select import (age_span, AGE_HINTS, CATEGORY_HINTS, ITEM_COL, REGION_HINTS, VALUE_COL, find_item_column,
-                                                   select_rows)
+                                                   region_key, region_value, select_rows)
 from backend.agent.chart_calculate.specs import requirements_for
 from backend.agent.index_scale import SCALE_NAME, index_scale
 from backend.agent.period_cycle import cycle_info, year_labels
@@ -558,7 +559,7 @@ class _Planner:
         region_cols = [c for c in cols if any(h in c for h in REGION_HINTS)]
         if real and region_cols:
             has = {str(r[cols.index(c)]) for c in region_cols for r in rec.table.rows}
-            if not set(real) & has and not region_scope.within(rec, real):
+            if not any(region_value(r, has) for r in real) and not region_scope.within(rec, real):
                 return ", ".join(real)
         sexes = self._requested_sexes(fixed)
         have = self.sexes_in(rec) if sexes else None
@@ -763,10 +764,7 @@ class _Planner:
             self.note(tag, f"HCX 가 모듈 2 의 View(view_ids)가 아닌 {stray} 를 골랐다 (세트: {expected})")
 
     def unit(self, record_id: str, item: str | None, select: Select) -> str | None:
-        rec = self.records.get(record_id)
-        if item is None and len(items := select.get(ITEM_COL) or []) == 1:
-            item = str(items[0])
-        return unit_of(item, rec.metadata.get("unit") if rec else None)
+        return self.unit_with_source(record_id, item, select)[0]
 
     def source_digits(self, op: str, picks: list[tuple[str, str | None, Select]], unit: str | None,
                       agg: str | None = None) -> int | None:
@@ -1054,13 +1052,15 @@ class _Planner:
                 return select
         for col in [c for c in select if c in cols and any(h in c for h in REGION_HINTS)]:
             have = {str(r[cols.index(col)]) for r in rec.table.rows}
-            usable = [r for r in regions if r in have]
-            vals = [str(v) for v in select[col]]
+            usable = [v for r in regions if (v := region_value(r, have)) is not None]
+            vals = [region_value(str(v), have) for v in select[col]]
             if not usable:
                 self.note(tag, f"고정 지역 {regions} 이 {col} 에 없음 → 지역은 고정하지 않음")
             elif not set(vals) <= set(usable):
                 self.note(tag, f"{col} {vals} 은 고정 지역 {usable} 밖 → {usable}")
                 select = {**select, col: usable}
+            elif vals != select[col]:
+                select = {**select, col: vals}
         return select
 
     def fix_age(self, tag: str, select: Select, age: list[str] | None, record_id: str | None) -> Select:
@@ -1741,6 +1741,8 @@ class _Planner:
             item = str(items[0])
         if bracket := unit_of(item):
             return bracket, "item"
+        if rec and (percent := selected_percent(select_rows(rec, select, item))):
+            return percent, "item"
         if table := unit_of(item, rec.metadata.get("unit") if rec else None):     # [CHANGED 11-24] 이전: item 없이 → 단위가 여러 개인 표는 항상 없음
             return table, "table"
         return None, None
@@ -2514,9 +2516,10 @@ class _Planner:
         """[NEW] 질문용 단계 중 같은 세트(하위 질문이 같은 차트)의 차트 단계와 같은 계산인 것 → {질문용 step_id: '{chart_id}.{step_id}'}.
         같은 계산 = 연산이 실제로 읽는 인자까지 같다 (calculate.USED_ARGS). 같은 지표인데 조건만 달라 숫자가 어긋날 수 있으면 notes 에 남긴다"""
         out: dict[str, str] = {}
+        dependencies = {a.input for a in answers if a.input}
         for a in answers:
             key, sid = step_key(a, None, self.records), self.answer_sub.get(a.step_id)
-            if key is None or sid is None:
+            if key is None or sid is None or a.step_id in dependencies:
                 continue
             near = None
             for p in plans:
@@ -2542,6 +2545,103 @@ def _what(step: Step, default: Plan | None = None) -> list:
     return [(default.record_id, None)] if default is not None else []
 
 
+def _rate_steps(p: _Planner, sid: str, number: int, request: rate.RateRequest, records: list[Record], fixed: dict) -> list[Step]:
+    years, regions = fixed.get(TIME_COL, []), fixed.get(REGION, [])
+    # 별도 조건이나 주기가 있으면 기존 계획의 조건 검사를 거친다.
+    if fixed.get(AGE) or fixed.get(SEX) or fixed.get(COND_EXPR) or p.cycle not in (None, "Y"):
+        return []
+    axis = next((a for a in fixed.get(AXIS, []) if a in {"시군구", "읍면동"}), None)
+    bound = rate.bind_rate(request, records, years, regions, area_axis=axis)
+    if not bound:
+        return []
+    part, total = bound
+    if request.rank and (axis or "시도" in fixed.get(AXIS, [])) and len({r for _, r in part.keys}) < 2:
+        return []
+    op = "ratio" if request.scale is not None else "share"
+    join_on, extra = [TIME_COL], {}
+    if part.region and total.region:
+        join_on.append(part.region)
+        extra["region_join"] = (part.region, total.region)
+    if request.scale is not None:
+        unit = population_rate_unit(part.operand.unit, request.scale)
+        operands = [part.operand.model_copy(update={"role": "a"}), total.operand.model_copy(update={"role": "b"})]
+        extra["rate_scale"] = request.scale
+        den = None
+    else:
+        unit = "%"
+        operands = [part.operand.model_copy(update={"role": "part"})]
+        den = Denominator(scope="question", basis=request.total, operand=total.operand)
+    ref = register(p.displays, make_display(unit, digits=1))
+    step = Step(step_id=f"a{number}", op=op, sub_question_id=sid, operands=operands, denominator=den,
+                join_on=join_on, display_ref=ref, **extra)
+    next_id = f"a{number}-2"
+    if request.rank:
+        return [step, Step(step_id=next_id, op="rank", sub_question_id=sid, input=step.step_id, display_ref=ref,
+                           top_n=request.top_n, order="asc" if request.lowest else "desc")]
+    if not request.change:
+        return [step]
+    ref = register(p.displays, make_display("%p", digits=2))
+    periods = sorted({t for t, _ in part.keys})
+    if not request.time_change and part.region and len(regions) == 2:
+        return [step, Step(step_id=next_id, op="diff", sub_question_id=sid, input=step.step_id,
+                           display_ref=ref, region_difference=(part.region, *(region_key(r) for r in regions)))]
+    if len(periods) > 1 and {r for time, r in part.keys if time == periods[0]} == {r for time, r in part.keys if time == periods[-1]}:
+        return [step, Step(step_id=next_id, op="change", sub_question_id=sid, input=step.step_id,
+                           display_ref=ref, from_=periods[0], to=periods[-1])]
+    return []
+
+
+def _plan_rates(p: _Planner, charts: list[ChartRequest], bundle: QueryBundle | None,
+                start: int) -> tuple[dict[str, list[Step]], dict[str, rate.RateRequest]]:
+    if bundle is None:
+        return {}, {}
+    pairs = sub_question_ids(bundle)
+    bound, unbound = {}, {}
+    for sid, text in pairs:
+        fixed = dict(p.fixed.get(sid, {}))
+        if TIME_COL not in fixed and (years := rate.named_years(text) or (rate.named_years(bundle.original) if len(pairs) == 1 else [])):
+            fixed[TIME_COL] = years
+        regions = fixed.get(REGION, [])
+        request = rate.request_for_unit(bundle.original, text, regions, single=len(pairs) == 1)
+        if not request:
+            continue
+        ids = list(dict.fromkeys(v for chart in charts if sid in chart.sub_question_ids for v in chart.view_ids))
+        records = [p.records[v] for v in ids if v in p.records] if ids or len(pairs) > 1 else list(p.records.values())
+        if steps := _rate_steps(p, sid, start + len(bound), request, records, fixed):
+            bound[sid] = steps
+            p.answer_sub.update({step.step_id: sid for step in steps})
+            p.note(sid, "질문에서 지정한 분자·분모로 비율 계산")
+        else:
+            unbound[sid] = request
+    return bound, unbound
+
+
+def _rate_caveats(p: _Planner, unresolved: dict[str, rate.RateRequest], answers: list[Step]) -> list[Step]:
+    """원값 대체 결과가 남아도 사용자에게 비율을 계산하지 못한 사실만 알린다."""
+    if not unresolved:
+        return answers
+    drop = set()
+    for sid, request in unresolved.items():
+        mine = [step for step in answers if step.sub_question_id == sid]
+        done = run_steps(mine, list(p.records.values()))
+        valid = [step for step in mine if any(point.value is not None for point in done[step.step_id].points)]
+        expected = {"rank", "extreme"} if request.rank else {"change", "diff"} if request.change else {"raw", "ratio", "share"}
+        units = {"%p"} if request.change and not request.rank else {"%"}
+        if request.scale:
+            units = {population_rate_unit(u, request.scale) for u in STANDARD_UNITS}
+        if any(step.op in expected and done[step.step_id].unit in units for step in valid):
+            continue
+        reference = {step.step_id for step in valid if step.op == "raw" and not step.input}
+        drop.update(step.step_id for step in mine if step.step_id not in reference)
+        old = {w.text for w in p.withheld_list if w.sub_question_id == sid and not w.chart_id}
+        p.withheld_list[:] = [w for w in p.withheld_list if not (w.sub_question_id == sid and not w.chart_id)]
+        p.warnings[:] = [w for w in p.warnings if w not in old or any(x.text == w for x in p.withheld_list)]
+        message = "요청한 비율을 계산하지 못했습니다."
+        p.withheld_list.append(Withheld(sub_question_id=sid, op="share", text=message))
+        p.warnings.append(message)
+    return [step for step in answers if step.step_id not in drop]
+
+
 def make_plan(charts: list[ChartRequest], records: list[Record], decision: Decision,
               bundle: QueryBundle | None = None, trust_item: bool = False) -> tuple[ChartPlan, dict[str, Display]]:
     """→ (ChartPlan, displays). 모듈 2 가 차트 없음(chart_type None)으로 판단한 것은 plans 에 넣지 않는다
@@ -2557,21 +2657,30 @@ def make_plan(charts: list[ChartRequest], records: list[Record], decision: Decis
                     p.answer_picks.setdefault(a.sub_question_id, set()).add((o.record_id, name))
     p.scale = index_scale(bundle.original if bundle else None)      # [NEW 11-27] 지수 환산 방식 (원 질문. 모듈 2 measure 판단과 같은 규칙)
     p.cycle = asked_cycle(bundle)                                     # [NEW 11-27] 요청한 주기 (월별 · 분기별 · 반기별)
+    # 1차 결과를 쓰는 질문은 실행 뒤 stage2 에서 계획한다.
+    merged = p.merge_answers([a for a in decision.answers if not is_stage2(a)])
+    rates, unbound_rates = _plan_rates(p, charts, bundle, len(merged) + 1)
     by_chart = {d.chart_id: d for d in decision.charts}
     plans = []
     for chart in charts:
         if chart.chart_type is None:
+            continue
+        if len(chart.sub_question_ids) == 1 and (steps := rates.get(chart.sub_question_ids[0])):
+            step = steps[0]
+            plans.append(Plan(chart_id=chart.chart_id, sub_question_ids=chart.sub_question_ids, chart_type=chart.chart_type,
+                              measure=step.op, record_id=step.operands[0].record_id, fallback_chart=chart.fallback_chart,
+                              fallback_charts=chart.fallback_charts,
+                              steps=[step.model_copy(update={"step_id": "s1", "sub_question_id": None})]))
             continue
         if chart.chart_id not in by_chart:
             p.note(chart.chart_id, "계획 결정이 없어 차트 계획을 만들지 않음")
             continue
         if plan := p.plan(chart, by_chart[chart.chart_id]):
             plans.append(plan)
-    # [NEW 11-27] 2차 계산(1차결과 표를 쓰는 것)은 여기서 만들지 않는다 — 1차 실행 뒤 stage2.run_stage2 가 만든다
-    merged = p.merge_answers([a for a in decision.answers if not is_stage2(a)])
-    answers = [s for n, d in enumerate(merged, 1) for s in p.answer(n, d, charts)]
+    answers = [s for n, d in enumerate(merged, 1) if d.sub_question_id not in rates for s in p.answer(n, d, charts)]
+    answers += [s for steps in rates.values() for s in steps]
     # [NEW 11-25] HCX 가 비운 하위 질문의 질문용 계산을 차트 단계로 채운다 (1-9). 번호는 HCX 결정 다음부터
-    answers += p.fill_missing_answers(plans, answers, {d.sub_question_id for d in merged}, len(merged) + 1)
+    answers += p.fill_missing_answers(plans, answers, {d.sub_question_id for d in merged}, len(merged) + len(rates) + 1)
     plans = [p.narrow_to_answered_item(pl, answers) for pl in plans]
     plans, answers = p.final_conditions(plans, answers)
     answers = p.drop_same_answers(answers)                # [NEW 11-27] 같은 계산은 하나만 (결정 여러 개가 같은 계산이 된 경우)
@@ -2581,6 +2690,7 @@ def make_plan(charts: list[ChartRequest], records: list[Record], decision: Decis
         sids = [sid for sid, _ in sub_question_ids(bundle)] if bundle is not None else []
         sids = list(dict.fromkeys([*sids, *(s for c in charts for s in c.sub_question_ids)]))
         plans, answers = p.view_fallback(charts, plans, answers, sids)
+    answers = _rate_caveats(p, unbound_rates, answers)
     reuse = p.reuse(plans, answers)
     withheld = list({(w.sub_question_id, w.chart_id, w.text): w for w in p.withheld_list}.values())
     return ChartPlan(plans=plans, answer_steps=answers, answer_reuse=reuse, notes=list(dict.fromkeys(p.notes)),

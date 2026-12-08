@@ -24,12 +24,12 @@ import logging
 import math
 import re
 from decimal import Decimal
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
-from backend.agent.chart_calculate.display import ratio_unit, result_unit, unit_of
+from backend.agent.chart_calculate.display import population_rate_unit, ratio_unit, result_unit, selected_percent, unit_of
 from backend.agent.chart_calculate.select import (INDICATOR_HINTS, ITEM_COL, REGION_HINTS, VALUE_COL, age_span, is_category,  # noqa: F401
-                                                   select_rows)
+                                                   region_key, select_rows)
 from backend.agent.period_cycle import YEAR_COL, cycle_info, cycle_of
 from backend.agent.chart_calculate.validate import TOTAL_LABELS, totals_in
 from backend.core.korean import strip_unit, unit_tail
@@ -133,7 +133,8 @@ def load_series(operand: Operand, records: dict[str, Record], role: str) -> Seri
     if sel.dropped:
         notes.append(f"값이 비어 제외한 행 {len(sel.dropped)}개")
     return Series(
-        role, [rec.id], item, unit or unit_of(item, rec.metadata.get("unit")), rec.metadata.get("prd_se"),
+        role, [rec.id], item, unit or unit_of(item) or selected_percent(sel) or unit_of(item, rec.metadata.get("unit")),
+        rec.metadata.get("prd_se"),
         points=[Point({c: r[sel.col(c)] for c in key_cols}, r[vi]) for r in sel.rows],
         errors=list(sel.errors), notes=notes, columns=list(sel.columns), fixed=fixed, unit_source=operand.unit_source,
         # [CHANGED 11-17 외부 피드백] 이전: dropped=list(sel.dropped) — 값이 하나도 없는 다른 지역(부산)의 결측 행까지 간격 판정에 들어가
@@ -509,7 +510,11 @@ def _between(fn):
                     out.notes.append(why)
         if st.base == "prev":
             out.missing = _interior_missing(s)       # 전년 대비 차트: 값이 비어 계산 못 한 해 자체도 가로축에 남긴다 (결정)
-        out.inputs = s.inputs(list({id(p): p for p in used}.values())) if s.carried is None else s.carried
+        # 비율 간 증감의 부호는 이 단계 값이 근거다. 원래 분자·분모는 앞 비중 단계에 남긴다.
+        if st.op == "change" and st.input and s.unit == "%":
+            out.inputs = []
+        else:
+            out.inputs = s.inputs(list({id(p): p for p in used}.values())) if s.carried is None else s.carried
         return out
     return run
 
@@ -884,18 +889,55 @@ def _join(points: list[Point], on: list[str], fixed: dict | None = None) -> dict
 def _missing_join(series: list["Series"], on: list[str]) -> str | None:
     """join_on 의 열이 각 피연산자의 View 에 실제로 있는가. 없으면 모든 점이 'None' 키로 묶여 다른 해·지역이 섞인다"""
     for s in series:
-        if s.carried is None and (miss := [c for c in on if c not in s.columns]):
+        if (s.columns or s.carried is None) and (miss := [c for c in on if c not in s.columns]):
             return f"결합 열이 View 에 없음: {miss} ({s.item or s.record_ids[0]})"
     return None
 
 
+def _region_series(s: Series, source: str, target: str) -> Series:
+    """두 표를 같은 지역 열과 표준 이름으로 맞추되 근거에는 원래 좌표를 남긴다."""
+    if source not in s.columns:
+        return s
+    points, seen = [], {}
+    for p in s.points:
+        label = str(p.key.get(source, s.fixed.get(source)))
+        key = {**{k: v for k, v in p.key.items() if k != source}, target: region_key(label)}
+        identity = (tuple(sorted(key.items())), p.value)
+        # 같은 값의 별칭만 접는다. 같은 이름의 중복이나 값이 다른 별칭은 결합에서 잡는다.
+        if identity not in seen or seen[identity] == label:
+            points.append(Point(key, p.value, p.extra))
+            seen[identity] = label
+    return replace(s, points=points, fixed={k: v for k, v in s.fixed.items() if k != source},
+                   columns=[target if c == source else c for c in s.columns], carried=s.inputs(with_fixed=True))
+
+
+def _region_difference(ctx: _Ctx, region: tuple[str, str, str]) -> Calc:
+    column, first, second = region
+    series = ctx.series("value")
+    out = ctx.calc(series, unit=result_unit("diff", series.unit))
+    out.inputs = []
+    for key, points in _groups(series.points, lambda p: tuple((c, v) for c, v in p.key.items() if c != column)).items():
+        pair = _join(points, [column])
+        a, b = pair.get((first,)), pair.get((second,))
+        if a is None or b is None:
+            out.notes.append("비율을 비교할 지역 값이 한 쪽 이상 없음")
+        else:
+            out.points.append(Point(dict(key), a.value - b.value))
+    return out
+
+
 def _pair(fn, same_unit: bool):
     def run(ctx: _Ctx) -> Calc:
+        if ctx.step.op == "diff" and ctx.step.input and (regions := ctx.arg("region_difference")):
+            return _region_difference(ctx, regions)
         a, b = ctx.series("a", 0), ctx.series("b", 1)
+        scale = ctx.arg("rate_scale") if ctx.step.op == "ratio" else None
         if ctx.step.op == "ratio":     # TODO(후속 명세): 단위가 다른 두 지표의 비 — 임시로 'a단위/b단위'
-            unit = ratio_unit(a.unit, b.unit)
+            unit = population_rate_unit(a.unit, scale) if scale else ratio_unit(a.unit, b.unit)
         else:
             unit = result_unit(ctx.step.op, a.unit)        # [CHANGED 11-13] 이전: a.unit — 비율(%)끼리의 diff 는 %p
+        if columns := ctx.arg("region_join"):
+            a, b = (_region_series(s, c, columns[0]) for s, c in zip((a, b), columns))
         out = ctx.calc(a, b, unit=unit)
         if _failed(a, b):
             return out
@@ -910,7 +952,8 @@ def _pair(fn, same_unit: bool):
             out.notes.append(why)
             return out
         ja, jb = _join(a.points, on, a.fixed), _join(b.points, on, b.fixed)
-        for k in dict.fromkeys([*ja, *jb]):
+        keys = ja if scale else dict.fromkeys([*ja, *jb])
+        for k in keys:
             pa, pb = ja.get(k), jb.get(k)
             key = dict(zip(on, k))
             if pa is None or pb is None:
@@ -921,7 +964,7 @@ def _pair(fn, same_unit: bool):
             v, why = fn(pa.value, pb.value)
             if why:
                 out.notes.append(f"{key}: {why}")
-            out.points.append(Point(key, v))
+            out.points.append(Point(key, v * scale if scale and v is not None else v))
         return out
     return run
 
@@ -998,6 +1041,9 @@ def _same_row_denominator(part: Series, total: Series, den, on: list[str]) -> st
 
 def _share(ctx: _Ctx) -> Calc:
     part, den = ctx.series("part"), ctx.step.denominator
+    columns = ctx.arg("region_join")
+    if columns:
+        part = _region_series(part, columns[0], columns[0])
     question = den is not None and den.scope == "question"
     out = ctx.calc(part, unit=result_unit("share", part.unit))
     out.scope_label = (den.label if den else None) or (None if question else SELECTED_LABEL)
@@ -1013,6 +1059,8 @@ def _share(ctx: _Ctx) -> Calc:
             out.notes.append("denominator.operand 없음 (scope=question)")
             return out
         total = load_series(den.operand, ctx.records, "total")
+        if columns:
+            total = _region_series(total, columns[1], columns[0])
         out.inputs += total.inputs()
         out.record_ids = list(dict.fromkeys(out.record_ids + total.record_ids))
         out.notes += total.errors + total.notes
@@ -1041,7 +1089,7 @@ def _share(ctx: _Ctx) -> Calc:
             totals = {k: sum(p.value for p in pts)
                       for k, pts in _groups(total.points, lambda p: tuple(str(p.key.get(c)) for c in on)).items()}
         else:
-            totals = {k: (p.value if p else None) for k, p in _join(total.points, on).items()}
+            totals = {k: (p.value if p else None) for k, p in _join(total.points, on, total.fixed).items()}
     else:   # 분모 범위가 질문에 없음 → 선택한 항목의 합 (같은 시점끼리)
         # [NEW 11-16] 총계 행(전국·계)이 섞이면 두 번 센다 (검수 M3-06). [CHANGED 11-25 D-1] 괄호 단위 없는 항목은 표 단위로 · 항목 총계 검사
         if why := _mixed_for_sum(part.points, on, _table_unit(part), share=True):
@@ -1053,7 +1101,7 @@ def _share(ctx: _Ctx) -> Calc:
         totals = {k: sum(p.value for p in pts)
                   for k, pts in _groups(part.points, lambda p: tuple(str(p.key.get(c)) for c in on)).items()}
     for p in part.points:
-        t = totals.get(tuple(str(p.key.get(c)) for c in on))
+        t = totals.get(tuple(str(p.key.get(c, part.fixed.get(c))) for c in on))
         if not t:
             out.notes.append(f"{p.key}: " + ("분모 0" if t == 0 else "분모 총계 없음"))
         out.points.append(Point(dict(p.key), p.value / t * 100 if t else None))
@@ -1097,7 +1145,8 @@ USED_ARGS: dict[str, tuple[str, ...]] = {
     "raw": (), "extreme": ("kind",), "rank": ("top_n", "order"), "aggregate": ("agg",),
     "change": ("from_", "to", "base"), "growth_rate": ("from_", "to", "base"), "cagr": ("from_", "to", "base"),
     "index": ("from_", "base"),
-    "diff": ("join_on",), "ratio": ("join_on",), "combine": ("join_on",), "share": ("join_on", "denominator"),
+    "diff": ("join_on", "region_difference"), "ratio": ("join_on", "rate_scale", "region_join"), "combine": ("join_on",),
+    "share": ("join_on", "denominator", "region_join"),
 }
 
 
@@ -1121,7 +1170,7 @@ def step_key(step: Step, default: Plan | None = None, records: dict[str, Record]
             sel = select_rows(rec, o.select, o.item)
             d["select"] = {"columns": list(sel.columns), "rows": sel.rows, "errors": list(sel.errors)}
         operands.append(d)
-    args = {name: getattr(step, name) for name in USED_ARGS.get(step.op, ())}
+    args = {name: getattr(step, name, None) for name in USED_ARGS.get(step.op, ())}
     args = {k: v.model_dump(mode="json") if hasattr(v, "model_dump") else v for k, v in args.items()}
     return json.dumps({"op": step.op, "operands": operands, "args": args, "extra": step.model_extra or {}},
                       sort_keys=True, ensure_ascii=False, default=str)
