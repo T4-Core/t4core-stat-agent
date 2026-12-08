@@ -16,7 +16,52 @@ MEASURE = ("대상", "지표")
 # [NEW KOS-65] 제외(remove) 지원 슬롯. 연령은 범위 값(20~29세)이라 부분 제거의 의미를 따로 정해야 한다
 REMOVE_SLOTS = ("지역", "성별", "시점")
 # 같은 입력이면 같은 결과가 나오는 오류 — HCX 에 재요청하지 않고 바로 확인 질문으로 끝낸다
-DETERMINISTIC = ("REMOVE_ABSENT", "REMOVE_ALL", "REMOVE_UNSUPPORTED", "REMOVE_NO_BASE")
+DETERMINISTIC = ("REMOVE_ABSENT", "REMOVE_ALL", "REMOVE_UNSUPPORTED", "REMOVE_NO_BASE", "NO_REQUERY_MERGE")
+
+# ── 출력 형식·제어 지시 탐지 및 제거 ─────────────────────────────────
+# 완성 질문에는 통계 요청만 남기고, 차트 끄기·재조회 금지·표/마크다운/CSV 형식 지시는 시스템 옵션·안내로 처리한다
+NO_CHART_RE = re.compile(
+    r"(?<![가-힣])(?:(?:막대|원|파이|선|꺾은선|라인|누적\s*막대|영역|산점도|히스토그램|지도|피라미드)\s*)?"
+    r"(?:그래프|차트|시각화)(?:는|은|도|를|을)?\s*(?:좀\s*)?"
+    r"(?:빼고|빼줘|빼주세요|빼줄래|빼|없이|제외하고|제외해\s*(?:줘|주세요|줄래)?|제외"
+    r"|그리지\s*(?:말고|마세요|마|않고)|안\s*(?:그려도|보여줘도)\s*(?:돼|됩니다|되고)?|필요\s*(?:없어|없어요|없고|없음))"
+)
+NO_REQUERY_RE = re.compile(
+    r"(?<![가-힣])(?:(?:새로|다시|추가(?:로)?|별도(?:로)?)\s*)?"
+    r"(?:(?:재)?조회|(?:재)?검색)"
+    r"(?:하지\s*(?:말고|마세요|마|않고)|(?:는|은)?\s*없이|말고)"
+)
+_REUSE_ONLY_RE = re.compile(
+    r"(?:방금|아까|앞선|이전|위(?:의)?)\s*(?:두\s*)?(?:답|답변|결과|수치|값|내용)(?:들)?만"
+    r"(?:으로|\s*가지고|\s*써서|\s*사용해서)"
+)
+_ACTION_VERB = r"(?:만들어|작성해|정리해|구성해|변환해|출력해|뽑아|보여|제공해|해)\s*(?:줘|주세요|줄래|봐|주실래요|주시겠어요)?"
+_OPT_FILLER = r"(?:\s*(?:좀|다시|바로|한\s*번))?"
+_FORMAT_SPEC_RE = re.compile(
+    r"(?<![A-Za-z0-9가-힣])"
+    r"(?:마크다운|markdown|csv|tsv|json|html|엑셀|excel)"
+    r"(?![A-Za-z0-9])"
+    r"(?:\s*(?:데이터\s*)?(?:표|테이블|형식|형태|포맷))?"
+    r"(?:\s*(?:하나|한\s*개))?"  # '마크다운 데이터 표 하나로 만들어줘' — '하나로 만들어줘' 가 남지 않게
+    rf"(?:으로|로|를|을)?만?(?:{_OPT_FILLER}\s*{_ACTION_VERB})?",
+    re.IGNORECASE,
+)
+_TABLE_MAKE_RE = re.compile(
+    r"(?<![가-힣A-Za-z0-9])"
+    r"(?:(?:하나의|한\s*개의)\s*)?"
+    r"(?:데이터\s*)?(?:표|테이블)"
+    r"(?:"
+    rf"\s*(?:하나|한\s*개)(?:를|을|로|만)?(?:{_OPT_FILLER}\s*{_ACTION_VERB})?"
+    rf"|(?:으로|로|형식으로|형태로)만?(?:{_OPT_FILLER}\s*{_ACTION_VERB})?"
+    rf"|\s+(?:형식|형태)(?:으로|로)?만?(?:{_OPT_FILLER}\s*{_ACTION_VERB})?"
+    rf"|{_OPT_FILLER}\s*{_ACTION_VERB}"
+    r")"
+)
+DIRECTIVE_RES = (NO_CHART_RE, NO_REQUERY_RE, _FORMAT_SPEC_RE, _TABLE_MAKE_RE)
+_MULTI_REF_RE = re.compile(
+    r"(?:앞선|이전|위(?:의)?|방금)\s*(?:두|여러)\s*(?:답|답변|결과|통계|지표|표)"
+    r"|두\s*(?:답|답변|결과|통계|지표|표)"
+)
 
 _MESSAGES = {
     "UNSUPPORTED_DIGITS": f"소수점은 0~{MAX_DIGITS}자리까지 지원해요. 자릿수를 다시 알려 주세요.",
@@ -45,7 +90,62 @@ _MESSAGES = {
     "MERGE_SCOPE_CHANGED": "요청하지 않은 질문의 조회 조건이 바뀐 결과라 함께 보여 드릴 수 없어요.",   # [NEW 20차]
     "AMBIGUOUS_SCOPE": "어느 질문에 국적 조건을 적용할까요?",   # [NEW 19차]
     "MERGE_MISSING_VALUE": "요청한 값 중 일부를 찾을 수 있는 표가 없어 함께 비교할 수 없어요. 비교할 값을 줄여서 다시 물어봐 주세요.",
+    "NO_REQUERY_MERGE": "새로 조회하지 않고 이전 답변의 서로 다른 통계를 하나의 표로 합치는 기능은 아직 지원하지 않아요. 두 통계를 한 질문으로 함께 물어봐 주시면 새로 조회해 정리해 드릴게요.",
+    "EMPTY_COMPLETED_QUESTION": "출력 형식 지시를 빼고 나면 조회할 통계 내용이 남지 않았어요. 어떤 통계를 볼지 알려 주세요.",
 }
+
+
+def wants_no_chart(text: str | None) -> bool:
+    """이번 턴에 차트/그래프 그리기를 끄라는 요청인지"""
+    return bool(NO_CHART_RE.search(text or ""))
+
+
+def strip_directives(text: str | None) -> str:
+    """완성 질문에서 출력 형식·제어 지시를 결정적으로 제거해 통계 요청만 남긴다"""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    changed = False
+    for rx in DIRECTIVE_RES:
+        def _cut(_m):
+            nonlocal changed
+            changed = True
+            return " "
+        s = rx.sub(_cut, s)
+    if not changed:
+        return s
+    s = re.sub(r"\(\s*\)|\[\s*\]", " ", s)
+    s = re.sub(r"\s+", " ", s).strip(" ,./·;:-")
+    # 형식·동사 지시가 빠지면서 끝에 매달린 목적격 조사 제거 ('가을'·'마을'은 보존)
+    if not re.search(r"(?:^|\s)[가마]을$", s):
+        s = re.sub(r"(?<=[가-힣])(?:을|를)$", "", s).strip(" ,./·;:-")
+    return s
+
+
+def has_different_measures(history: list[dict] | None) -> bool:
+    """이력에 서로 다른 통계(측정)를 조회한 데이터 턴이 둘 이상 있는지"""
+    data = [h for h in history or [] if isinstance(h, dict) and h.get("kind", "data") == "data"]
+    if len(data) < 2:
+        return False
+    keys = [h.get("merge_key") for h in data if h.get("merge_key")]
+    if len(keys) >= 2:
+        return len(set(keys)) >= 2
+    sigs = [h.get("measure_sig") for h in data if h.get("measure_sig")]
+    if len(sigs) >= 2:
+        return len(set(sigs)) >= 2
+    tbls = [tuple(sorted(h.get("tbl_ids") or [])) for h in data if h.get("tbl_ids")]
+    return len(tbls) >= 2 and len(set(tbls)) >= 2
+
+
+def is_no_requery_recombine(question: str | None, history: list[dict] | None) -> bool:
+    """새로 조회하지 않고 이전 답변의 서로 다른 통계를 하나의 표로 재조합해 달라는 요청인지 (COMPUTE·REPHRASE 미지원)"""
+    from backend.agent.conversation.rules import MERGE_RE, SUM_RE
+    q = question or ""
+    if not (NO_REQUERY_RE.search(q) or _REUSE_ONLY_RE.search(q)):
+        return False
+    if SUM_RE.search(q) or not has_different_measures(history):
+        return False
+    return bool(MERGE_RE.search(q) or _TABLE_MAKE_RE.search(q) or _FORMAT_SPEC_RE.search(q) or _MULTI_REF_RE.search(q))
 
 
 def is_deterministic(errs: list[str]) -> bool:
@@ -187,6 +287,8 @@ def validate(plan: TurnPlan, residual: list[str], last_ok: dict | None, question
     errs = []
     if plan.action not in ACTIONS:
         return ["BAD_ACTION"]
+    if plan.action in ("COMPUTE", "REPHRASE", "NEW") and is_no_requery_recombine(question, history):
+        return ["NO_REQUERY_MERGE"]
     if plan.action in ("COMPUTE", "REPHRASE"):
         return _ref_validate(plan, history, question)          # [CHANGED KOS-69] 이전: return _ref_validate(plan, history)
     for slot, ch in plan.changed_slots.items():
@@ -215,6 +317,12 @@ def validate(plan: TurnPlan, residual: list[str], last_ok: dict | None, question
             errs.append("UNEXPLAINED_TOKEN")
         if not plan.changed_slots:
             errs.append("NO_CHANGE")
+    if plan.action == "NEW" and plan.completed_question:
+        cleaned = strip_directives(plan.completed_question)
+        if cleaned != plan.completed_question:
+            plan.completed_question = cleaned or None
+            if not cleaned:
+                errs.append("EMPTY_COMPLETED_QUESTION")
     if plan.action == "NEW" and exclusions and plan.by == "hcx" and not plan.answers_pending:
         errs += exclusion_not_applied(plan.completed_question, exclusions)   # 모델이 만든 완성 질문은 제외를 반영해야 한다
     if plan.action == "RECHART":

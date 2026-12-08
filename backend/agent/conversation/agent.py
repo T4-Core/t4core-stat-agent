@@ -17,7 +17,7 @@ from backend.agent.conversation.state import promotable, turn_state_from
 from backend.agent.conversation.store import (ContextStore, RedisStore, Snapshot, StoreError, _size, body_hash, get_store,
                                               history_limit, history_max_bytes, reference_enabled, state_max)
 from backend.agent.conversation.validate import (_MESSAGES, exclusion_not_applied, explain_codes, is_deterministic,
-                                                 unexplained, validate)
+                                                 is_no_requery_recombine, unexplained, validate, wants_no_chart)
 from backend.schemas.chat import ChatResponse
 from backend.schemas.conversation import (ChartRequestNorm, ClarifyInfo, ConversationChatRequest, ConversationInfo,
                                           RefSpec, SlotChange, TurnPlan)
@@ -214,7 +214,17 @@ def _route(ctx: actions.Ctx):
         _need_pending(ctx, "slot")
         return actions.continue_slot(ctx, b.selections), None
 
+    if wants_no_chart(q):
+        ctx.draw_override = False
+
     if ctx.history and reference_enabled():
+        if is_no_requery_recombine(q, ctx.history):
+            plan = TurnPlan(
+                action="CLARIFY", by="rule", rule="R5", reason="재조회 없는 이종 통계 병합 미지원",
+                clarify=ClarifyInfo(kind="choice", question=explain_codes(["NO_REQUERY_MERGE"]),
+                                    reason="NO_REQUERY_MERGE"),
+            )
+            return actions.clarify(ctx, plan, q), None
         # [NEW] 이력 병합(R5) — R7 의 `정리해` 보다 먼저 본다 ("다 합쳐서 정리해줘")
         mplan, _, mres = rules.classify_merge(q, ctx.last_ok, ctx.history)
         if mplan is not None:

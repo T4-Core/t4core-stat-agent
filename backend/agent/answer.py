@@ -1,5 +1,5 @@
 """
-답변 — Record 목록 → HCX 답변 + 차트 + 출처 (HCX 1회)
+답변 — Record 목록 → HCX 답변 + 차트 + 출처 (본문 형식 오류 시 한 번 더 작성)
 
   answer_from_records(question, records, notes, titles, ...)   POST /api/v1/agent/answer · /chat 의 마지막 단계
   verify_numbers(answer, context)                              답변 숫자 중 [자료]에 없는 것 (계산값일 수 있음)
@@ -8,6 +8,7 @@ import math
 import re
 
 from backend.agent import switches
+from backend.agent.answer_compose.placeholder import format_problems
 from backend.agent.prompts import ANSWER_SCHEMA, ANSWER_SYS
 from backend.core.llm import chat
 
@@ -111,11 +112,22 @@ def answer_from_records(question, records, notes=None, titles=None, max_rows=40,
     if extra_context:
         context = f"{context}\n\n{extra_context}"
     # [NEW 12-01] 대화 모델 · 프롬프트는 backend/agent/switches.py (USE_HCX · USE_HCX_PROMPT)
-    out = chat([{"role": "system", "content": switches.prompt("ANSWER_SYS", ANSWER_SYS)},
+    messages = [{"role": "system", "content": switches.prompt("ANSWER_SYS", ANSWER_SYS)},
                 {"role": "user", "content": f"[질문]\n{question}\n\n[검색어]\n{' / '.join(queries or [question])}"
-                                            f"\n\n[자료]\n{context}"}],
-               schema=ANSWER_SCHEMA, max_tokens=1200, model=switches.chat_model())
-    ans = out.get("answer") or out.get("_raw", "")
+                                            f"\n\n[자료]\n{context}"}]
+    options = {"schema": ANSWER_SCHEMA, "max_tokens": 1200, "model": switches.chat_model()}
+    out = chat(messages, **options)
+    ans = out.get("answer") or out.get("_raw") or ""
+    if problems := format_problems(ans):
+        try:
+            out = chat([*messages, {"role": "assistant", "content": ans},
+                        {"role": "user", "content": "\n".join(problems) + "\n같은 자료에 근거해 답변을 다시 작성한다."}], **options)
+        except Exception:  # noqa: BLE001  (형식을 고치지 못해도 자료는 전달한다)
+            out = {}
+        ans = out.get("answer") or out.get("_raw") or ""
+        if not ans.strip() or format_problems(ans):
+            ans = "답변을 문장으로 정리하지 못했습니다. 함께 제공된 자료를 확인해 주세요."
+            out = {"insufficient": True}
     used = [u for u in (out.get("used_ids") or []) if u in by_id] or [ctx[0]["id"]]
     chart_id = out.get("chart_id") if out.get("chart_id") in by_id else used[0]
     cond_ok = any(not notes.get(r["id"]) and (r.get("table") or {}).get("rows") for r in ctx)

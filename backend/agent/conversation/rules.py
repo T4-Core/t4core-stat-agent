@@ -131,9 +131,15 @@ def parse(question: str) -> Parsed:
             taken[i] = True
         surfaces.append(Surface(slot, value, q[s:e], s, e, _mark_after(q, e)))
 
-    chart = normalize(q)
+    from backend.agent.conversation.validate import DIRECTIVE_RES, NO_CHART_RE
+    for rx in DIRECTIVE_RES:
+        for m in rx.finditer(q):
+            for i in range(m.start(), m.end()):
+                taken[i] = True
+    chart_text = NO_CHART_RE.sub(lambda m: " " * (m.end() - m.start()), q)
+    chart = normalize(chart_text)
     if chart:
-        for m in chart_spans_re().finditer(q):
+        for m in chart_spans_re().finditer(chart_text):
             for i in range(m.start(), m.end()):
                 taken[i] = True
     for m in YEAR_RE.finditer(q):

@@ -23,6 +23,7 @@
 import re
 from typing import Any, get_args
 
+from backend.agent.answer_compose.placeholder import format_problems
 from backend.schemas.chart import ChartType, Measure
 from backend.schemas.query import Intent
 
@@ -206,7 +207,10 @@ def _m6in(r: _R, raw):
 
 
 def _m6out(r: _R, raw):
-    r.nonempty(("answer",), raw.get("answer"), "answer")
+    answer = raw.get("answer")
+    r.nonempty(("answer",), answer, "answer")
+    for problem in format_problems(answer or ""):
+        r.add(("answer",), "format", problem)
     r.refs(("used_step_ids",), raw.get("used_step_ids"), "step_ids", "used_step_ids")
     for i, t in enumerate(raw.get("tables") or []):
         loc = ("tables", i)
