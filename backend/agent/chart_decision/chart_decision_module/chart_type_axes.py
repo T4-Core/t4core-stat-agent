@@ -1,6 +1,7 @@
 """③-1 요청한 나눔 (고도화 2단계) — 표의 여러 값 열 중 질문이 나눠 달라고 한 것만 범주·계열로 쓴다 (규칙)
 
   requested_axes(sub_filter, filters)  → 질문이 요청한 나눔 (비교축 · 성별 2개 이상 · 지역 여러 곳)
+  multi_item_slots(sub_filter, filters) → [NEW 12-08] 항목이 2개 이상인 슬롯 (국적 · 대상 · 조건 …) — 그 슬롯으로 거른 열도 요청한 나눔
   column_axis(col, values)             → 열이 어떤 축인지 (지역 · 연령 · 성별 · 그 밖이면 열 이름)
   classify_dims(dims, …)               → 열마다 requested(요청한 나눔) / range(범위 구성 요소) / extra(그 밖)
 
@@ -11,8 +12,8 @@
 """
 import re
 
-from .chart_type_rules import (AGE_TARGET_WORDS, AXIS_COLUMN_HINTS, AXIS_WORDS, CATEGORY_INTENTS, REGION_SUFFIXES,
-                               SEX_WORDS, TOTAL_WORDS)
+from .chart_type_rules import (AGE_TARGET_WORDS, AXIS_COLUMN_HINTS, AXIS_WORDS, CATEGORY_INTENTS, ITEM_SPLIT_SLOTS,
+                               REGION_SUFFIXES, SEX_WORDS, TOTAL_WORDS)
 
 TIME = "시점"
 _AGE_VALUE = re.compile(r"\d+\s*(세|살)|세\s*이상|세이상")
@@ -53,6 +54,23 @@ def requested_axes(sub_filter, filters):
     return axes
 
 
+def _clean(v):
+    """'중국(한국계)' → '중국' (모듈 2 View 필터링과 같은 정리: 괄호 · 공백을 지운다)"""
+    return re.sub(r"\s+", "", re.sub(r"\(.*?\)", "", str(v)))
+
+
+def multi_item_slots(sub_filter, filters):
+    """[NEW 12-08] 항목이 2개 이상인 슬롯 (ITEM_SPLIT_SLOTS 순서). 총계 말(계 · 전국 …)은 세지 않는다.
+    '서울·경기·경남 … 중국·베트남·태국·미국·우즈베키스탄 국적' → ['지역', '국적'].
+    그 슬롯 값으로 거른 열(View 필터링의 slot_cols → dim 의 name)은 질문이 나눠 달라고 한 것으로 본다 (classify_dims)"""
+    out = []
+    for key in ITEM_SPLIT_SLOTS:
+        items = {_clean(v) for v in _pick(sub_filter, filters, key) if not isinstance(v, dict)} - {""}
+        if len(items - set(TOTAL_WORDS)) >= 2:
+            out.append(key)
+    return out
+
+
 def age_is_range(sub_filter, filters):
     """연령이 '나눔'이 아니라 '범위'로 요청됐는가 (연령 슬롯이 있거나 대상이 연령을 뜻하는 말)"""
     return bool(_pick(sub_filter, filters, "연령")) or any(
@@ -78,14 +96,18 @@ def column_axis(col, values):
 def classify_dims(dims, sub_filter, filters, intents=None, n_points=None):
     """dims(값이 2개 이상인 열 목록: {"name", "col", "values", "n"}) → (요청한 나눔 dims, 뺀 dims, 메모 문장, 요청한 축)
     요청한 나눔 dims 는 질문이 요청한 순서로 정렬하고 각 dim 에 "axis" 를 붙인다. 뺀 dims 에는 "kind"(range · extra)
-    n_points: [NEW 11-27] 시점 수. 하나뿐이고 나눌 기준이 연령 범위의 구성 요소뿐이면 구간별로 그린다 (아래)"""
+    n_points: [NEW 11-27] 시점 수. 하나뿐이고 나눌 기준이 연령 범위의 구성 요소뿐이면 구간별로 그린다 (아래)
+    [NEW 12-08] 항목이 2개 이상인 슬롯(multi_item_slots)으로 거른 열도 요청한 나눔이다. name 은 그 열을 거른 슬롯 이름
+      (chart_type_profiler 가 View 필터링의 slot_cols 로 붙인다). 이전: 국적 5개를 물어도 '요청하지 않은 나눔' 으로 빠졌다"""
     req = requested_axes(sub_filter, filters)
+    multi = multi_item_slots(sub_filter, filters)
     age_range = age_is_range(sub_filter, filters) and "연령" not in req
     kept, dropped, notes = [], [], []
     for d in dims:
         axis = column_axis(d["col"], d["values"])
         d = {**d, "axis": axis}
-        if axis in req or any(a not in AXIS_COLUMN_HINTS and a != TIME and a in str(d["col"]) for a in req):
+        if axis in req or any(a not in AXIS_COLUMN_HINTS and a != TIME and a in str(d["col"]) for a in req) \
+                or d.get("name") in multi:
             kept.append(d)
         elif axis == "연령" and age_range:
             dropped.append({**d, "kind": "range"})
@@ -110,6 +132,8 @@ def classify_dims(dims, sub_filter, filters, intents=None, n_points=None):
             dropped = [d for d in dropped if d is not ranges[0]]
             notes.append(f"'{kept[0]['col']}' {kept[0]['n']}구간은 요청한 연령 범위의 구성 요소 — 시점이 하나라 구간별로 그림 (합계는 답변)")
 
+    # [NEW 12-08] 슬롯 항목으로 남긴 나눔도 요청한 축 목록에 적는다 (profile.requested_axes — 기록용. 정렬은 이전처럼 뒤에)
+    req += [d["name"] for d in kept if d.get("name") in multi and d["axis"] not in req and d["name"] not in req]
     order = {a: i for i, a in enumerate(req)}
     kept.sort(key=lambda d: order.get(d["axis"], len(order)))
     for d in dropped:

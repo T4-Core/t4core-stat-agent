@@ -30,7 +30,7 @@ from backend.agent.chart_calculate.display import format_value
 from backend.agent.chart_calculate.planner import AnswerDecision, Decision, make_plan
 from backend.agent.chart_calculate.stage2 import run_stage2, split_stage2
 from backend.agent.chart_calculate.specs import requirements_for
-from backend.schemas.chart import (CalcResult, ChartContent, ChartPlan, ChartValidation, CheckResult, Display,
+from backend.schemas.chart import (CalcResult, ChartContent, ChartPlan, ChartRequest, ChartValidation, CheckResult, Display,
                                    Module3Output, Module3Request, Plan)
 
 PLAN_PRESENT = "plan_present"     # [명세 외] 계획을 세우지 못한 차트를 validation 에 남길 때 쓰는 검증 코드
@@ -131,6 +131,16 @@ def _requirements_of(p: Plan, asked: dict) -> list[str] | None:
     return [r for r in c.requirements if r == "min_categories_2"]
 
 
+def requested_types(c: ChartRequest | None) -> set[str]:
+    """[NEW 12-08] 사용자가 이 차트에 이름으로 요청한 차트 유형 (모듈 2 가 해석한 ChartRequest.request 의 지원 코드).
+    어느 질문의 것인지 몰라 적용하지 않은 요청(ambiguous_scope)은 빈 집합. 이 유형을 시도할 때는 specs.WAIVED_IF_REQUESTED 를 보지 않는다
+    (요청한 도넛은 조각 이름이 '서울특별시 · 중국' 이어도 그린다). 멀티턴의 차트 바꾸기도 모듈 2 를 다시 거쳐 같은 값이 온다"""
+    req = c.request if c is not None else None
+    if req is None or not req.stage.applied:
+        return set()
+    return {n.code for n in req.preferred if n.supported and n.code}
+
+
 def build_charts_node(state: Module3State) -> dict:
     request, dt, plan, displays = state["request"], state["decide"], state["chart_plan"], state["displays"]
     asked = {c.chart_id: c for c in request.charts}
@@ -138,13 +148,14 @@ def build_charts_node(state: Module3State) -> dict:
     for p in plan.plans:
         attempts: list = []
         reqs = _requirements_of(p, asked)
-        content, validation[p.chart_id] = build_chart(p, request.records, reqs, displays, attempts, chart_calcs)
+        wanted = requested_types(asked.get(p.chart_id))
+        content, validation[p.chart_id] = build_chart(p, request.records, reqs, displays, attempts, chart_calcs, requested=wanted)
         if content is not None:
             # [NEW 11-28] 비중 차트면 그 비중을 계산한 원래 수치 차트(c1-v)를 앞에 (수치 → 비중 순서로 보여 준다)
             if p.measure == "share" and (src := source_chart(p, request.records, displays)) is not None:
                 contents.append(src)
             contents.append(content)
-        traces[p.chart_id] = ChartTrace(plan=p, requirements=requirements_for(p.chart_type, reqs),
+        traces[p.chart_id] = ChartTrace(plan=p, requirements=requirements_for(p.chart_type, reqs, p.chart_type in wanted),
                                         attempts=[ChartAttempt(content=c, check=k) for c, k in attempts],
                                         validation=validation[p.chart_id])
     # 모듈 2 가 요청했는데 계획을 세우지 못한 차트도 validation 에 실패로 남긴다.

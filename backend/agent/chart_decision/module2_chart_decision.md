@@ -438,7 +438,7 @@ flowchart TD
 flowchart TD
     T[거른 표] --> D["값이 여러 개인 열 찾기"]
     D --> K{"열 분류"}
-    K -->|"질문이 요청한 나눔<br/>(비교축 · 성별 2개 · 지역 여러 곳)"| RQ[requested → 범주·계열 후보]
+    K -->|"질문이 요청한 나눔<br/>(비교축 · 성별 2개 · 지역 여러 곳<br/>· 항목이 2개 이상인 슬롯)"| RQ[requested → 범주·계열 후보]
     K -->|"범위의 구성 요소<br/>(고령자의 65~69세, 70~74세 …)"| RG["range → 제외 (합계로 봄)"]
     K -->|요청하지 않은 열| EX["extra → 제외 + 메모"]
     RQ --> CA{"시점을 요청했거나<br/>다른 나눔이 없음?"}
@@ -511,7 +511,7 @@ flowchart TD
 `log` 예 (출생아수 추이):
 ```text
 line     남음  시점 10개, 점 10개 · 점수 3 (범주 = 시점 10개)
-bar      남음  범주 10개 (20개 이하 필요) · 점수 1 (기본)
+bar      남음  범주 10개 · 점수 1 (기본)
 map      소거  요청할 때만 고르는 차트
 combo    소거  two_series_required: 계열 1개 (정확히 2개 필요)
 pyramid  소거  two_series_required … / category_axis_required …
@@ -528,19 +528,21 @@ flowchart LR
 | 차트 | requirements (데이터가 지켜야 할 조건) |
 | --- | --- |
 | line · area | `time_axis_required`, `min_points_3` |
-| bar | `max_categories_20`, `min_categories_2` |
+| bar | `min_categories_2` |
 | stacked_bar · treemap | `non_negative`, `parts_sum_to_total`, `min_categories_2` |
-| pie · donut | `non_negative`, `parts_sum_to_total`, `max_categories_5`, `min_categories_2` |
+| pie · donut | `non_negative`, `parts_sum_to_total`, `min_categories_2` |
 | pyramid | `two_series_required`, `non_negative`, `category_axis_required` |
 | combo | `time_axis_required`, `two_series_required`, `min_points_3` |
 | map | `region_dimension_required` |
 | heatmap | `two_dimensions_required` |
-| radar | `min_categories_3`, `max_categories_8` |
+| radar | `min_categories_3` |
 | scatter | `two_measures_required`, `min_points_5` |
 | bubble | `three_measures_required` |
 | dumbbell | `two_points_per_category` |
 
 - 모듈 2는 ④에서 이 조건으로 후보를 걸렀고, 모듈 3은 실제 계산 결과로 **다시 검사**한다. 실패하면 `fallback_charts`를 차례로 내려가고, 끝까지 실패하면 표만 보여 준다.
+- [CHANGED 12-08] 최대 개수 조건(`max_categories_N`)을 모두 없앴다 — 막대 20개 · 원 5조각 · 레이더 8개를 넘어도 그린다 (최소 개수만 남김).
+  대신 모듈 3은 원 · 도넛의 조각 이름이 나눔 둘 이상을 합친 것('서울 · 중국')이면 실패시켜 묶음 막대로 보낸다 (`single_split`, 모듈 3 기본 조건). 사용자가 원 · 도넛을 요청했으면 이 조건은 보지 않는다.
 
 ### ⑥ reason — 마무리 (이유 · 경고 · 겹쳐 그리기 · 검증)
 
@@ -558,9 +560,9 @@ flowchart TD
 **① 관계 차트 조건** ([NEW 11-25] 먼저 본다 · 모두 만족해야 함)
 
 1. 사용자가 산점도 · 버블 · 레이더를 요청함 (모든 차트의 요청 1순위가 같음)
-2. 차트 수: 산점도 2 · 버블 3 · 레이더 3~8, 모두 차트가 있음
+2. 차트 수: 산점도 2 · 버블 3 · 레이더 3개 이상 ([CHANGED 12-08] 이전 3~8), 모두 차트가 있음
 3. measure가 같고, 시점이 하나로 같고, 범주 축이 같음 (시점 축은 아님 · 범주 개수는 달라도 됨 — 모듈 5가 범주 이름으로 짝지음)
-4. 모두 계열 1개 · 범주 수 산점도 5개 이상 · 버블 3개 이상 · 레이더 8개 이하 · 레이더는 단위가 모두 같음
+4. 모두 계열 1개 · 범주 수 산점도 5개 이상 · 버블 3개 이상 · 레이더 1개 이상 ([CHANGED 12-08] 이전 8개 이하) · 레이더는 단위가 모두 같음
 
 **② 같은 x축 겹치기 조건** (모두 만족해야 함. [CHANGED 11-25] 2개 → 2개 이상)
 

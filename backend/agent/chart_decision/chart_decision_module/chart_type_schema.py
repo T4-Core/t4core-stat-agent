@@ -28,7 +28,7 @@ class ChartOut(BaseModel):
 
 
 class OverlayOut(BaseModel):
-    # [CHANGED 11-25 5단계] 차트 2개만 → 2개 이상 (lines · bars 는 N개, combo · scatter 는 2개, bubble 은 3개, radar 는 3~8개).
+    # [CHANGED 11-25 5단계] 차트 2개만 → 2개 이상 (lines · bars 는 N개, combo · scatter 는 2개, bubble 은 3개, radar 는 3개 이상 — [CHANGED 12-08] 이전 3~8개).
     #   mode 에 scatter · bubble · radar (사용자가 요청한 관계 차트), axes 값에 x · size 추가. 기존 2개짜리 표시는 그대로 맞다
     overlay_id: str = Field(..., examples=["c1+c2", "c1+c2+c3"])
     charts: list[str] = Field(..., min_length=2, description="합쳐 그릴 차트의 chart_id (하위질문 순서)")
