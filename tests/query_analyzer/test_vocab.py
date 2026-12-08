@@ -344,3 +344,57 @@ def test_relaxed_slot_prompt(monkeypatch):
     assert slots.RELAX_SYS not in slots.build_slot_messages("서울 인구", __import__("datetime").date(2026, 12, 1))[0][0]["content"]
     monkeypatch.setattr(S, "get_settings", lambda: S.Settings(slot_prompt_mode="relaxed"))
     assert slots.RELAX_SYS in slots.build_slot_messages("서울 인구", __import__("datetime").date(2026, 12, 1))[0][0]["content"]
+
+
+# ── 5) 하위 질문: 어휘 정리 뒤 다시 거르기 · 시점 규칙 뒤 문장 맞추기 ───────────────
+def _state_subs(q, raw, subs, sub_q, rewritten, intents=("값 조회",)):
+    return {"bundle": {"original": q, "rewritten": rewritten, "intent": intents[0], "sub_questions": list(sub_q)},
+            "raw_slots": raw, "sub_slots": list(subs), "intents": list(intents),
+            "sub_intents": [intents[0]] * len(subs), "hcx_ok": True, "hcx_error": "", "thresholds": []}
+
+
+def _analyze_state(q, state, idx, tmp_path, **over):
+    from backend.rag.query_analyzer.analyze import analyze
+    o = {"csv_scope": "all", "clarify_mode": "soft", "base_year_mode": "fixed", "base_year": 2025,
+         "vocab_path": str(tmp_path / "no_vocab.json"), **over}
+    return analyze(q, previous={"state": state}, idx=idx, overrides=o)
+
+
+def test_sub_emptied_by_vocab_is_dropped(idx, tmp_path):
+    """어휘 정리가 하위 질문의 지표('재혼율')를 다 지우면 그 하위 질문을 뺌 — 예전엔 '2023년 서울' 만 남은 단위가 검색됐음"""
+    q = "2023년 서울 혼인 건수"
+    raw = {"시점": ["2023년"], "지역": ["서울"], "지표": ["혼인건수", "재혼율"]}
+    subs = [{"시점": ["2023년"], "지역": ["서울"], "지표": ["혼인건수"]},
+            {"시점": ["2023년"], "지역": ["서울"], "지표": ["재혼율"]}]
+    st = _state_subs(q, raw, subs, ["2023년 서울 혼인건수", "2023년 서울 재혼율"], "2023년 서울 혼인건수 재혼율")
+    a = _analyze_state(q, st, idx, tmp_path)
+    assert a["status"] == "ok"
+    sq = a["view_bundle"]["sub_questions"] or []
+    assert not any(t.strip() in ("2023년 서울", "서울") for t in sq)
+    assert all(len(a["state"][k]) == len(a["state"]["sub_slots"]) for k in ("sub_intents",))
+    assert any(n.startswith("[어휘 정리 뒤]") for n in a["notes"])
+
+
+def test_time_rule_rewrites_sub_sentences(idx, tmp_path):
+    """시점 규칙('추이' → 최근 N년)이 하위 슬롯 시점을 바꾸면 하위 문장도 같은 시점으로 — 예전엔 HCX 추정 '2025년' 이 문장에 남았음"""
+    q = "서울과 세종 혼인건수 추이"
+    raw = {"시점": ["2025년"], "지역": ["서울", "세종"], "지표": ["혼인건수"]}
+    subs = [{"시점": ["2025년"], "지역": ["서울"], "지표": ["혼인건수"]},
+            {"시점": ["2025년"], "지역": ["세종"], "지표": ["혼인건수"]}]
+    st = _state_subs(q, raw, subs, ["2025년 서울 혼인건수 추이", "2025년 세종 혼인건수 추이"],
+                     "2025년 서울 세종 혼인건수 추이", intents=("추이",))
+    a = _analyze_state(q, st, idx, tmp_path)
+    b = a["state"]["bundle"]
+    years = a["state"]["sub_slots"][0]["시점"]
+    assert len(years) > 1                                   # 규칙이 시점을 바꿨음
+    span = f"{years[0][:4]}~{years[-1][:4]}년"
+    assert all(t.startswith(span) for t in b["sub_questions"]), b["sub_questions"]
+    assert b["rewritten"].startswith(span)
+
+
+def test_time_rule_keeps_original_when_rewrite_fell_back(idx, tmp_path):
+    """재작성이 원문 그대로(코드 추출 대체)면 본 문장은 두고 — 검색 문장 단계가 원문 여부로 슬롯 문장을 고름"""
+    q = "서울 혼인건수 추이"
+    st = _state_subs(q, {"지역": ["서울"], "지표": ["혼인건수"]}, [], [], q, intents=("추이",))
+    a = _analyze_state(q, st, idx, tmp_path)
+    assert a["state"]["bundle"]["rewritten"] == q

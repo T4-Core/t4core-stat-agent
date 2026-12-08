@@ -89,6 +89,12 @@ def _cut_note(names, n):
     return f" (최대 {n}개라 빠짐: {names[n:]})" if len(names) > n else ""
 
 
+def _sub_label(ss):
+    """잘린 재작성 하위 질문의 대상·지표 표기"""
+    vals = list(dict.fromkeys(str(v) for k in ("대상", "지표") for v in (ss.get(k) or []) if str(v).strip()))
+    return " ".join(vals) or _text(ss, "") or "?"
+
+
 def decompose(grounded, raw_slots, sub_slots, intents, sub_intents, lex, s):
     intent = (intents or [None])[0]
     n = s.max_sub_queries
@@ -97,11 +103,13 @@ def decompose(grounded, raw_slots, sub_slots, intents, sub_intents, lex, s):
         for i, ss in enumerate(sub_slots[:n], 1):
             g, _ = ground_slots(ss, lex)
             tv = [v for v in target_values(g) if not _numeric(v["raw"])]
+            si = sub_intents[i - 1] if sub_intents and i - 1 < len(sub_intents) else None
             out.append({"id": f"S{i}", "text": _text(ss, " ".join(v["value"] for v in tv) or " ".join(ss.get("지표") or []),
                                                      ungrounded_regions(g)),
-                        "slots": ss, "intent": (sub_intents or [None] * len(sub_slots))[i - 1] or intent,
+                        "slots": ss, "intent": si or intent,
                         "reason": "재작성 모듈 하위 질문", "candidate_tables": sorted({t for v in tv for t in v["tables"]})[:20]})
-        cut = f" (최대 {n}개라 {len(sub_slots) - n}개 빠짐)" if len(sub_slots) > n else ""
+        dropped = [_sub_label(ss) for ss in sub_slots[n:]]
+        cut = f" (최대 {n}개라 {len(dropped)}개 빠짐: {dropped})" if dropped else ""
         return out, f"재작성 모듈이 하위 질문 {len(sub_slots)}개로 나눔{cut}"
     cs = concepts(grounded)
     if len(cs) < 2:

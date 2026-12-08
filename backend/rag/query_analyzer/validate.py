@@ -524,6 +524,20 @@ def _slots_from_code(rule_found):
     return s
 
 
+def add_relative_years(ss, pairs, tag=""):
+    """질문 연도 기준으로 푼 'N년 전'·'전년' (extract.relative_pairs) → 기준 연도를 가진 하위 질문에 푼 연도도 넣음.
+    '부산 2024년 외국인 주민 수와 전입자 수, 각각 전년 대비 증감률' 의 하위 질문이 2024년만 갖고 있으면 증감률을 못 냄"""
+    log, years = [], list(ss.get("시점") or [])
+    for base, derived in pairs:
+        b, d = f"{base}년", f"{derived}년"
+        if b in years and d not in years:
+            years.append(d)
+            log.append(f"{tag}시점 채움(질문 연도 기준 상대 시점 {b} → {d})")
+    if log:
+        ss = {**ss, "시점": sorted(years)}
+    return ss, log
+
+
 # ---- 4) HCX 결과 하나 검증 ----
 def validate_slots(r):
     """r = call_slots() 결과. 반환: {"slots", "sub_slots", "log"}"""
@@ -563,6 +577,8 @@ def validate_slots(r):
             ss["시점"] = list(one_time); log.append(f"(하위 {i}) 시점 채움(질문 전체 시점 하나): {one_time}")
         t = f"(하위 {i}) "
         ss, d = restore_spans(ss, spans, found.get("시점", []), t)
+        log += d
+        ss, d = add_relative_years(ss, r.get("time_pairs") or [], t)
         log += d
         for fn in (lambda x: fix_change_intent(x, q, spans, False), lambda x: drop_unasked_qualifier(x, q, t),
                    lambda x: drop_number_conditions(x, t), lambda x: fix_share(x, q, den, part, False) if den else (x, [])):

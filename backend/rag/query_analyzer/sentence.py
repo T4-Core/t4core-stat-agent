@@ -40,11 +40,15 @@ def _ranges(nums):
 
 def format_time(values):
     """시점 목록 → 문장 조각. 연속 연도는 '2020~2024년', 떨어진 연도는 '2019년, 2023년'
-    같은 해의 연속 월은 '2024년 7~9월'. 연도만 있는 값과 월 값이 섞이면 각각 만든 뒤 이어 붙임"""
-    years, months = [], {}
+    같은 해의 연속 월은 '2024년 7~9월'. 연도만 있는 값과 월 값이 섞이면 각각 만든 뒤 이어 붙임
+    그 밖의 표기('2024년 1분기' 등)는 버리지 않고 그대로 뒤에 붙임 — 지금은 검증이 연도·월로만 남기지만, 다른 경로로
+    들어온 시점이 문장에서 소리 없이 빠지지 않게"""
+    years, months, other = [], {}, []
     for v in values:
-        m = re.fullmatch(r"(\d{4})년(?: (\d{1,2})월)?", v)
+        m = re.fullmatch(r"(\d{4})년(?: (\d{1,2})월)?", str(v).strip())
         if not m:
+            if str(v).strip():
+                other.append(str(v).strip())
             continue
         if m.group(2):
             months.setdefault(int(m.group(1)), []).append(int(m.group(2)))
@@ -53,7 +57,7 @@ def format_time(values):
     parts = [f"{a}년" if a == b else f"{a}~{b}년" for a, b in _ranges(years)]
     for y in sorted(months):
         parts += [f"{y}년 {a}월" if a == b else f"{y}년 {a}~{b}월" for a, b in _ranges(months[y])]
-    return ", ".join(parts)
+    return ", ".join(parts + list(dict.fromkeys(other)))
 
 
 def _ns(s):

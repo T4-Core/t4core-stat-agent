@@ -44,6 +44,7 @@ class QAState(QAInput, QAResult, total=False):
     role_views: list
     role_links: list                    # RoleLink[] — split_roles_linked (모듈 3 · 6 에 그대로 넘김)
     role_unit_ids: list                 # 질문에서 뺀 역할 단위의 id (role_links.unit_id 짝)
+    rate_support_ids: dict[str, str]    # 대표 View ID → 같은 단위에서 함께 보존할 분모 View ID
     out2: dict
     plan: dict
     # 어댑터 · 모듈 3

@@ -14,7 +14,11 @@ from backend.agent.conversation.compose import compose_question, verify
 from backend.agent.conversation.pipeline import run_turn_pipeline
 from backend.agent.conversation.plan_llm import compose_llm
 from backend.agent.conversation.state import refilter_state
-from backend.agent.conversation.validate import check_pending_change, explain_codes
+from backend.agent.conversation.validate import (
+    check_pending_change,
+    explain_codes,
+    strip_directives,
+)
 from backend.schemas.conversation import ClarifyInfo, TurnPlan
 
 
@@ -46,12 +50,14 @@ class Ctx:
     latest_response: dict | None = None
     history: list = field(default_factory=list)       # 최근 성공 턴 요약 (KOS-66, TurnDigest dict)
     classify_llm_calls: int | None = None             # [NEW] 판별이 끝난 시점의 budget.used — 실행 단계 compose_llm 과 구분
+    draw_override: bool | None = None                 # 이번 턴에 차트 그리기를 끄라는 지시('그래프 빼줘'·'차트 없이') 반영
 
     def opts(self):
         b = self.body
+        draw = b.draw if self.draw_override is None else self.draw_override
         return {"today": b.today, "top_k": b.top_k, "n_views": b.n_views, "max_rows": b.max_rows,
                 "auto_select": b.auto_select, "overrides": b.overrides or None, "answer_mode": b.answer_mode,
-                "draw": b.draw}
+                "draw": draw}
 
 
 def _mods(ctx, cap, extra=None):
@@ -94,7 +100,8 @@ def clarify(ctx: Ctx, plan: TurnPlan, question: str, choices: dict | None = None
 def new(ctx: Ctx, plan: TurnPlan, question: str, completed: str | None = None, *, note=None,
         analysis_state: dict | None = None) -> TurnResult:
     rec, cap = restore.Recorder(), Capture()
-    completed = completed or question
+    raw_completed = completed or question
+    completed = strip_directives(raw_completed) or raw_completed
     out = run_turn_pipeline(completed, **ctx.opts(), search_fn=rec, mods=_mods(ctx, cap), analysis_state=analysis_state,
                             query_id=uuid.uuid4().hex[:8])
     pend = pending_from(out, plan, question, completed, (ctx.last_ok or {}).get("turn_no", 0), rec.calls)

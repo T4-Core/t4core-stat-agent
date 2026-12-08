@@ -16,6 +16,7 @@
 """
 import re
 from dataclasses import dataclass, field
+from itertools import pairwise
 
 from backend.agent.answer_compose.facts import Facts, has_value, is_list, key_label, key_text, points
 from backend.schemas.answer import Caveat
@@ -33,6 +34,17 @@ _LABEL_THEN_PERCENT = re.compile(r"\{[^{}]*\.(?:key|rank|dir)\}\s*%")      # '{a
 # [CHANGED 11-24] 이전: 숫자 바로 뒤의 단위만 읽었다 → '934만 명' 은 단위를 못 읽어 '{a1}명' 이 '934만 명명' 이 됐다 (골든셋)
 _VALUE_WITH_UNIT = re.compile(r"^-?[\d,]+(?:\.\d+)?(?:\s?([만억조]))?\s?([^\d\s,.\-]{1,3})$")
 _NEUTRAL = re.compile(r"(?:증가|감소|상승|하락|증감)(?:율|폭)")   # '증가율은 -2.4%' 처럼 방향을 말하지 않는 낱말
+
+_TABLE_SEPARATOR = re.compile(r"\s*\|?[\s:-]+\|[\s|:-]*")
+_ANSWER_MARKUP = (
+    ("코드 블록", re.compile(r"^[ \t]*(?:`{3,}|~{3,})", re.MULTILINE)),
+    ("제목", re.compile(r"^[ \t]*#{1,6}(?:[ \t]|$)", re.MULTILINE)),
+    ("인용문", re.compile(r"^[ \t]*>(?:[ \t]|$)", re.MULTILINE)),
+    ("가로줄", re.compile(r"^[ \t]*(?:[-*_]{3,}|-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})[ \t]*$", re.MULTILINE)),
+    ("굵은 글씨", re.compile(r"\*\*(?=\S).+?(?<=\S)\*\*|(?<!\w)__(?=\S).+?(?<=\S)__(?!\w)", re.DOTALL)),
+    ("링크·이미지", re.compile(r"!\[[^\]\n]*\]\([^)\n]*\)|\[[^\]\n]+\]\(\s*<?https?://", re.IGNORECASE)),
+    ("HTML", re.compile(r"</?[a-zA-Z][\w:-]*(?:\s+[^<>]*?)?\s*/?>")),
+)
 
 
 @dataclass
@@ -439,6 +451,17 @@ def chart_claim_problems(template: str) -> list[str]:
     return [f"차트·그래프의 유형이나 생성 여부를 서술함 ({words}) — 차트에 대한 말을 쓰지 않고 숫자와 의미만 쓴다"]
 
 
+def format_problems(template: str) -> list[str]:
+    """별도 표가 있는 답변 본문에서 문장 외의 표시 형식을 검사한다."""
+    lines = template.splitlines()
+    table = any(_TABLE_SEPARATOR.fullmatch(line) for line in lines) or any(
+        a.count("|") >= 2 and b.count("|") >= 2 for a, b in pairwise(lines)
+    )
+    kinds = ["표"] if table else []
+    kinds.extend(kind for kind, pattern in _ANSWER_MARKUP if pattern.search(template))
+    return [f"답변 본문에 {', '.join(kinds)} 형식을 사용함 — 일반 문장으로 쓴다"] if kinds else []
+
+
 _SENTENCE_END = re.compile(r"(?<=[.!?。])\s+|\n+")
 _REASON = re.compile(r"하지\s*못|수\s*없|없어|없습니다|않았|불가")
 # [NEW 12-02] 다른 LLM · 다른 모델용 프롬프트의 참고 흐름 (switches.reference_flow):
@@ -481,6 +504,7 @@ def check(template: str, filled: Filled, f: Facts, caveats: list[Caveat]) -> lis
     problems = list(filled.problems)
     if not template.strip():
         return ["답변이 비어 있음"]
+    problems += list(dict.fromkeys(format_problems(template) + format_problems(filled.text)))
     ok_ranks, bad_ranks = _rank_numbers(template, f)
     coverage = coverage_problems(template, f)                 # [NEW 11-18] 뺀 개수('외 N개')의 N 은 자리표시자 밖 숫자로 걸리지 않게 허용 (F15)
     stray = sorted(_numbers(_BRACE.sub("", template)) - allowed_numbers(f, caveats) - (ok_ranks - bad_ranks) - coverage[1])

@@ -343,6 +343,42 @@ def refresh_rewritten(state, raw):
     return {**state, "bundle": b}
 
 
+def prune_state_subs(state, question, raw):
+    """어휘 정리 뒤 하위 질문 다시 거르기 → (state, 내역). 검증 단계의 하위 질문 거르기(subcheck)는 어휘 정리 전이라,
+    정리가 하위 질문의 대상·지표를 다 지우면 '2024년 서울 추이' 처럼 시점·지역만 남은 단위가 검색됐음.
+    하위 슬롯·하위 의도·하위 문장은 같은 번호로 함께 뺌 (셋의 순서가 어긋나지 않게)"""
+    from backend.rag.query_analyzer.subcheck import prune_sub_index
+    subs = state.get("sub_slots") or []
+    if not subs:
+        return state, []
+    keep, _, log = prune_sub_index(question, raw, subs)
+    if len(keep) == len(subs):
+        return state, []
+
+    def pick(xs):
+        xs = list(xs or [])
+        return [xs[i] for i in keep] if len(xs) == len(subs) else xs
+
+    b = dict(state["bundle"])
+    for k in ("sub_questions", "sub_filters"):
+        if b.get(k):
+            b[k] = pick(b[k])
+    return {**state, "bundle": b, "sub_slots": [subs[i] for i in keep],
+            "sub_intents": pick(state.get("sub_intents"))}, log
+
+
+def refresh_time_text(state, raw, rules, old_subs):
+    """시점 규칙이 슬롯 시점을 바꿨으면 재작성 문장·하위 문장도 같은 시점으로 (모듈 2·3 과 하위 검색이 문장을 읽음)
+    재작성이 원문 그대로인 경우(코드 추출 대체)는 본 문장을 두고 하위 문장만 — 검색 문장 단계가 원문 여부로 슬롯 문장을 고름"""
+    if not rules and state.get("sub_slots") == old_subs:
+        return state
+    keep_main = (state["bundle"].get("rewritten") or "").strip() == str(state["bundle"].get("original") or "").strip()
+    new = refresh_rewritten(state, raw)
+    if keep_main or not rules:
+        new["bundle"]["rewritten"] = state["bundle"].get("rewritten")
+    return new
+
+
 def canonical_slots(raw, grounded):
     """접지 결과로 슬롯 문자열 표준화 (View 입력용). 대상·지표는 CSV 이름과 정확·표기 변형으로 맞을 때만 바꿈"""
     out = {k: list(v) for k, v in raw.items()}
@@ -447,6 +483,8 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
             else:
                 notes += [f"[어휘·기록만] [{r['slot']}] '{r['value']}' ({r['verdict']}): {r['why']}"
                           for r in vlog if r["verdict"] != "keep"]
+        state, plog = prune_state_subs(state, question, raw)
+        notes += [f"[어휘 정리 뒤] {m}" for m in plog]
     suggestions = []
     if getattr(s, "vocab_suggest", "off") != "off":
         with tr.step("사전에 없는 낱말의 벡터 후보 (확정은 HCX·사람)", mode=s.vocab_suggest, embedder=s.vocab_suggest_embedder,
@@ -474,7 +512,9 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
     with tr.step("시점 규칙", base_year=s.base_year, trend_years=s.trend_years) as st:
         raw, rules = apply_time_rules(raw, question, state["intents"], s)
         st.output = {"시점": raw.get("시점"), "rules": rules}
-    state = {**state, "raw_slots": raw, "sub_slots": apply_time_rules_subs(state.get("sub_slots"), question, state["intents"], s)}
+    old_subs = state.get("sub_slots")
+    state = {**state, "raw_slots": raw, "sub_slots": apply_time_rules_subs(old_subs, question, state["intents"], s)}
+    state = refresh_time_text(state, raw, rules, old_subs)
 
     with tr.step("동의어 조회 + 슬롯 접지", csv_scope=s.csv_scope, contain_min_len=s.contain_min_len,
                  n_tables=len(idx.table_ids(s.csv_scope))) as st:
@@ -504,6 +544,8 @@ def analyze(question, today=None, *, query_id=None, overrides=None, previous=Non
                  max_sub_queries=s.max_sub_queries) as st:
         subs, reason = decompose(grounded, raw, state["sub_slots"], state["intents"], state["sub_intents"], lex, s)
         st.output = {"reason": reason, "subs": [(x["id"], x["text"]) for x in subs]}
+        if "빠짐" in reason:  # 최대 개수로 잘린 하위 질문은 답변 쪽에서도 보이게
+            notes.append(f"[서브쿼리] {reason}")
 
     with tr.step("검색 문장 + View 입력", mode=s.search_text_mode) as st:
         b = state["bundle"]

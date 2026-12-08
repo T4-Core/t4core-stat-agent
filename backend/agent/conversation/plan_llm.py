@@ -20,16 +20,19 @@ SYSTEM = """너는 통계 질의 대화의 턴 판별기다. 이번 사용자 �
 - NEW: 다른 통계(지표·대상)를 묻거나 이전 질문과 무관하다
   [최근 대화]의 서로 다른 통계(표) 여러 개를 합쳐·같이·한 번에 보여 달라는 요청도 NEW 다. completed_question 에 그 턴들의 통계를 모두 넣고
   공통 조건(시점·지역 등)은 한 번만 쓴다. 이 요청을 REPHRASE·COMPUTE 로 내면 MERGE_AS_REF 오류다 (두 action 은 직전 답변 하나만 다룬다)
+  단, "새로 조회하지 말고"·"재조회 없이"처럼 재조회 없이 이전 답변의 서로 다른 통계를 하나의 표로 재조합해 달라는 요청은 COMPUTE·REPHRASE 로
+  지원하지 않으므로 CLARIFY 로 고르고, 두 통계를 새 질문으로 함께 물어보면 새로 조회해 정리할 수 있다고 짧게 안내한다
 - REFILTER: 측정은 그대로이고 조건(시점·지역·성별·연령·국적·조건)만 바뀐다. op 는 add(도·랑·까지) · replace(만·은) · remove(빼고·제외하고)
   'X 빼고'는 remove [X], 'X 말고 Y'·'X 대신 Y'는 replace [Y] (X 는 값에 넣지 않는다). 현재 조건에 없는 값을 remove 하지 않는다
 - RECHART: 같은 자료로 차트 유형만 바꾼다. chart.target 은 내부 코드(pie·bar·line·stacked_bar·area·scatter 등)
-  메시지에 차트 이름(원·막대·꺾은선·누적 막대 등)이 있을 때만 RECHART 다. '나눠서 보여줘'·'X별로'는 차트 요청이 아니다
+  메시지에 차트 이름(원·막대·꺾은선·누적 막대 등)이 있을 때만 RECHART 다. '나눠서 보여줘'·'X별로'는 차트 요청이 아니다. '그래프 빼줘'·'차트 없이'도 RECHART 가 아니다
 - COMPUTE: 새 자료 없이 방금 답변에 보인 값으로 연산한다. refs.ops 에 growth_rate(증감률)·diff(차이)·extreme_max(더 큰 쪽)·extreme_min(더 작은 쪽),
   refs.count 에 값 개수, '방금 두 값'이면 refs.scope=pair, '둘 중'이면 last, refs.digits 에 요청한 소수점 자릿수
 - REPHRASE: 방금 답변을 형식만 바꿔 다시 쓴다. refs.style 에 one_sentence·no_table·brief·plain
   COMPUTE·REPHRASE 에는 changed_slots·chart 를 쓰지 않는다. 새 시점·지역·성별·지표가 필요하면 위 action 을 쓴다
-- CLARIFY: 위 중 하나로 정할 수 없다. clarify.question 에 물을 문장, kind 는 choice
+- CLARIFY: 위 중 하나로 정할 수 없거나 지원하지 않는 요청이다. clarify.question 에 짧게 안내·질문 문장, kind 는 choice
 NEW도 이전 질문의 후속일 수 있다. NEW이면 completed_question에 독립적으로 분석 가능한 완성 질문을 쓴다.
+completed_question 에는 통계 요청(시점·지역·대상·지표·분류 축)만 적는다. 출력 형식·제어 지시("표로 만들어줘", "표 하나를 만들어줘", "마크다운으로", "CSV로", "그래프는 빼줘", "차트 없이", "새로 조회하지 말고" 등)는 넣지 않는다.
 후속 질문은 생략된 시점·지역·통계 대상을 이전 상태에서 복원하되, 이번에 명시한 조건은 우선한다.
 분류 축 변경(남녀 비율 → 연령별 비율)은 NEW로 새 표를 검색한다. 인구·비율은 유지하고 남녀 구분을 연령 구분으로 교체한다.
 분류 축 추가('성별도 나눠서', '지역별로도')는 NEW다. 기존 분류 축은 유지하고 새 축을 더한 완성 질문을 쓴다.
@@ -191,7 +194,8 @@ def classify_llm(question, last_ok, pending, check, budget: Budget, chat_fn=None
         if is_deterministic(errors):
             break                                                # 같은 입력이면 같은 오류 — 재요청하지 않고 바로 알린다
     if is_deterministic(errors):
-        return TurnPlan(action="CLARIFY", by="fallback", reason=f"제거 불가: {errors}",
+        label = "제거 불가" if all(e.startswith("REMOVE_") for e in errors) else "실행 불가"
+        return TurnPlan(action="CLARIFY", by="fallback", reason=f"{label}: {errors}",
                         clarify=ClarifyInfo(kind="choice", question=explain_codes(errors), reason=",".join(errors))), errors
     return TurnPlan(action="CLARIFY", by="fallback", reason=f"판별 실패: {errors}", clarify=ClarifyInfo(
         kind="choice", question="질문을 어떻게 이어갈지 정하지 못했어요. 이전 질문에 조건을 바꿀까요, 새 질문으로 볼까요?",
@@ -201,6 +205,7 @@ def classify_llm(question, last_ok, pending, check, budget: Budget, chat_fn=None
 
 COMPOSE_SYSTEM = """이전 질문의 문장을 그대로 두고 바뀐 조건만 반영한 완성 질문 한 문장을 만든다.
 분모 관계(…중 … 비율), '원값 그대로', 지수 환산 같은 표현은 바꾸지 않는다.
+출력 형식·제어 지시('표로 만들어줘', '마크다운으로', 'CSV로', '그래프 빼줘', '새로 조회하지 말고' 등)는 넣지 않는다.
 op 가 remove 인 값은 질문에서 빼고, [확정 조건]이 있으면 그 슬롯에는 확정 값만 남긴다. JSON 만: {"question": "..."}"""
 
 

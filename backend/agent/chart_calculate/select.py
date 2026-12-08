@@ -49,6 +49,21 @@ def _with_description(wanted: str, have: set[str]) -> str:
 # [NEW 11-25] 정식 행정구역 이름 (옛 · 새 공식 명칭). 줄임말('서울' · '강원')은 맞추지 않는다 —
 #   '이름 앞부분만 맞는다고 같은 지역으로 보지 않는다' (tests/chart_calculate/test_fix_1118_safety_nets.py)
 _FULL_REGION = re.compile(r"(특별시|광역시|특별자치시|특별자치도|도|시)$")
+NATIONAL_REGIONS = {"전국", "합계", "계", "총계"}
+
+
+def region_key(value: str) -> str:
+    from backend.rag.ingestion.normalize import std_geo_name
+
+    return "전국" if value in NATIONAL_REGIONS else std_geo_name(value)
+
+
+def region_value(wanted: str, have: set[str]) -> str | None:
+    """지역 열 안에서만 전국 합계와 시도 별칭을 맞춘다."""
+    if wanted in have:
+        return wanted
+    hits = [v for v in have if region_key(v) == region_key(wanted)]
+    return hits[0] if len(hits) == 1 else None
 
 
 def _same_region(col: str, wanted: str, have: set[str]) -> str | None:
@@ -56,12 +71,13 @@ def _same_region(col: str, wanted: str, have: set[str]) -> str | None:
     표준화는 검색 · View 쪽 사전(backend.rag.ingestion.normalize.std_geo_name — View 를 만들 때 지역을 알아보는 사전)을 그대로 쓴다.
     같은 질문 안에서도 표마다 시도 이름이 달라(출생아수 표는 강원특별자치도, 사망자수 표는 강원도) HCX 가 한쪽 이름을 다른 표에 적으면
     '시군구별에 없는 값' 으로 계산이 비었다 (15유형 테스트 버블 2 · 산점도 1). 표준 이름이 같은 값이 표에 하나뿐일 때만 바꾼다"""
-    if not any(h in col for h in REGION_HINTS) or not _FULL_REGION.search(wanted.strip()):
+    if not any(h in col for h in REGION_HINTS):
         return None
-    from backend.rag.ingestion.normalize import std_geo_name     # pandas · duckdb 를 불러오므로 값이 없을 때만 (모듈 로딩에 영향 없게)
-    std = std_geo_name(wanted)
-    hits = [v for v in have if _FULL_REGION.search(v.strip()) and std_geo_name(v) == std]
-    return hits[0] if len(hits) == 1 else None
+    if wanted in NATIONAL_REGIONS:
+        return region_value(wanted, have & NATIONAL_REGIONS)
+    if _FULL_REGION.search(wanted.strip()):
+        return region_value(wanted, {v for v in have if _FULL_REGION.search(v.strip())})
+    return None
 
 
 def _default_scenario(col: str, wanted: str, have: set[str]) -> str | None:

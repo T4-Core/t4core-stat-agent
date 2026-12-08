@@ -44,19 +44,33 @@ def _stitch_of(candidates, tbl_id):
 
 
 def merge_same_group(u):
-    """2순위 이하가 1순위와 같은 묶음(같은 통계의 다른 연도 표)이면 경쟁 표가 아니라 이어붙일 조각 → 비교 전에 뺌
-    단, 그 표 하나로 요청 연도를 다 담으면(검색 결과 years_missing 이 빈 목록) 그대로 둠 — 이어붙이기가
-    같은 계열 확인에서 거절돼도 답이 되는 표가 남게 (예: 옛 표 1위 · 2015~ 새 표 2위, 2015·2018 요청)"""
+    """2순위 이하가 1순위와 같은 묶음(같은 통계의 다른 연도 표)이면 경쟁 표에서 뺌
+    - 1순위가 이어붙일 조각으로 쓰는 표는 이어붙이기 후보로 뺌 (단, 그 표 하나로 요청 연도를 다 담으면 남김)
+    - 1순위가 이미 요청 연도를 다 담는데(years_missing == []) 아래 순위가 같은 묶음의 연도 부족 표이면 뺌"""
     if len(u["views"]) < 2:
         return
-    st = _stitch_of(u["candidates"], u["views"][0]["tbl_id"])
+    head = u["views"][0]["tbl_id"]
+    st = _stitch_of(u["candidates"], head)
     parts = {t["tbl_id"] for t in (st or {}).get("tables") or []}
     full = {c["tbl_id"] for c in u["candidates"] if c.get("years_missing") == []}
-    gone = [v for v in u["views"][1:] if v["tbl_id"] in parts and v["tbl_id"] not in full]
+    gone_stitch = [v for v in u["views"][1:] if v["tbl_id"] in parts and v["tbl_id"] not in full]
+    gone_stale = []
+    if head in full:
+        for v in u["views"][1:]:
+            if v in gone_stitch or v["tbl_id"] in full:
+                continue
+            vst = _stitch_of(u["candidates"], v["tbl_id"])
+            if vst and any(t["tbl_id"] == head for t in vst.get("tables") or []):
+                gone_stale.append(v)
+    gone = gone_stitch + gone_stale
     if gone:
         u["views"] = [v for v in u["views"] if v not in gone]
-        u["notes"].append(f"{', '.join(v['tbl_id'] for v in gone)} 는 1순위 {u['views'][0]['tbl_id']} 와 같은 통계의 "
-                          f"다른 연도 표 → 경쟁 표에서 빼고 이어붙이기 후보로")
+        if gone_stitch:
+            u["notes"].append(f"{', '.join(v['tbl_id'] for v in gone_stitch)} 는 1순위 {head} 와 같은 통계의 "
+                              f"다른 연도 표 → 경쟁 표에서 빼고 이어붙이기 후보로")
+        if gone_stale:
+            u["notes"].append(f"{', '.join(v['tbl_id'] for v in gone_stale)} 는 1순위 {head} 와 같은 통계의 "
+                              f"요청 연도가 빠진 옛 연도 표 → 경쟁 표에서 제외")
 
 
 def _yr(ys):
