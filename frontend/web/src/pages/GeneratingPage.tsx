@@ -47,11 +47,11 @@ export function GeneratingPage() {
 
   return (
     <Frame variant="generating">
-      <QueryPill className="generating-pill" question={run.question} />
-      <Character className="generating-sloth" size="L" motion="thinking" />
+      <QueryPill className="generating-pill enter" question={run.question} />
+      <Character className="generating-sloth enter" size="L" motion="thinking" />
       <ThinkingBubble className="generating-bubble" step={step} />
-      <h1 className="generating-title">{TITLES[step]}</h1>
-      <ol className="progress-card">
+      <h1 className="generating-title enter">{TITLES[step]}</h1>
+      <ol className="progress-card enter">
         {STEPS.map((label, index) => {
           const state = index < step ? 'done' : index === step ? 'active' : 'pending';
           return (
@@ -63,7 +63,7 @@ export function GeneratingPage() {
           );
         })}
       </ol>
-      <button type="button" className="stop-button" onClick={stop}>중단</button>
+      <button type="button" className="stop-button enter" onClick={stop}>중단</button>
     </Frame>
   );
 }

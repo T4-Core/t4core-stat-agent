@@ -85,13 +85,13 @@ export function SelectPage() {
 
   return (
     <Frame variant="select">
-      <QueryPill className="select-pill" question={run.question} />
-      <Character className="select-sloth" size="S" motion="judging" />
-      <div className="select-heading">
+      <QueryPill className="select-pill enter" question={run.question} />
+      <Character className="select-sloth enter" size="S" motion="judging" />
+      <div className="select-heading enter">
         <h1>비슷한 통계표가 {cards.length}개 있어요. 어떤 걸로 볼까요?{groups.length > 1 ? ` (${unit + 1}/${groups.length})` : ''}</h1>
         <p>{USE_MOCK ? "같은 '1인 가구'라도 조사 방식이 달라 숫자가 조금 달라요." : '같은 항목이라도 통계표마다 조사 방식이 달라 숫자가 다를 수 있어요.'}</p>
       </div>
-      <div className={cards.length > 2 ? 'stat-cards many' : 'stat-cards'}>
+      <div className={`${cards.length > 2 ? 'stat-cards many' : 'stat-cards'} enter`}>
         {cards.map((card, index) => {
           const isSelected = selected === index;
           return (
@@ -124,7 +124,7 @@ export function SelectPage() {
           );
         })}
       </div>
-      <div className="select-actions">
+      <div className="select-actions enter">
         <span>잘 모르겠어요</span>
         {canCompare && <button type="button" onClick={() => (USE_MOCK ? compare() : setConfirming(true))}>둘 다 비교해서 보기</button>}
         <button type="button" onClick={rewrite}>질문 다시 쓰기</button>

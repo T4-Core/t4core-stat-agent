@@ -66,9 +66,13 @@ type Props = {
   /** 추천 통계가 없을 때 입력창 아래에 둘 섹션 (메인: 최근 질문) */
   recent?: ReactNode;
   disabled?: boolean;
+  /** [NEW 12-08] 화면 움직임(등장 효과 · 검색창 강조)을 켭니다 (styles/motion.css). 메인(/)만 켜고 /chat 첫 화면은 끈 채 그대로 둡니다. */
+  animated?: boolean;
 };
 
-export function QuestionHome({ onSubmit, recent, disabled = false }: Props) {
+export function QuestionHome({ onSubmit, recent, disabled = false, animated = false }: Props) {
+  // animated 일 때만 효과 클래스를 덧붙입니다.
+  const fx = (name: string, effect: string) => (animated ? `${name} ${effect}` : name);
   const [question, setQuestion] = useState('');
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [panel, setPanel] = useState<PanelName>(null);
@@ -114,18 +118,18 @@ export function QuestionHome({ onSubmit, recent, disabled = false }: Props) {
 
   return (
     <>
-      <FloatingCharts />
-      <Character className="main-sloth" size="M" motion="wave" />
-      <div className="main-bubble">
+      <FloatingCharts className={animated ? 'enter-float' : undefined} />
+      <Character className={fx('main-sloth', 'enter')} size="M" motion="wave" />
+      <div className={fx('main-bubble', 'enter-pop')}>
         <img className="bubble-shape" src={bubble} alt="" />
         <p>안녕하세요!<br />무엇을 도와드릴까요?</p>
       </div>
 
       <div className="main-content">
-        <h1 className="main-title">어떤 통계가 궁금하세요?</h1>
-        <p className="main-sub">질문을 직접 적거나, 아래에서 지역·시점·대상을 골라 찾아보세요.</p>
+        <h1 className={fx('main-title', 'enter')}>어떤 통계가 궁금하세요?</h1>
+        <p className={fx('main-sub', 'enter')}>질문을 직접 적거나, 아래에서 지역·시점·대상을 골라 찾아보세요.</p>
 
-        <form className="composer" onSubmit={submit}>
+        <form className={fx('composer', 'enter composer-lift')} onSubmit={submit}>
           <div className="composer-input">
             <input value={question} placeholder="무엇이든 물어보세요 예) 2020년 서울 1인 가구는 몇 가구야?" aria-label="통계 질문" onChange={(event) => setQuestion(event.target.value)} />
             <button type="submit" aria-label="질문 보내기" disabled={disabled}><img src={send} alt="" width={44} height={44} /></button>
@@ -143,7 +147,7 @@ export function QuestionHome({ onSubmit, recent, disabled = false }: Props) {
         </form>
 
         {showRecommend ? (
-          <section className="recommend" aria-label="추천 통계">
+          <section className={fx('recommend', 'enter')} aria-label="추천 통계">
             <div className="recommend-head">
               <span>이 조건으로 볼 수 있는 통계 3개</span>
               <span className="medium">하나를 고르거나, 위에 질문을 더 적어도 돼요</span>

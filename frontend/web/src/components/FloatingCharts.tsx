@@ -90,9 +90,10 @@ const DOTS: [number, number, number, string][] = [
   [470, 182, 6, C2], [604, 150, 5, A], [944, 136, 6, C2], [1094, 150, 5, C1], [528, 292, 4, C1], [904, 296, 4, A],
 ];
 
-export function FloatingCharts() {
+/** className: [NEW 12-08] 메인 페이지에서만 등장 효과(enter-float)를 붙입니다. /chat 첫 화면은 붙이지 않습니다. */
+export function FloatingCharts({ className }: { className?: string }) {
   return (
-    <div className="float-charts" aria-hidden="true">
+    <div className={className ? `float-charts ${className}` : 'float-charts'} aria-hidden="true">
       {CARDS.map(([kind, left, top, rot, k, opacity, sec], i) => {
         const { w, h, body } = MINI[kind];
         return (

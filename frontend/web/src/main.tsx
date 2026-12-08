@@ -13,6 +13,7 @@ import './styles/history.css';
 import './styles/live.css';
 import './styles/clarify.css';
 import './styles/hover.css';
+import './styles/motion.css'; // [NEW 12-08] 화면 등장 효과
 
 void recoverInterrupted();
 

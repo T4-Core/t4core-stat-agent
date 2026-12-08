@@ -52,12 +52,12 @@ export function HistoryPage() {
   if (done.length === 0) {
     return (
       <Frame variant="history" active="history">
-        <h1 className="history-title">히스토리</h1>
-        <p className="history-sub">지금까지 물어본 질문 0개</p>
-        <Character className="empty-sloth" size="L" motion="idle" />
-        <h2 className="empty-title">아직 물어본 질문이 없어요</h2>
-        <p className="empty-sub">첫 질문을 하면 여기에 차곡차곡 쌓여요.</p>
-        <Link className="empty-button" to="/">첫 질문 하러 가기<img src={arrowWhite} alt="" width={16} height={16} /></Link>
+        <h1 className="history-title enter">히스토리</h1>
+        <p className="history-sub enter">지금까지 물어본 질문 0개</p>
+        <Character className="empty-sloth enter" size="L" motion="idle" />
+        <h2 className="empty-title enter">아직 물어본 질문이 없어요</h2>
+        <p className="empty-sub enter">첫 질문을 하면 여기에 차곡차곡 쌓여요.</p>
+        <Link className="empty-button enter" to="/">첫 질문 하러 가기<img src={arrowWhite} alt="" width={16} height={16} /></Link>
       </Frame>
     );
   }
@@ -108,13 +108,13 @@ export function HistoryPage() {
 
   return (
     <Frame variant="history" active="history">
-      <h1 className="history-title">히스토리</h1>
-      <p className="history-sub">지금까지 물어본 질문 {done.length}개</p>
-      <label className="history-search">
+      <h1 className="history-title enter">히스토리</h1>
+      <p className="history-sub enter">지금까지 물어본 질문 {done.length}개</p>
+      <label className="history-search enter">
         <img src={search} alt="" width={16} height={16} />
         <input value={keyword} placeholder="질문·지역·대상으로 검색" aria-label="히스토리 검색" onChange={(event) => setKeyword(event.target.value)} />
       </label>
-      <div className="history-filters">
+      <div className="history-filters enter">
         <button type="button" className={noFilter ? 'chip on' : 'chip'} aria-pressed={noFilter} onClick={reset}>전체</button>
         <button type="button" className={favoriteOnly ? 'chip selected' : 'chip'} aria-pressed={favoriteOnly} onClick={() => setFavoriteOnly(!favoriteOnly)}><img src={starChip} alt="" width={13} height={13} />즐겨찾기</button>
         {(Object.keys(FILTER_LABEL) as FilterKey[]).map((key) => (
@@ -132,7 +132,7 @@ export function HistoryPage() {
         ))}
       </div>
 
-      <div className="history-list">
+      <div className="history-list enter">
         {GROUPS.map((group) => {
           const items = visible.filter((run) => getRunGroup(run) === group);
           if (items.length === 0) return null;
@@ -157,7 +157,7 @@ export function HistoryPage() {
         </aside>
       )}
       {!selected && visible.length > 0 && (
-        <aside className="history-preview empty"><p>왼쪽에서 질문을 고르면 미리보기가 나와요.</p></aside>
+        <aside className="history-preview empty enter"><p>왼쪽에서 질문을 고르면 미리보기가 나와요.</p></aside>
       )}
     </Frame>
   );

@@ -163,20 +163,20 @@ export function ClarifyPage() {
 
   return (
     <Frame variant="main">
-      <div className="query-pill clarify-pill">
+      <div className="query-pill clarify-pill enter">
         <span className="query-text">{run.question}</span>
         {SLOTS.map((slot) => {
           if (missing.includes(slot)) return <span key={slot} className="clarify-tag ask">{slot} ?</span>;
           return known[slot] ? <span key={slot} className="clarify-tag">{known[slot]}</span> : null;
         })}
       </div>
-      <Character className="clarify-sloth" size="M" motion="asking" />
-      <div className="clarify-heading">
+      <Character className="clarify-sloth enter" size="M" motion="asking" />
+      <div className="clarify-heading enter">
         <h1>{title}</h1>
         <p>{subtitle}</p>
       </div>
 
-      <section className={`clarify-card layout-${layout}`} aria-label="추가 조건 선택">
+      <section className={`clarify-card layout-${layout} enter`} aria-label="추가 조건 선택">
         <div className="clarify-slots">
           {SLOTS.map((slot) => {
             const asking = missing.includes(slot);
@@ -205,7 +205,7 @@ export function ClarifyPage() {
         </footer>
       </section>
 
-      <form className="clarify-composer" onSubmit={ask}>
+      <form className="clarify-composer enter" onSubmit={ask}>
         <input value={typed} placeholder={placeholder} aria-label="조건 직접 입력" onChange={(event) => setTyped(event.target.value)} />
         <button type="submit" aria-label="입력한 조건으로 검색" disabled={!typed.trim()}><img src={send} alt="" width={44} height={44} /></button>
       </form>
