@@ -24,6 +24,12 @@ def regions(n, value=lambda i: 10.0 + i, item="인구수(명)", times=("2025",),
     return view([[t, f"지역{i:02d}", item, value(i)] for t in times for i in range(n)], REGION_COLS, **meta)
 
 
+def two_splits(n, sexes=("남자", "여자")):
+    """[NEW 12-08] 지역 n곳 × 성별 — 원 · 도넛이면 조각 이름이 '지역00 · 남자' 처럼 나눔 둘을 합친 것이 된다 (single_split 실패)"""
+    return view([["2025", f"지역{i:02d}", s, "인구수(명)", 10.0 + i] for i in range(n) for s in sexes],
+                ["시점", "행정구역별", "성별", "항목", "값"])
+
+
 def test_line_matches_spec_c1():
     """명세 5장 예시 c1 과 같은 모양
 
@@ -49,22 +55,40 @@ def test_line_matches_spec_c1():
         "fallback": None, "final_chart_type": "line", "content_built": True, "fallbacks": []}
 
 
-def test_pie_falls_back_to_bar_like_spec_c4():
+def test_pie_with_many_slices_is_drawn():
+    """[CHANGED 12-08] 최대 개수(max_categories_5)를 없앴다 — 조각 17개 원그래프도 그린다 (이전: 명세 C4 처럼 막대로 대체)"""
     content, v = build_chart(plan("pie", "bar", select={}, steps=[
         {"step_id": "s1", "op": "raw", "operands": operand("인구수(명)", {})}]), [regions(17)])
-    assert v.original.failed == ["max_categories_5"] and v.original.reasons == ["항목 17개 (최대 5개)"]
-    assert v.fallback.passed and v.fallback.checked == ["data_present", "required_roles", "max_categories_20"]
+    assert v.original.passed and v.fallback is None
+    assert content.chart_type == "pie" and content.encoding == {"label": "행정구역별", "value": "값"} and len(content.rows) == 17
+
+
+def test_mixed_pie_falls_back_to_bar_like_spec_c4():
+    """[CHANGED 12-08] 명세 C4 의 대체 흐름(원 → 막대)은 이제 조각 이름이 나눔 둘을 합친 원에서 일어난다 (지역 × 성별 → 묶음 막대).
+    이전: 조각 17개 > 최대 5개 (max_categories_5)"""
+    content, v = build_chart(plan("pie", "bar", select={}, steps=[
+        {"step_id": "s1", "op": "raw", "operands": operand("인구수(명)", {})}]), [two_splits(17)])
+    assert v.original.failed == ["single_split"] and v.original.reasons == ["조각 이름이 나눔 2개를 합친 것 (행정구역별 × 성별)"]
+    assert v.fallback.passed and v.fallback.checked == ["data_present", "required_roles"]
     assert (v.final_chart_type, v.content_built) == ("bar", True)
-    assert content.chart_type == "bar" and content.encoding == {"x": "행정구역별", "y": "값"}
-    assert content.options == {"orientation": "vertical"} and content.axis["y"].min == 0
-    assert content.title == "2025 인구수 행정구역별 비교"
+    assert content.chart_type == "bar" and content.encoding == {"x": "행정구역별", "y": "값", "series": "성별"}
+    assert content.axis["y"].min == 0
+
+
+def test_requested_pie_keeps_mixed_slices():
+    """[NEW 12-08] 사용자가 원그래프를 이름으로 요청했으면 조각 이름이 나눔 둘을 합친 것이어도 그린다 (specs.WAIVED_IF_REQUESTED)"""
+    content, v = build_chart(plan("pie", "bar", select={}, steps=[
+        {"step_id": "s1", "op": "raw", "operands": operand("인구수(명)", {})}]), [two_splits(3)], requested={"pie"})
+    assert v.original.passed and "single_split" not in v.original.checked
+    assert content.chart_type == "pie" and content.encoding["label"] == "구분" and len(content.rows) == 6
 
 
 def test_fallbacks_are_tried_in_order_until_one_passes():
-    """[NEW 11-24] 대체 후보를 통과할 때까지 앞에서부터 시도한다. 시도한 것은 fallbacks 에 모두 남는다"""
+    """[NEW 11-24] 대체 후보를 통과할 때까지 앞에서부터 시도한다. 시도한 것은 fallbacks 에 모두 남는다
+    [CHANGED 12-08] 원 · 도넛이 떨어지는 이유: 이전 조각 17개(최대 5개) → 조각 이름이 나눔 둘을 합친 것"""
     p = plan("pie", "donut", select={}, steps=[{"step_id": "s1", "op": "raw", "operands": operand("인구수(명)", {})}])
     p.fallback_charts = ["donut", "bar"]
-    content, v = build_chart(p, [regions(17)])
+    content, v = build_chart(p, [two_splits(17)])
     assert [c.chart_type for c in v.fallbacks] == ["donut", "bar"]
     assert [c.passed for c in v.fallbacks] == [False, True]
     assert v.fallback.chart_type == "bar" and (v.final_chart_type, v.content_built) == ("bar", True)
@@ -74,7 +98,7 @@ def test_fallbacks_are_tried_in_order_until_one_passes():
 def test_fallbacks_stop_at_first_pass():
     p = plan("pie", "bar", select={}, steps=[{"step_id": "s1", "op": "raw", "operands": operand("인구수(명)", {})}])
     p.fallback_charts = ["bar", "donut"]
-    _, v = build_chart(p, [regions(17)])
+    _, v = build_chart(p, [two_splits(17)])                # [CHANGED 12-08] 이전: regions(17) (조각 17개 > 최대 5개)
     assert [c.chart_type for c in v.fallbacks] == ["bar"]
 
 
@@ -88,9 +112,12 @@ def test_single_value_guard_also_applies_to_fallbacks():
 
 
 def test_both_fail_builds_nothing():
-    content, v = build_chart(plan("pie", "bar", select={}, steps=[
-        {"step_id": "s1", "op": "raw", "operands": operand("인구수(명)", {})}]), [regions(25)])
+    """[CHANGED 12-08] 이전: 조각 25개 원(최대 5개) → 막대 25개(최대 20개) 둘 다 실패. 최대 개수를 없애 다른 실패로 본다:
+    섞인 조각의 원(single_split) → 시점 1개뿐인 꺾은선(min_points_3)"""
+    content, v = build_chart(plan("pie", "line", select={}, steps=[
+        {"step_id": "s1", "op": "raw", "operands": operand("인구수(명)", {})}]), [two_splits(3)])
     assert content is None and not v.fallback.passed
+    assert v.original.failed == ["single_split"] and "min_points_3" in v.fallback.failed
     assert (v.final_chart_type, v.content_built) == (None, False)
 
 

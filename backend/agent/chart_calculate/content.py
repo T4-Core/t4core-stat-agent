@@ -180,8 +180,9 @@ def _merge_series(cols: list[str], rows: list[list], used: list[str]) -> str | N
     return SERIES_COL
 
 
-RADAR_SPOKES = (3, 8)       # 레이더 축으로 고르는 범주 수 (지표 · 지역 …)
-CYCLE_SPOKES_MAX = 12       # [NEW 11-27] 주기 칸(월)은 12개까지. specs 의 radar 조건은 min_categories_3 · max_categories_12
+RADAR_MIN_SPOKES = 3        # 레이더 축으로 고르는 범주의 최소 개수 (지표 · 지역 · 시점 …). specs 의 radar 조건 min_categories_3 과 같다
+# [CHANGED 12-08] 최대 개수를 없앴다 — 이전: RADAR_SPOKES = (3, 8) · 주기 칸 · 시점은 CYCLE_SPOKES_MAX = 12 (specs 의 max_categories_12).
+#   이제 값이 3개 이상인 첫 열이 축이다 (고르는 순서는 그대로). '17개 시도의 조출생률' 은 시도 17곳이 축
 
 
 def _cycle_split(cols: list[str], rows: list[list]) -> tuple[list[str], list[list]]:
@@ -200,19 +201,18 @@ def _cycle_split(cols: list[str], rows: list[list]) -> tuple[list[str], list[lis
 
 
 def _radar_spokes(cols: list[str], rows: list[list], var: list[str]) -> str:
-    """[NEW 11-25 6-2] 레이더의 축(label)으로 쓸 열. 주기 칸 → 지표(항목) → 시점 → 시점이 아닌 범주 순서로, 값이 3~8개
-    (주기 칸 · 시점은 12개)인 첫 열. 나머지 열은 계열(다각형)이 된다. 맞는 열이 없으면 이전과 같다 (항목이 달라지면 항목, 아니면 첫 열)
+    """[NEW 11-25 6-2] 레이더의 축(label)으로 쓸 열. 주기 칸 → 지표(항목) → 시점 → 시점이 아닌 범주 순서로, 값이 3개 이상인 첫 열
+    ([CHANGED 12-08] 이전: 3~8개, 주기 칸 · 시점은 12개까지). 나머지 열은 계열(다각형)이 된다.
+    맞는 열이 없으면 이전과 같다 (항목이 달라지면 항목, 아니면 첫 열)
     이전: 항목이 아니면 항상 첫 열 → '2020년과 2024년 서울·부산·대구·인천·광주' 는 시점 2개가 축이 되어 레이더가 실패하고 막대로 대체됐다.
     지금: 시점이 2개뿐이라 지역 5곳이 축, 2020 · 2024 가 다각형 (15유형 T2-radar)
     [CHANGED 11-27] 주기 칸(월 · 분기 · 반기, _cycle_split)을 먼저 본다: 같은 주기끼리 견주는 질문은 1월~12월이 축이다
     [CHANGED 11-28] 시점을 지역 · 범주보다 먼저 본다: 레이더는 꺾은선(시점이 가로축, 지역마다 선)을 동그랗게 만든 것.
       '2020년부터 2024년까지 서울·부산·대구의 조출생률을 레이더로' 가 지역 3곳이 축 · 해마다 다각형으로 나왔다 → 연도 5개가 축 · 지역마다 다각형.
       지표가 여럿이면 이전처럼 지표가 축 ('전국 인구동태 30년 변화': 지표 6개가 축, 연도마다 다각형 — 레이더 20선 ⑩)"""
-    lo, hi = RADAR_SPOKES
     order = [c for c in var if c in CYCLE_COLS] + ([ITEM_COL] if ITEM_COL in var else []) + ([TIME_COL] if TIME_COL in var else []) \
         + [c for c in var if c not in (ITEM_COL, TIME_COL) and c not in CYCLE_COLS]
-    wide = (*CYCLE_COLS, TIME_COL)
-    fit = next((c for c in order if lo <= len(_distinct(cols, rows, c)) <= (CYCLE_SPOKES_MAX if c in wide else hi)), None)
+    fit = next((c for c in order if len(_distinct(cols, rows, c)) >= RADAR_MIN_SPOKES), None)
     return fit or (ITEM_COL if ITEM_COL in var else (var[0] if var else ITEM_COL))
 
 
@@ -682,11 +682,13 @@ def _totals(plan: Plan, content: ChartContent) -> dict | None:
 def build_chart(plan: Plan, records: list[Record], requirements: list[str] | None = None,
                 displays: dict[str, Display] | None = None,
                 attempts: list[tuple[ChartContent, CheckResult]] | None = None,
-                calcs: dict[str, Calc] | None = None
+                calcs: dict[str, Calc] | None = None, requested: set[str] | frozenset[str] = frozenset()
                 ) -> tuple[ChartContent | None, ChartValidation]:
     """requirements = 모듈 2 가 원래 차트에 대해 넘긴 조건. 대체 차트는 그 차트의 기본 조건으로 검증한다
     attempts = 목록을 넘기면 시도마다 (구성한 내용, 검증 결과)를 순서대로 담는다 (테스트 화면용. 실패한 시도도 담긴다)
-    calcs = 딕셔너리를 넘기면 단계마다 계산 결과를 담는다 ('{chart_id}.{step_id}' → Calc. 질문용 계산이 같은 계산을 다시 하지 않게 재사용한다)"""
+    calcs = 딕셔너리를 넘기면 단계마다 계산 결과를 담는다 ('{chart_id}.{step_id}' → Calc. 질문용 계산이 같은 계산을 다시 하지 않게 재사용한다)
+    requested = [NEW 12-08] 사용자가 이름으로 요청한 차트 유형들 (graph.requested_types). 그 차트를 시도할 때는
+                specs.WAIVED_IF_REQUESTED 를 보지 않는다 — 요청한 도넛은 조각 이름이 '서울특별시 · 중국' 이어도 그린다"""
     done = run_steps(plan.steps, records, default=plan)
     if calcs is not None:
         calcs.update({f"{plan.chart_id}.{sid}": c for sid, c in done.items()})
@@ -700,7 +702,7 @@ def build_chart(plan: Plan, records: list[Record], requirements: list[str] | Non
             attempts.append((content, result))
         return content, result
 
-    content, original = attempt(plan.chart_type, requirements_for(plan.chart_type, requirements))
+    content, original = attempt(plan.chart_type, requirements_for(plan.chart_type, requirements, plan.chart_type in requested))
     order = [t for t in dict.fromkeys([*([plan.fallback_chart] if plan.fallback_chart else []), *plan.fallback_charts])
              if t != plan.chart_type]
     # [NEW 11-24] 값 1개짜리 차트를 막는 안전망(min_categories_2)은 대체 차트에도 건다. 후보가 여럿이면 1조각 원그래프 같은 차트가 통과할 수 있다
@@ -709,7 +711,7 @@ def build_chart(plan: Plan, records: list[Record], requirements: list[str] | Non
     # ① 실패(데이터 없음)는 차트를 바꿔도 해결되지 않는다 → 대체 차트를 시도하지 않는다 (명세 7장)
     if not original.passed and "data_present" not in original.failed:
         for chart_type in order:
-            content, check = attempt(chart_type, requirements_for(chart_type, guard))
+            content, check = attempt(chart_type, requirements_for(chart_type, guard, chart_type in requested))
             tried.append(check)
             if check.passed:
                 break

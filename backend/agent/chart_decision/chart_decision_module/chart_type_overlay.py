@@ -6,12 +6,13 @@
   아래 조건을 **모두** 만족할 때만 chart_plan.overlays 에 표시하고, 모듈 5 가 원래 차트들은 그대로 두고 합친 그림 1개를 더한다.
 
   ① 관계 차트 — [NEW 11-25] 사용자가 산점도 · 버블 · 레이더를 요청했을 때만. 먼저 본다
-    1. 모든 차트의 요청 1순위가 같은 관계 차트        2. 차트 수: 산점도 2 · 버블 3 · 레이더 3~8 (RELATION_OVERLAYS)
+    1. 모든 차트의 요청 1순위가 같은 관계 차트        2. 차트 수: 산점도 2 · 버블 3 · 레이더 3개 이상 (RELATION_OVERLAYS)
     3. 모든 차트 있음 (chart_type 있음)              4. measure 같음
     5. 시점이 하나이고 모두 같음                      6. 범주 축이 같음 (시점 축은 아님). 범주 개수는 달라도 된다
                                                        (모듈 5 가 범주 이름으로 짝짓고, 한쪽에만 있는 범주는 빼고 알린다)
        [NEW 11-27] 레이더는 5 · 6 대신 '범주 축이 모두 시점이고 시점 목록이 같음' 도 된다 (시점마다 다각형)
-    7. 모두 계열 1개                                 8. 범주 수: 산점도 5개 이상 · 버블 3개 이상 · 레이더 8개 이하
+    7. 모두 계열 1개                                 8. 범주 수: 산점도 5개 이상 · 버블 3개 이상 · 레이더 1개 이상
+       [CHANGED 12-08] 레이더의 최대(지표 축 12개 · 다각형 8개)를 없앴다 — 17개 시도 × 지표 4개도 레이더 하나로
     9. 레이더는 단위가 모두 같음 (반지름 축 하나). [NEW 11-27] measure 가 지수(index)면 보지 않는다 (같은 척도로 환산)
     axes: 산점도 {c1: x, c2: y} · 버블 {c1: x, c2: y, c3: size} (하위질문 순서) · 레이더는 없음 (지표가 축 이름)
     이전: 하위질문마다 막대 1개씩만 나가고 요청한 차트는 그려지지 않았다 (15유형 테스트 산점도 · 버블 · 레이더)
@@ -69,18 +70,20 @@ def _relation(ms, charts):
     if kind not in RELATION_OVERLAYS or len(charts) < 2:       # 차트 1개는 합칠 것이 없다 (기록은 ② 가 남긴다)
         return None, None
     lo, hi, cat_lo, cat_hi = RELATION_OVERLAYS[kind]
-    # [NEW 11-27] 한 해의 월 · 분기가 범주인 레이더 ('2025년 전국 월별 출생·사망·혼인·이혼'): 축 = 주기 칸(3~12), 다각형 = 차트(지표, 2~8개)
+    # [NEW 11-27] 한 해의 월 · 분기가 범주인 레이더 ('2025년 전국 월별 출생·사망·혼인·이혼'): 축 = 주기 칸(3개 이상), 다각형 = 차트(지표, 2개 이상)
     first_periods = {tuple(str(x) for x in (m.get("profile") or {}).get("periods") or []) for m in ms}
     cyc = cycle_info(next(iter(first_periods))) if kind == "radar" and len(first_periods) == 1 else None
     by_cycle = bool(cyc) and len(cyc["years"]) == 1
-    if by_cycle:                                              # 차트 수(다각형) 2~8 · 범주 수(축) 3~12 로 바꿔 본다
+    if by_cycle:                                              # 차트 수(다각형) 2개 이상 · 범주 수(축) 3개 이상으로 바꿔 본다
         lo, hi, cat_lo, cat_hi = 2, cat_hi, 3, hi
 
     def no(why):
         return None, f"{kind} 합치기 안 함: {why}"
 
-    if not lo <= len(charts) <= hi or len(ms) != len(charts):
-        return no(f"하위질문 {len(charts)}개 ({lo}개 필요)" if lo == hi else f"하위질문 {len(charts)}개 ({lo}~{hi}개 필요)")
+    # [CHANGED 12-08] 최대(hi)가 None 이면 상한 없음 (레이더). 이전: lo <= 차트 수 <= hi
+    if len(charts) < lo or (hi is not None and len(charts) > hi) or len(ms) != len(charts):
+        need = f"{lo}개" if lo == hi else (f"{lo}~{hi}개" if hi is not None else f"{lo}개 이상")
+        return no(f"하위질문 {len(charts)}개 ({need} 필요)")
     if any(not c.get("chart_type") for c in charts):
         return no("차트가 없는 하위질문이 있음 (표만)")
     if len({c.get("measure") for c in charts}) > 1:

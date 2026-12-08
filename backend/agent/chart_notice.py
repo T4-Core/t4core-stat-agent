@@ -172,6 +172,7 @@ _CHECK_PHRASES = {      # 모듈 3 검증 조건 → 원인 ('…라' · '…어
     "non_negative": "음수 값이 있어", "two_measures_required": "서로 다른 지표가 부족해",
     "three_measures_required": "서로 다른 지표가 부족해", "two_dimensions_required": "나누는 기준이 부족해",
     "region_dimension_required": "지역 구분이 없어", "category_axis_required": "범주 구분이 없어",
+    "single_split": "나누는 기준이 두 가지 이상이라",     # [NEW 12-08] 원 · 도넛 (요청한 원 · 도넛은 이 조건을 보지 않는다)
 }
 
 

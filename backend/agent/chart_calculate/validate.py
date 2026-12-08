@@ -147,6 +147,17 @@ def _parts(d: _Data) -> str | None:
     return None
 
 
+def _single_split(d: _Data) -> str | None:
+    """[NEW 12-08] 원 · 도넛의 조각이 나눔 하나로만 나뉘는가. 값이 달라지는 열이 둘 이상이면 content 가 조각 이름을
+    '서울특별시 · 중국' 처럼 합친다 (content._merge_series) → 같은 '중국' 이 지역마다 다른 색 조각이 되고, 비율도 칸 전체 대비라
+    읽기 어렵다 → 실패시켜 대체 차트(묶음 막대)로 간다. 이전에는 최대 5개 조건(max_categories_5)이 이런 원 · 도넛을 대신 막았다
+    (지역 3 × 국적 5 = 조각 15개). 사용자가 원 · 도넛을 이름으로 요청했으면 이 조건을 넘기지 않는다 (specs.WAIVED_IF_REQUESTED)"""
+    label, value = d.enc.get("label"), d.enc.get("value")
+    mixed = [c for i, c in enumerate(d.content.columns)
+             if c not in (label, value) and len({str(r[i]) for r in d.content.rows}) > 1]
+    return f"조각 이름이 나눔 {len(mixed)}개를 합친 것 ({' × '.join(mixed)})" if mixed else None
+
+
 _CHECKS: dict[str, Callable[[_Data], str | None]] = {
     "time_axis_required": _time_axis,
     "category_axis_required": _category_axis,
@@ -158,6 +169,7 @@ _CHECKS: dict[str, Callable[[_Data], str | None]] = {
     "two_dimensions_required": _measures("x", "y"),
     "region_dimension_required": _region,
     "two_points_per_category": _two_points,
+    "single_split": _single_split,             # [NEW 12-08] 원 · 도넛
 }
 
 
