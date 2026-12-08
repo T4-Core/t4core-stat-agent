@@ -16,6 +16,8 @@
                단 역할 단위가 함께 있으면 남김 (roles.py 가 본 질의를 복사해 둔 단위 — 지우면 본 질의가 검색되지 않음)
 
   prune_sub_slots(question, main_slots, sub_slots) → (남길 하위 슬롯, 내역)     validate.validate_slots 에서
+  prune_sub_index(...)                            → 같은 판정을 번호로         analyze 가 어휘 정리 뒤 다시 적용
+                                                   (어휘 정리가 하위 질문의 대상·지표를 다 지우면 시점·지역만 남은 단위가 되므로)
   prune_units(question, units)                    → (남길 검색 단위, 내역)     compare / tune 이 캐시된 분석에 다시 적용
 """
 from __future__ import annotations
@@ -28,8 +30,15 @@ HANJA_NOTE = re.compile(r"\s*[(（]\s*[㐀-䶿一-鿿豈-﫿]+\s*[)）]")
 GENERIC = set(GENERIC_INDICATORS) | {"수", "총수", "규모", "사람", "주민", "세대", "주택", "주택수", "총인구", "총인구수",
                                      "총가구", "총가구수", "전체인구", "인구 수", "가구 수"}
 GENERIC_SQ = {squash(x) for x in GENERIC}
-RATIO_RE = re.compile(r"비율|퍼센트|%|비중|차지|구성비|몇\s*할|(?:천|1,?000|만|10,?000|백|100)\s*(?:명|가구|호)\s*(?:당|을\s*기준|기준)|"
-                      r"(?:으로|로)\s*나[눈누]|대비\s*(?:인구|가구)|1인당|인구당|가구당")
+RATIO_RE = re.compile(
+    r"비율|퍼센트|%|비중|차지|구성비|몇\s*할|(?:천|1,?000|만|10,?000|백|100)\s*(?:명|가구|호)\s*(?:당|을\s*기준|기준)|"
+    r"(?:으로|로)\s*나[눈누]|1인당|인구당|가구당|"
+    # '대비' 앞의 말이 시점·기간이면 증감 비교로 본다.
+    r"(?<!\w)(?!(?:전년(?:도)?|작년|재작년|지난해|올해|금년|내년|동기|"
+    r"(?:전|동|당|익|금|\d+)?(?:월|일|주|분기)|상반기|하반기|"
+    r"\d*(?:년(?:도)?|연도|해|달|개월|주차|주간|반기|기간|월말|월초))\s*대비\b)"
+    r"\d*[가-힣]+?\s*대비\b"
+)
 
 
 def clean_value(v):
@@ -120,8 +129,9 @@ def _prune(question, main_vals, main_text, subs):
     return [x[0] for x in kept], log
 
 
-def prune_sub_slots(question, main_slots, sub_slots):
-    """재작성 하위 슬롯 목록 → (남길 하위 슬롯, 내역). 남는 하위 질문의 대상·지표 값도 다듬음 ('수(水)' → 뺌)"""
+def prune_sub_index(question, main_slots, sub_slots):
+    """prune_sub_slots 와 같은 판정 → (남길 하위 슬롯의 번호, 다듬은 하위 슬롯 전체, 내역).
+    번호로 돌려주는 까닭: 분석 단계가 하위 슬롯과 짝인 하위 의도·하위 문장을 같은 번호로 함께 빼야 함 (analyze.prune_state_subs)"""
     subs = [dict(s) for s in sub_slots or []]
     for s in subs:
         for k in ("대상", "지표"):
@@ -130,6 +140,12 @@ def prune_sub_slots(question, main_slots, sub_slots):
     main_vals = content(main_slots)
     items = [(i, content(s), False, frame(s)) for i, s in enumerate(subs)]
     names, log = _prune(question, main_vals, "", items)
+    return names, subs, log
+
+
+def prune_sub_slots(question, main_slots, sub_slots):
+    """재작성 하위 슬롯 목록 → (남길 하위 슬롯, 내역). 남는 하위 질문의 대상·지표 값도 다듬음 ('수(水)' → 뺌)"""
+    names, subs, log = prune_sub_index(question, main_slots, sub_slots)
     return [subs[i] for i in names], log
 
 
