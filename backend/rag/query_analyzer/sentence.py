@@ -10,6 +10,21 @@ INTENT_WORD = {"값 조회": "", "구성비": "", "추이": "추이", "비교": 
 # 의도어를 붙이는 순서 — 계산 의도를 맨 끝에. 모듈 2 는 문장 끝 의도어로 measure 를 정하므로
 # ['증감', '추이'] 가 '… 증감 추이' 가 되면 추이(raw)로 읽혀 증감 계산이 빠짐 → '… 추이 증감'
 INTENT_ORDER = ["값 조회", "범위 밖", "추이", "비교", "합계", "순위", "구성비", "증감", "증감률"]
+# 맨 수량 값 ('2개'·'1인'·'3개 이상') — 값만으로는 무엇의 수인지 모름
+BARE_QTY_RE = re.compile(r"^\d+(?:\.\d+)?\s*(?:개|인|명|대|실|칸|층|회|건|가구|호|채|동|곳)(?:\s*(?:이상|이하|미만|초과))?$")
+
+
+def cond_text(c):
+    """조건 '축=값' → 검색·View 에 쓸 말. 보통은 값만 ('혼인상태=미혼' → '미혼'),
+    값이 맨 수량이면 축을 살림 ('화장실 수=2개' → '화장실 2개' — '2개' 만으로는 화장실·부엌·출입구 중 무엇인지 모름)"""
+    c = str(c)
+    if "=" not in c:
+        return c
+    axis, val = (x.strip() for x in c.split("=", 1))
+    if BARE_QTY_RE.match(val):
+        axis = re.sub(r"\s*수$", "", axis)  # '화장실 수' · '가구원수' → '화장실' · '가구원'
+        return f"{axis} {val}" if axis else val
+    return val
 
 
 def _ranges(nums):
@@ -62,7 +77,7 @@ def slots_to_sentence(slots, intent=None, extra=()):
         parts += frm + to
 
     parts += s.get("국적", []) + s.get("성별", []) + s.get("연령", [])
-    parts += [c.split("=", 1)[1].strip() if "=" in c else c for c in s.get("조건", [])]  # '혼인상태=미혼' → '미혼'
+    parts += [cond_text(c) for c in s.get("조건", [])]  # '혼인상태=미혼' → '미혼' · '화장실 수=2개' → '화장실 2개'
     parts += [x for x in extra or [] if x]
 
     # 대상과 지표가 겹치면 한 번만 ('출생아' + '출생아수' → '출생아수', '인구' + '인구' → '인구')

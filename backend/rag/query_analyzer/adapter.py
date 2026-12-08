@@ -12,7 +12,8 @@
   intent (의도 9종)                                 의도 4종 (VIEW_INTENT: 증감·증감률 → 추이, 구성비 → 비교, 합계 → 값 조회)
   sub_filters[i] (하위 질문마다 의도 하나)           sub_filters[i].의도 = 그 하위 질문의 의도 (sub_intents)
   intent '범위 밖' (통계 수치를 묻지 않는 질문)      filters None + notes '[의도] 범위 밖' → 검색하지 않음
-  filters.전출지·전입지·이동                        (View 슬롯 없음 → notes)
+  filters.전출지 ['서울'] · 전입지 · 이동 ['전출']   전출지 ['서울특별시'] · 전입지 · 이동  (지역 칸은 그대로.
+                                                    검색 movement.py · View view/movement.py 가 씀)
   rewritten '2025년 전국 1인가구 가구수'            rewritten 그대로 + search_text (검색 문장)
 """
 import re
@@ -21,7 +22,7 @@ from dataclasses import asdict, is_dataclass
 
 from backend.rag.ingestion.normalize import std_geo_name
 
-from .sentence import INTENT_WORD, slots_to_sentence
+from .sentence import INTENT_WORD, cond_text, slots_to_sentence
 from .slots import INTENTS
 from .values import parse_ages
 
@@ -31,7 +32,6 @@ VIEW_INTENT = {"값 조회": "값 조회", "추이": "추이", "비교": "비교
 VIEW_INTENTS = ("값 조회", "추이", "비교", "순위")  # View 모듈(build_view.VIEW_TYPE)이 아는 의도
 OUT_OF_SCOPE = "범위 밖"
 GEO_AXES = ("시도", "시군구", "읍면동", "지역", "행정구역", "지자체")  # 비교축 중 지역 수준을 말하는 것
-UNSUPPORTED = ("전출지", "전입지", "이동")
 COHORT_COND_RE = re.compile(r"출생연도\s*=\s*((?:19|20)\d{2})(?:\s*~\s*((?:19|20)\d{2}))?")
 TIME_RE = re.compile(r"^((?:19|20)\d{2})\s*년?(?:\s*(\d{1,2})\s*월)?$")
 # 용어 사전은 연령이 뜻에 들어 있는 말을 대상 용어로 바꾼다 ('노인' → '고령자'). View 모듈은 연령 분류로
@@ -114,6 +114,11 @@ def to_view_filters(f, intent=None, notes=None, label=""):
             notes.append(f"{tag}[지역] '전국'과 다른 지역을 함께 물음 → 전국 합계 행도 같이 조회")
     if regions:
         out["지역"] = regions
+    for k in ("전출지", "전입지"):    # 이동의 떠난 곳·들어온 곳 (출발지·도착지 표를 고르고 그 분류 값을 자를 때)
+        if f.get(k):
+            out[k] = list(dict.fromkeys(std_geo_name(r) for r in f[k]))
+    if f.get("이동"):
+        out["이동"] = list(dict.fromkeys(f["이동"]))
     for k in ("대상", "성별", "지표"):
         if f.get(k):
             out[k] = list(f[k])
@@ -135,10 +140,8 @@ def to_view_filters(f, intent=None, notes=None, label=""):
         if m:
             a, b = int(m[1]), int(m[2] or m[1])
             cohort += list(range(a, b + 1)) if 0 <= b - a <= 60 else [a]
-        elif "=" in str(c):
-            conds.append(str(c).split("=", 1)[1].strip())
         else:
-            conds.append(str(c))
+            conds.append(cond_text(c))  # '혼인상태=미혼' → '미혼' · 맨 수량이면 축을 살림 ('화장실 수=2개' → '화장실 2개')
     if cohort:
         out["출생연도"] = sorted(set(cohort))
     if conds:
@@ -161,9 +164,6 @@ def to_view_filters(f, intent=None, notes=None, label=""):
             notes.append(f"{tag}[의도] 여러 개 {intents} 중 첫 번째만 사용 (View 모듈 Filters.의도 는 하나)")
         if out["의도"] != intents[0] and intents[0] != OUT_OF_SCOPE:
             notes.append(f"{tag}[의도] '{intents[0]}' → View 종류 '{out['의도']}'")
-    for k in UNSUPPORTED:
-        if f.get(k):
-            notes.append(f"{tag}[{k}] {f[k]} — View 모듈에 아직 없는 슬롯 (검색 문장에는 들어 있음)")
     return out
 
 

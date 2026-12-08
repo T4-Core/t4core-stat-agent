@@ -46,6 +46,7 @@ MOVABLE = {"지역": "지역", "성별": "성별"}  # 다른 칸에 잘못 들�
 KIND_SLOT = {"regions": "지역", "geo": "지역", "sex": "성별", "ages": "연령", "age": "연령", "nationality": "국적"}
 SOURCES_OK = ("rule", "learned", "csv", "term>csv")  # Lexicon 근거로 인정 (포함 일치 'contains'·근거 없는 'term' 제외)
 COUNT_UNITS = {"가구", "명", "건", "호", "세대", "개", "개소"}
+PIECE_FILL = {"있음", "계", "합계", "소계"}  # 항목 이름 가운데 빼도 뜻이 같은 조각 ('목욕시설_있음_공동사용' 의 '있음')
 _CODE_PREFIX = re.compile(r"^\d{2,}\s+")  # '03 동부' → '동부'
 _SYMBOLS = re.compile(r"[+()（）\[\]<>~]")
 
@@ -76,8 +77,11 @@ class Vocab:
     n_tables: int = 0
 
     def __post_init__(self):
-        self._by_key, self._by_core = {}, {}
+        self._by_key, self._by_core, self._by_pieces = {}, {}, {}
         for i, e in enumerate(self.entries):
+            core = [p for p in map(norm, str(e["name"]).split("_")) if p and p not in PIECE_FILL]
+            if e["slot"] in ("지표", "분류") and len(core) >= 2:
+                self._by_pieces.setdefault("".join(core), []).append(i)  # '목욕시설_있음_공동사용' → '목욕시설공동사용'
             ks = keys_of(e["name"])
             unit = norm(e.get("unit"))
             if e["slot"] == "지표" and unit in COUNT_UNITS and not norm(e["name"]).endswith(unit):
@@ -103,6 +107,16 @@ class Vocab:
             if es:
                 return {"match": match, "slot": es[0]["slot"], "entries": es}
         return {"match": "", "slot": "", "entries": []}
+
+    def piece_name(self, value, question):
+        """이름 조각을 이은 말 → 그 항목 이름 ('목욕시설 공동 사용' → '목욕시설_있음_공동사용'). 채움 조각은 빼고 봄.
+        이름이 하나뿐이고, 그 이름의 조각 하나는 질문에 있어야 함 (재작성이 지어낸 값을 살리지 않게). 아니면 None"""
+        names = list(dict.fromkeys(self.entries[i]["name"] for i in self._by_pieces.get(norm(str(value).replace("_", "")), [])))
+        if len(names) != 1:
+            return None
+        q = norm(question)
+        parts = [p for p in map(norm, names[0].split("_")) if len(p) >= 2 and p not in PIECE_FILL]
+        return names[0] if any(p in q for p in parts) else None
 
     def other_slot(self, value):
         """옮길 슬롯 — 사전에 지역·성별로만 있는 값 ('청양군' → 지역). 지표·분류로도 있으면 None"""
@@ -341,6 +355,9 @@ def check_value(v, slot, question, vocab, lex=None, hints=(), protect=()):
             best = None
         if best is not None and best.grounded and best.source in SOURCES_OK:
             return {**out, "why": f"CSV 값 사전 ({best.source}: '{best.value}', 표 {best.n_tables}개)"}
+    name = vocab.piece_name(m.group(2) if m else s, question)  # 띄어 쓰고 '있음' 을 뺀 항목 이름 → 그 이름으로 바꿔 남김
+    if name:
+        return {**out, "verdict": "rename", "to": name, "why": "항목 이름 조각이 모두 맞음", "canon": [name]}
     return {**out, "verdict": "drop", "why": "사전·질문·용어 사전 어디에도 근거 없음"}
 
 
@@ -372,6 +389,9 @@ def prune_slots(slots, question, vocab, lex=None, slot_names=("대상", "지표"
             log.append(r)
             if mode != "drop" or r["verdict"] == "keep":
                 keep.append(v)
+            elif r["verdict"] == "rename":
+                if norm(r["to"]) not in {norm(x) for x in keep}:
+                    keep.append(r["to"])
             elif r["verdict"] == "move":
                 out.setdefault(r["to"], [])
                 if norm(v) not in {norm(x) for x in out[r["to"]]}:
@@ -391,12 +411,12 @@ def prune_slots(slots, question, vocab, lex=None, slot_names=("대상", "지표"
 
 
 def changed(log):
-    return [r for r in log if r["verdict"] in ("drop", "move", "add")]
+    return [r for r in log if r["verdict"] in ("drop", "move", "add", "rename")]
 
 
 def describe(log):
     """기록 → 메모 한 줄씩 ('[지표] 고령인구비율 지움: …')"""
-    word = {"drop": "지움", "move": "옮김", "add": "더함"}
+    word = {"drop": "지움", "move": "옮김", "add": "더함", "rename": "바꿈"}
     return [f"[{r['slot']}] '{r['value']}' {word[r['verdict']]}" + (f" → {r['to']}" if r["to"] else "") + f": {r['why']}"
             for r in changed(log)]
 

@@ -79,8 +79,8 @@ def test_quarter_prefers_native_cycle(s):
 
 # ── 이동 범위·방향 ──
 def test_question_move():
-    assert question_move("2017년에 국내에서 다른 시도로 이사 간 총 건수") == {"scope": "시도간", "dir": "전출", "intl": False}
-    assert question_move("2019년에 다른 시도에서 전라남도로 이사 온 사람") == {"scope": "시도간", "dir": "전입", "intl": False}
+    assert question_move("2017년에 국내에서 다른 시도로 이사 간 총 건수") == {"scope": "시도간", "dir": "전출", "intl": False, "od": False}
+    assert question_move("2019년에 다른 시도에서 전라남도로 이사 온 사람") == {"scope": "시도간", "dir": "전입", "intl": False, "od": False}
     assert question_move("2021년 4분기 전출지와 전입지의 이동자수") is None   # 전출지·전입지 = 행렬 축, 방향 아님
     assert question_move("2023년 출국자 수")["intl"] and question_move("2023년 혼인 건수") is None
 

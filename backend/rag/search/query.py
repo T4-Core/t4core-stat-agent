@@ -156,8 +156,6 @@ def parse_question(question, filters=None, today=None, region_dict=None) -> Quer
     v.axis = next((g for g in ("읍면동", "시군구", "시도") if g in ax), None)
     if v.axis is None and (ANY_REGION_RE.search(q) or any(w in ax for w in ("지역", "행정구역"))):
         v.axis = "지역"  # 수준은 말하지 않았지만 지역끼리 비교 → 지역 분류가 있는 표
-    from backend.rag.search.movement import question_move
-    v.move = question_move(q)
     if re.search(r"월별|월간|매월|(?<!\d)\d{1,2}\s*월(?!\s*세)|지난달|이번\s*달", q):
         v.cycle.add("M")
 
@@ -189,6 +187,9 @@ def parse_question(question, filters=None, today=None, region_dict=None) -> Quer
         if not SIDO_ALIAS.get(norm(r)) and r != "전국" and (SUB_RE.match(n) or n in URBAN):
             subs.append(n)
     v.subs = list(dict.fromkeys(subs))
+    # 이동 범위·방향·출발지→도착지 — 지역을 찾은 뒤 ('서울에서 부산으로' 는 지역이 둘일 때만 지역 이동으로)
+    from backend.rag.search.movement import question_move
+    v.move = question_move(q, f, places=len(v.sido) + len(v.subs))
 
     lex = " ".join(keep)
     lex = THRESH_RE.sub(" ", BIGNUM_RE.sub(" ", lex))
