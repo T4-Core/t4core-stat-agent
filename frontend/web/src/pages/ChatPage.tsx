@@ -41,7 +41,8 @@ export function ChatPage() {
 
   if (!turns.length) {
     return (
-      <Frame variant="main">
+      // [CHANGED] 이전: 상단 Agent/History 탭 — 왼쪽 History 목록이 대신하므로 비움(center={null})
+      <Frame variant="main" center={null}>
         <div className="chat-home-stage">
           <QuestionHome onSubmit={start} disabled={sending} />
         </div>
@@ -52,7 +53,7 @@ export function ChatPage() {
   }
 
   return (
-    <Frame variant="wide">
+    <Frame variant="wide" center={null}>
       <RoomList rooms={rooms} activeId={conversationId} />
       <section className="chat-stage" aria-label="대화">
         <Thread turns={turns} sending={sending} onSend={go} />

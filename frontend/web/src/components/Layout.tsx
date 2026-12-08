@@ -50,7 +50,9 @@ export function StageLayout() {
 
 export type FrameVariant = 'main' | 'generating' | 'select' | 'result' | 'wide' | 'detail' | 'history';
 
-export function Frame({ variant, active = 'agent', children }: { variant: FrameVariant; active?: 'agent' | 'history'; children: ReactNode }) {
+// [CHANGED] 이전: center 인자 없음(항상 Agent/History 탭 표시) — 멀티턴 화면은 왼쪽 History 목록이 탭을 대신하므로
+// 탭 자리에 다른 내용을 넣거나(center) null 로 비울 수 있게 함
+export function Frame({ variant, active = 'agent', center, children }: { variant: FrameVariant; active?: 'agent' | 'history'; center?: ReactNode; children: ReactNode }) {
   return (
     <>
       <div className={`frame frame-${variant}`} />
@@ -59,10 +61,12 @@ export function Frame({ variant, active = 'agent', children }: { variant: FrameV
           <span className="logo-box"><span /></span>
           <span className="logo-text">T4core</span>
         </Link>
-        <nav className={`nav-tab nav-${active}`} aria-label="주요 메뉴">
-          <Link to="/" aria-current={active === 'agent' ? 'page' : undefined}>Agent</Link>
-          <Link to="/history" aria-current={active === 'history' ? 'page' : undefined}>History</Link>
-        </nav>
+        {center !== undefined ? center : (
+          <nav className={`nav-tab nav-${active}`} aria-label="주요 메뉴">
+            <Link to="/" aria-current={active === 'agent' ? 'page' : undefined}>Agent</Link>
+            <Link to="/history" aria-current={active === 'history' ? 'page' : undefined}>History</Link>
+          </nav>
+        )}
         <AdminEntry />
       </header>
       {children}
