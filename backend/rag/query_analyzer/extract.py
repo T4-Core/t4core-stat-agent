@@ -35,10 +35,34 @@ def recent_spans(question, today=None):
 def resolve_relative_time(question, today=None):
     """'작년', '최근 5년', '2010년대', '지난달' 등을 기준일 기준 연도로 바꿈.
     '요즘', '코로나 전후'처럼 기준이 애매한 표현은 질문을 바꾸지 않음 (rule_extract 가 시점 값만 넣음). '최근 N년'은 올해 자료가 아직 없을 수 있어 작년까지.
+    'N년 전' · '전년' 은 질문에 연도가 있으면 그 연도 기준 ('2024년 … 5년 전보다' → 2019년, '2024년 … 전년 대비' → 2023년)
     반환: (바뀐 질문, 바꾼 내역)"""
+    q, notes, _ = _resolve_relative(question, today)
+    return q, notes
+
+
+def relative_pairs(question, today=None):
+    """질문의 연도를 기준으로 푼 상대 시점 [(기준 연도, 푼 연도)] — 검증이 하위 질문에도 푼 연도를 넣을 때 씀"""
+    return _resolve_relative(question, today)[2]
+
+
+# '전년 대비' · '전년도보다' · '전년과' · '전년 동기 대비' — '전년' 은 질문 속 연도의 바로 앞 해 (연도가 없으면 그대로 둠)
+PREV_YEAR_RE = re.compile(r"(?<![가-힣])전년(?:도)?(?=\s*(?:대비|보다|과|와|에\s*비해|비|동기|수준|값|기준))")
+
+
+def _anchor_year(text, pos):
+    """pos 앞의 마지막 연도, 없으면 질문 속 가장 늦은 연도 (없으면 None)"""
+    before = [int(m.group(1)) for m in YEAR_RE.finditer(text[:pos])]
+    if before:
+        return before[-1]
+    every = [int(m.group(1)) for m in YEAR_RE.finditer(text)]
+    return max(every) if every else None
+
+
+def _resolve_relative(question, today=None):
     today = today or date.today()
     Y, M = today.year, today.month
-    q, notes = question, []
+    q, notes, pairs = question, [], []
 
     def sub(pattern, repl):
         nonlocal q
@@ -54,7 +78,24 @@ def resolve_relative_time(question, today=None):
         a, b = Y - int(m.group(1)), Y - 1
         return " ".join(f"{y}년" for y in range(a, b + 1)) if b - a + 1 <= MAX_RANGE_YEARS else f"{a}년~{b}년"
     sub(RECENT_SPAN_RE.pattern, recent)
-    sub(r"(?<!\d)(\d{1,2})\s*년\s*전(?![국체년반부])", lambda m: f"{Y - int(m.group(1))}년")
+    def years_ago(m):  # 질문에 연도가 있으면 그 연도에서 N년 전, 없으면 기준일에서
+        base = _anchor_year(q, m.start())
+        if base is None:
+            return f"{Y - int(m.group(1))}년"
+        pairs.append((base, base - int(m.group(1))))
+        return f"{base - int(m.group(1))}년"
+    sub(r"(?<!\d)(\d{1,2})\s*년\s*전(?![국체년반부])", years_ago)
+
+    def prev_year(m):
+        base = _anchor_year(q, m.start())
+        if base is None:
+            return m.group(0)
+        pairs.append((base, base - 1))
+        return f"{base - 1}년"
+    q2 = PREV_YEAR_RE.sub(lambda m: prev_year(m), q)
+    if q2 != q:
+        notes.append(f"전년 → 질문 속 연도의 앞 해 {[b for _, b in pairs][-1]}년")
+        q = q2
     sub(r"(?<!\d)(\d{1,2})\s*년\s*(뒤|후)(?!반)", lambda m: f"{Y + int(m.group(1))}년")
     q = resolve_decades(q, Y, notes)
     sub(r"지난\s*달", lambda m: f"{Y if M > 1 else Y - 1}년 {M - 1 if M > 1 else 12}월")
@@ -63,7 +104,7 @@ def resolve_relative_time(question, today=None):
     sub(r"작년|지난\s*해", lambda m: f"{Y - 1}년")
     sub(r"올해|금년", lambda m: f"{Y}년")
     sub(r"내년", lambda m: f"{Y + 1}년")
-    return q, notes
+    return q, notes, pairs
 
 
 # ---- 1-1) 연대 → 연도 범위 ----

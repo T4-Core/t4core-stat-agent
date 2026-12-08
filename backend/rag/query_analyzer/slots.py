@@ -196,7 +196,7 @@ def build_slot_messages(question, today=None):
     """반환: (messages, info). info = 코드 추출·용어 사전 결과 (검증에서 다시 씀)"""
     from backend.core.settings import get_settings
 
-    from .extract import recent_spans
+    from .extract import recent_spans, relative_pairs
     q2, found, notes = rule_extract(question, today)  # 코드 추출 (상대 시점 변환 포함)
     hits = lookup_terms(q2)  # 용어 사전
     relaxed = getattr(get_settings(), "slot_prompt_mode", "strict") == "relaxed"
@@ -205,7 +205,8 @@ def build_slot_messages(question, today=None):
                                      build_term_block(hits), build_hint_block(found), wrap_question(q2)] if p)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     return messages, {"input_question": q2, "rule_found": found, "time_notes": notes, "term_hits": hits,
-                      "time_spans": recent_spans(question, today)}  # '최근 N년' 기간 — 검증이 줄어든 시점을 되돌림
+                      "time_spans": recent_spans(question, today),  # '최근 N년' 기간 — 검증이 줄어든 시점을 되돌림
+                      "time_pairs": relative_pairs(question, today)}  # 질문 연도 기준 'N년 전'·'전년' — 하위 질문에도 넣음
 
 
 def call_slots(question, today=None, max_tokens=1200):
