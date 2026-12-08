@@ -69,11 +69,12 @@ OVERLAY_MODES = {"line": "lines", "bar": "bars"}   # 두 차트가 모두 이 �
 OVERLAY_SCALE_RATIO = 10                           # 두 값의 최댓값 비율이 이 이상이면 → combo (큰 값 막대 · 작은 값 선)
 # [NEW 11-25 5단계] 관계 차트: 사용자가 이 차트를 요청했고 하위질문마다 지표 하나씩이면, 모듈 5 가 차트들을 범주로 짝지어 하나로 그린다
 #   (모듈 3 은 서로 다른 표의 하위질문을 한 차트로 계산하지 못해 각각 막대가 된다. 15유형 테스트 산점도 · 버블 · 레이더 실패 원인)
-#   값: (차트 수 최소, 최대, 범주 수 최소, 최대). 산점도·버블의 범주 = 점, 레이더의 범주 = 계열(다각형), 레이더의 차트 = 지표 축
+#   값: (차트 수 최소, 최대, 범주 수 최소, 최대). 산점도·버블의 범주 = 점, 레이더의 범주 = 계열(다각형), 레이더의 차트 = 지표 축. None = 최대 없음
 RELATION_OVERLAYS = {"scatter": (2, 2, 5, None),      # x · y (모듈 3 산점도 조건 min_points_5 와 같은 점 수)
                      "bubble": (3, 3, 3, None),       # x · y · 원 크기
-                     "radar": (3, 12, 1, 8)}          # 지표 축 3~12개 (모듈 3 레이더 조건과 같음) · 다각형 8개까지 · 단위가 같아야 함
-                                                      # [CHANGED 11-27] 축 8 → 12. 한 해의 월 · 분기가 범주면 축 = 주기 칸 3~12 · 다각형 = 차트 2~8 (chart_type_overlay)
+                     "radar": (3, None, 1, None)}     # 지표 축 3개 이상 (모듈 3 레이더 조건과 같음) · 다각형 1개 이상 · 단위가 같아야 함
+                                                      # [CHANGED 12-08] 최대를 없앴다 (이전: 축 3~12개 · 다각형 8개까지 — 17개 시도 × 지표 4개가 막대 4개로 나갔다)
+                                                      # 한 해의 월 · 분기가 범주면 축 = 주기 칸 3개 이상 · 다각형 = 차트 2개 이상 (chart_type_overlay)
 
 # ── ③-1 요청한 나눔 (고도화 2단계: chart_type_axes.py) ──
 # 비교축 말 → 축 이름. 여기 없는 말(예: '가구원수')은 그 말 자체를 축으로 보고, 열 이름에 그 말이 든 열과 맞춘다
@@ -88,6 +89,11 @@ SEX_WORDS = ["남자", "여자", "남성", "여성"]                            
 REGION_SUFFIXES = ["특별시", "광역시", "특별자치시", "특별자치도", "도"]   # 값이 지역 이름인지
 AGE_TARGET_WORDS = ["고령자", "노인", "고령인구", "영유아", "유소년인구", "생산연령인구"]   # 대상이 연령 범위를 뜻하는 말
 CATEGORY_INTENTS = ["비교", "순위", "구성비"]   # 요청한 나눔이 표에 없을 때 다른 나눔을 범주로 남겨 두는 의도 (안전장치)
+# [NEW 12-08] 항목이 2개 이상이면 요청한 나눔으로 보는 슬롯 (chart_type_axes.classify_dims). 그 슬롯 값으로 거른 열
+#   (filter_info.slot_cols)에 값이 2개 이상 남으면 범주 · 계열로 쓴다. '2024년 서울·경기·경남의 중국·베트남·태국·미국·우즈베키스탄 국적
+#   외국인' → 지역 3 × 국적 5. 이전: 비교축 · 성별 · 지역만 나눔으로 봐서 국적이 '요청하지 않은 나눔' 으로 빠졌다 (레이더 → 도넛 → 막대).
+#   SLOT_KEYS 중 시점(시점 축) · 지표(지표 열) · 비교축(축 이름) · 연령(나이 범위)은 따로 다루므로 뺐다
+ITEM_SPLIT_SLOTS = ["지역", "전출지", "전입지", "국적", "대상", "성별", "조건", "이동"]
 
 # ── ④-1 차트 요청 · 데이터 모양 점수 (고도화 3단계: chart_type_preference.py) ──
 # 질문 속 말 → 차트. 긴 말부터 찾고 찾은 부분은 지운다 ('누적 막대' 안의 '막대'를 다시 잡지 않음)
@@ -159,19 +165,22 @@ MEASURE_TO_CHARTS = {
 
 # 차트별 requirements (데이터가 지켜야 할 조건 이름) — 모듈 3 에 넘겨 계산 뒤에 판정한다
 # [CHANGED 11-24] 모듈 2 는 이 조건으로 후보를 거르지 않는다 (빈 좌표 판정은 chart_type_frames.py). 이전 profile 추정 판정(REQ_CHECKS)은 없앴다
+# [CHANGED 12-08] 최대 개수(max_categories_N)를 모두 없앴다 — 항목이 많아도 그린다 (최소 개수만 남김).
+#   이전: 막대 20 · 원 · 도넛 5 · 레이더 12 를 넘으면 모듈 3 이 대체 차트로 바꿨다 (시도 17곳 도넛 → 막대, 17개 시도 레이더 → 막대)
 CHART_REQUIREMENTS = {
     "line":        ["time_axis_required", "min_points_3"],
     "area":        ["time_axis_required", "min_points_3"],
     # min_categories_2: 값 1개짜리 막대를 만들지 않는 안전망. 모듈 3 이 계산한 차트 내용으로 판정한다
     #   (대체 차트는 모듈 3 이 자기 기본 조건으로 검증하므로 dumbbell 에는 붙이지 않는다 — 붙여도 효과 없음)
-    "bar":         ["max_categories_20", "min_categories_2"],
+    "bar":         ["min_categories_2"],
     "stacked_bar": ["non_negative", "parts_sum_to_total", "min_categories_2"],
     "pyramid":     ["two_series_required", "non_negative", "category_axis_required"],
-    "pie":         ["non_negative", "parts_sum_to_total", "max_categories_5", "min_categories_2"],
-    "donut":       ["non_negative", "parts_sum_to_total", "max_categories_5", "min_categories_2"],
+    # 원 · 도넛은 모듈 3 기본 조건에 single_split 이 더 붙는다 (조각 이름이 나눔 둘을 합친 것이면 막대로. 요청한 원 · 도넛은 보지 않음)
+    "pie":         ["non_negative", "parts_sum_to_total", "min_categories_2"],
+    "donut":       ["non_negative", "parts_sum_to_total", "min_categories_2"],
     "bubble":      ["three_measures_required"],
     "combo":       ["time_axis_required", "two_series_required", "min_points_3"],
-    "radar":       ["min_categories_3", "max_categories_12"],      # [CHANGED 11-27] 8 → 12 (1월~12월 축)
+    "radar":       ["min_categories_3"],
     "map":         ["region_dimension_required"],
     "heatmap":     ["two_dimensions_required"],
     "treemap":     ["non_negative", "parts_sum_to_total", "min_categories_2"],

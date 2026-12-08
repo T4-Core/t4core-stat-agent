@@ -30,8 +30,9 @@ SPECS: dict[str, ChartSpec] = {
     # [CHANGED] 이전: ("series",)   — y2 는 단위가 다른 지표 2개일 때만 (content._dual_axis). 필수가 아니라 y 하나만으로도 그려진다
     "line": ChartSpec("꺾은선", ("x", "y"), ("series", "y2"), requirements=("time_axis_required", "min_points_3"),
                       axis_rules={"y": "free", "y2": "free"}),
-    "bar": ChartSpec("막대", ("x", "y"), ("series",), requirements=("max_categories_20",), category="x",
-                     axis_rules={"y": "include_zero"}),
+    # [CHANGED 12-08] max_categories_20 삭제 — 최대 개수는 그리기 조건이 아니다 (막대가 20개를 넘어도 그린다).
+    #   '가장 ○○한 것 하나' 를 넓혀 그리는 순위 막대의 상위 20개는 planner.WIDEN_TOP 이 따로 정한다
+    "bar": ChartSpec("막대", ("x", "y"), ("series",), category="x", axis_rules={"y": "include_zero"}),
     # [CHANGED 11-25 6-1] two_series_required 추가 — 계열이 1개면 쌓을 것이 없어 일반 막대와 같다. 이전에는 HCX 가 계열을
     #   하나만 고르면(남녀 중 하나) 누적 막대가 그대로 통과했다 (모듈 2 는 '쌓을 계열 2개 이상' 으로 이미 막는다). 실패하면 다음 대체 후보로
     "stacked_bar": ChartSpec("누적 막대", ("x", "y", "series"),
@@ -46,11 +47,13 @@ SPECS: dict[str, ChartSpec] = {
     "area": ChartSpec("면적", ("x", "y"), ("series",),
                       requirements=("time_axis_required", "min_points_3", "non_negative"), non_negative=("y",),
                       axis_rules={"y": "zero"}),
+    # [CHANGED 12-08] max_categories_5 삭제 (조각이 6개 이상이어도 그린다) · single_split 추가: 조각 이름이 나눔 둘 이상을 합친 것
+    #   ('서울특별시 · 중국')이면 대체 차트(묶음 막대)로. 사용자가 원 · 도넛을 이름으로 요청했으면 보지 않는다 (WAIVED_IF_REQUESTED)
     "pie": ChartSpec("원형", ("label", "value"),
-                     requirements=("non_negative", "parts_sum_to_total", "max_categories_5"),
+                     requirements=("non_negative", "parts_sum_to_total", "single_split"),
                      non_negative=("value",), category="label"),
     "donut": ChartSpec("도넛", ("label", "value"),
-                       requirements=("non_negative", "parts_sum_to_total", "max_categories_5"),
+                       requirements=("non_negative", "parts_sum_to_total", "single_split"),
                        non_negative=("value",), category="label"),
     "bubble": ChartSpec("버블", ("x", "y", "size"), ("label", "series"), rows="joined",
                         requirements=("three_measures_required", "non_negative"), non_negative=("size",),
@@ -59,9 +62,9 @@ SPECS: dict[str, ChartSpec] = {
                        requirements=("time_axis_required", "two_series_required", "min_points_3"),
                        # 왼쪽 y 는 막대(options.marks) → 0 을 기준선으로. 오른쪽 y2 는 선 → 데이터 범위
                        axis_rules={"y": "include_zero", "y2": "free"}),
-    # [CHANGED 11-27] max_categories_8 → 12 (같은 주기끼리 견주는 레이더: 1월~12월. 모듈 2 CHART_REQUIREMENTS 와 같다)
-    "radar": ChartSpec("레이더", ("label", "series", "value"), requirements=("min_categories_3", "max_categories_12"),
-                       category="label"),
+    # [CHANGED 12-08] max_categories_12 삭제 — 축이 13개 이상이어도 그린다 (17개 시도가 축). 최소 3개만 (모듈 2 CHART_REQUIREMENTS 와 같다)
+    #   이전 [11-27]: max_categories_8 → 12 (같은 주기끼리 견주는 레이더: 1월~12월)
+    "radar": ChartSpec("레이더", ("label", "series", "value"), requirements=("min_categories_3",), category="label"),
     "map": ChartSpec("맵", ("region", "value"), requirements=("region_dimension_required",), category="region"),
     "heatmap": ChartSpec("히트맵", ("x", "y", "value"), requirements=("two_dimensions_required",)),
     "treemap": ChartSpec("트리맵", ("parent", "label", "value"), requirements=("non_negative", "parts_sum_to_total"),
@@ -74,9 +77,17 @@ SPECS: dict[str, ChartSpec] = {
 }
 
 
-def requirements_for(chart_type: str, given: list[str] | None = None) -> list[str]:
+# [NEW 12-08] 사용자가 그 차트를 이름으로 요청했으면 보지 않는 조건 (요청이 우선한다).
+#   single_split: 원 · 도넛의 조각이 나눔 하나로만 나뉘는가 — '서울·경기·경남의 국적별 비중을 도넛으로' 처럼 요청했으면
+#   조각 이름이 '서울특별시 · 중국' 이어도 그린다. 요청하지 않았으면 묶음 막대로 대체한다
+WAIVED_IF_REQUESTED = ("single_split",)
+
+
+def requirements_for(chart_type: str, given: list[str] | None = None, requested: bool = False) -> list[str]:
     """검증할 조건 = 모듈 2 가 넘긴 것 + 이 차트의 기본 조건 (중복 제거, 넘긴 순서 유지)
 
     대체 차트는 모듈 2 가 조건을 넘기지 않으므로 given 없이 불러 기본 조건만 쓴다.
+    requested: [NEW 12-08] 사용자가 이 차트를 이름으로 요청했는가 → WAIVED_IF_REQUESTED 를 뺀다
     """
-    return list(dict.fromkeys([*(given or []), *SPECS[chart_type].requirements]))
+    out = list(dict.fromkeys([*(given or []), *SPECS[chart_type].requirements]))
+    return [r for r in out if not (requested and r in WAIVED_IF_REQUESTED)]

@@ -47,7 +47,6 @@ from backend.agent.chart_calculate.display import (STANDARD_UNITS, data_digits, 
                                                    register, result_unit, selected_percent, unit_of)
 from backend.agent.chart_calculate.select import (age_span, AGE_HINTS, CATEGORY_HINTS, ITEM_COL, REGION_HINTS, VALUE_COL, find_item_column,
                                                    region_key, region_value, select_rows)
-from backend.agent.chart_calculate.specs import requirements_for
 from backend.agent.index_scale import SCALE_NAME, index_scale
 from backend.agent.period_cycle import cycle_info, year_labels
 from backend.core.korean import josa, strip_unit
@@ -80,6 +79,10 @@ _SUMMARY_FALSE = ("구성비",)                              # 질문에 있어�
 #   셀 때 빼는 일반 낱말 · 낱말을 나누는 기호. 골든 12-05 '고용허가제로 사증발급인정서를 받은 여성은 … 몇 명' ↔ 항목 '고용허가제 사증발급인정서 발급 현황'
 _GENERIC_ITEM_WORDS = {"현황", "추이", "통계", "실태", "규모"}
 _ITEM_WORD_SPLIT = re.compile(r"[\s·,/\-_()（）]+")
+# [NEW 12-08] '가장 ○○한 것 하나' 를 넓혀 그릴 때 차트에 남길 최대 개수 (_Planner.widen_single_pick).
+#   이전: 차트 조건의 max_categories_N 을 빌려 썼다. 차트 조건에서 최대 개수를 없앴으므로 (specs · 모듈 2 CHART_REQUIREMENTS)
+#   이 값만 이전 그대로 따로 둔다 — '시군구 중 가장 많은 곳' 이 막대 229개가 되지 않게 (시도 17곳은 그대로 모두 그린다)
+WIDEN_TOP = {"bar": 20, "pie": 5, "donut": 5, "radar": 12}
 
 
 def _item_words_in(item: str, text: str) -> bool:
@@ -1952,7 +1955,7 @@ class _Planner:
         검증(min_categories_2)에 걸려 차트가 없었다 (골든 one_20261126_174403). 가장 ○○한 것은 질문용 계산(extreme)이 답하고,
         모듈 5 가 그 점을 차트 위에 강조한다 (draw_chart_highlight).
           비교 대상이 시점뿐 (해끼리)        → raw: 시간 순서 그대로 (작은 순으로 정렬하면 연도 순서가 섞인다)
-          비교 대상이 지역 등 범주           → rank 전체 (정렬 방향은 질문이 묻는 쪽). 차트 한도(max_categories_N)를 넘으면 그 개수까지
+          비교 대상이 지역 등 범주           → rank 전체 (정렬 방향은 질문이 묻는 쪽). 한도(WIDEN_TOP, 막대 20개)를 넘으면 그 개수까지
           시점도 범주도 여럿 (시점마다 비교) → 그대로 (시점마다 1개씩이라 이미 여럿)
           값이 하나뿐                       → 그대로 (넓힐 것이 없다. 검증이 '값 1개' 로 알린다)
         '상위 3개' 처럼 2개 이상을 원하는 순위는 건드리지 않는다. 반환: (차트 단계 연산, 인자)"""
@@ -1973,8 +1976,7 @@ class _Planner:
             return op, d
         kind = (d.kind or "max") if op == "extreme" else (d.kind or ("min" if d.order == "asc" else "max"))
         order = "asc" if kind == "min" else "desc"
-        given = chart.requirements if chart_type == chart.chart_type else None      # 모듈 2 조건은 1순위 차트의 것
-        limit = next((int(m[1]) for r in requirements_for(chart_type, given) if (m := re.fullmatch(r"max_categories_(\d+)", r))), None)
+        limit = WIDEN_TOP.get(chart_type)       # [CHANGED 12-08] 이전: 차트 조건의 max_categories_N (같은 값)
         n = len(sel.rows) if others else n_time
         cleared = d.model_copy(update={"top_n": None, "kind": None, "order": None, "denominator": None})
         self.single_pick[tag] = kind

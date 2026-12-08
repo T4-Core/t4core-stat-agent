@@ -30,15 +30,16 @@ def test_trace_keeps_prompt_raw_reply_and_display_text():
 
 
 def test_trace_records_failed_original_and_fallback():
-    rows = [["2025", f"지역{i:02d}", "인구수(명)", 10.0 + i] for i in range(17)]
-    rec = view(rows, REGION_COLS)
+    # [CHANGED 12-08] 원이 떨어지는 이유: 이전 조각 17개 > 최대 5개 → 조각 이름이 나눔 둘(지역 × 성별)을 합친 것 (single_split)
+    rows = [["2025", f"지역{i:02d}", s, "인구수(명)", 10.0 + i] for i in range(17) for s in ("남자", "여자")]
+    rec = view(rows, ["시점", "행정구역별", "성별", "항목", "값"])
     charts = [ChartRequest(chart_id="c4", chart_type="pie", fallback_chart="bar")]
     decision = Decision.model_validate({"charts": [{"chart_id": "c4", "record_id": rec.id, "select": {}}]})
     t = run_module3_trace(request(charts, [rec]), decision=decision)
     assert t.decide.skipped and t.decide.messages == []
     tried = t.charts["c4"].attempts
     assert [(a.content.chart_type, a.check.passed) for a in tried] == [("pie", False), ("bar", True)]
-    assert tried[0].check.failed == ["max_categories_5"] and len(tried[0].content.rows) == 17
+    assert tried[0].check.failed == ["single_split"] and len(tried[0].content.rows) == 34
     assert t.output.validation["c4"].final_chart_type == "bar"
 
 
