@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PlotlyFigure } from '../api/types';
 import { highlightColors, paintFigure, signedBarColors, sliceColors, type ChartPaint } from './chartColors';
+import { startChartDraw } from './chartMotion';
 
 const PALETTE = ['#7ba39d', '#3f6661', '#b9ccc8', '#5f8b85', '#dce9e6', '#8a9794'];
 const FONT = 'Pretendard Variable, Pretendard, sans-serif';
@@ -26,6 +27,8 @@ type Props = {
   plotlyLegend?: boolean;
   /** true 면 모듈 5가 만든 모양 그대로 (화살표 주석 포함). 관리자 콘솔의 모듈 5 점검용 */
   original?: boolean;
+  /** [NEW 12-08] 값이 있으면 '그려지는' 효과를 켭니다 (결과 페이지만, chartMotion.ts). 화면에 붙은 뒤 이 시간(ms)이 지나면 좌표계부터 나타납니다 */
+  drawAfter?: number;
 };
 
 function rgba(hex: string, alpha: number) {
@@ -144,7 +147,7 @@ function takeFallback(figure: PlotlyFigure): PlotlyFigure | null {
   return { data: fallback.data, layout: { ...base, ...(fallback.layout ?? {}) } };
 }
 
-export function PlotlyChart({ figure, width, height, scale = 1, chartType, paint, plotlyLegend = true, original = false }: Props) {
+export function PlotlyChart({ figure, width, height, scale = 1, chartType, paint, plotlyLegend = true, original = false, drawAfter }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState(false);
   const paintKey = useMemo(() => JSON.stringify(paint ?? {}), [paint]);
@@ -154,9 +157,13 @@ export function PlotlyChart({ figure, width, height, scale = 1, chartType, paint
     if (!element) return;
     let cancelled = false;
     let purge: (() => void) | undefined;
+    let stopDraw: (() => void) | undefined;
+    const mountedAt = performance.now();
     setFailed(false);
     // 다 그리면 data-ready="true" (관리자 보고서는 이것을 보고 그림을 뜹니다. 지도 대신 칸 지도를 그릴 때도 다 그린 뒤)
     delete element.dataset.ready;
+    // [NEW 12-08] 그려지는 효과: Plotly 가 그리는 동안 다 그려진 모습이 먼저 비치지 않게 숨겨 둡니다 (motion.css)
+    if (drawAfter !== undefined) element.classList.add('chart-hold');
 
     import('plotly.js-dist-min')
       .then(async ({ default: Plotly }) => {
@@ -180,17 +187,22 @@ export function PlotlyChart({ figure, width, height, scale = 1, chartType, paint
           if (!backup || cancelled) throw error;
           await draw(backup);
         }
-        if (!cancelled) element.dataset.ready = 'true';
+        if (cancelled) return;
+        element.dataset.ready = 'true';
+        // [NEW 12-08] 페이지 등장 효과가 끝날 때(drawAfter)까지 남은 시간만 기다렸다가 그리기 시작합니다. Plotly 를 늦게 불러왔으면 바로 시작
+        if (drawAfter !== undefined) stopDraw = startChartDraw(element, Math.max(0, drawAfter - (performance.now() - mountedAt)));
       })
       .catch(() => { if (!cancelled) setFailed(true); });
 
     return () => {
       cancelled = true;
+      stopDraw?.();
+      element.classList.remove('chart-hold');
       purge?.();
     };
     // paint 는 내용(paintKey)이 바뀔 때만 다시 그립니다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [figure, height, scale, width, paintKey, plotlyLegend, original]);
+  }, [figure, height, scale, width, paintKey, plotlyLegend, original, drawAfter]);
 
   if (failed) return <p className="chart-failed" style={{ width, height }}>차트를 표시하지 못했어요.</p>;
   return <div className="plotly-chart" ref={ref} data-chart-type={chartType} style={{ width, height }} role="img" aria-label="통계 차트" />;

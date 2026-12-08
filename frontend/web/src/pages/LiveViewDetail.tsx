@@ -72,12 +72,12 @@ export function LiveViewDetail() {
 
   return (
     <Frame variant="detail">
-      <Link className="back-button" to={`/result/${run.id}`}><img src={back} alt="" width={16} height={16} />결과로 돌아가기</Link>
-      <QueryPill className="detail-pill live-detail-pill" question={run.question} tags={run.tags.slice(0, 3)} />
-      <button type="button" className="csv-button" onClick={() => downloadText(`kosis-view-${current.no}.csv`, `﻿${csv}`)}><img src={download} alt="" width={16} height={16} />CSV 내려받기</button>
-      <a className="kosis-button" href={current.url || 'https://kosis.kr'} target="_blank" rel="noreferrer">KOSIS 원본 열기<img src={external} alt="" width={15} height={15} /></a>
+      <Link className="back-button enter" to={`/result/${run.id}`}><img src={back} alt="" width={16} height={16} />결과로 돌아가기</Link>
+      <QueryPill className="detail-pill live-detail-pill enter" question={run.question} tags={run.tags.slice(0, 3)} />
+      <button type="button" className="csv-button enter" onClick={() => downloadText(`kosis-view-${current.no}.csv`, `﻿${csv}`)}><img src={download} alt="" width={16} height={16} />CSV 내려받기</button>
+      <a className="kosis-button enter" href={current.url || 'https://kosis.kr'} target="_blank" rel="noreferrer">KOSIS 원본 열기<img src={external} alt="" width={15} height={15} /></a>
 
-      <aside className="view-side live-side">
+      <aside className="view-side live-side enter">
         <header><img src={layers} alt="" width={34} height={34} /><h2>사용한 View</h2><span className="count-chip">{details.length}개</span></header>
         <p className="view-side-sub">답변에 사용한 통계표예요</p>
         <div className="live-view-list">
@@ -109,7 +109,7 @@ export function LiveViewDetail() {
         )}
       </aside>
 
-      <section className="view-main">
+      <section className="view-main enter">
         <h1><span className="view-title-no">{current.no}</span><span className="live-title" title={current.title}>{current.title}</span></h1>
         <div className="view-chips">{current.chips.map((chip, index) => <span key={chip} className={index === 0 ? 'on' : ''}>{chip}</span>)}</div>
         <div className="view-columns">

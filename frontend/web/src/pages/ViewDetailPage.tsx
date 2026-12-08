@@ -42,12 +42,12 @@ function ExampleViewDetail() {
 
   return (
     <Frame variant="detail">
-      <Link className="back-button" to={`/result/${run.id}`}><img src={back} alt="" width={16} height={16} />결과로 돌아가기</Link>
-      <QueryPill className="detail-pill" question={run.question} tags={run.tags.slice(0, 3)} />
-      <button type="button" className="csv-button" onClick={() => downloadText(`kosis-view-${second ? 2 : 1}.csv`, `﻿${csv}`)}><img src={download} alt="" width={16} height={16} />CSV 내려받기</button>
-      <a className="kosis-button" href="https://kosis.kr" target="_blank" rel="noreferrer">KOSIS 원본 열기<img src={external} alt="" width={15} height={15} /></a>
+      <Link className="back-button enter" to={`/result/${run.id}`}><img src={back} alt="" width={16} height={16} />결과로 돌아가기</Link>
+      <QueryPill className="detail-pill enter" question={run.question} tags={run.tags.slice(0, 3)} />
+      <button type="button" className="csv-button enter" onClick={() => downloadText(`kosis-view-${second ? 2 : 1}.csv`, `﻿${csv}`)}><img src={download} alt="" width={16} height={16} />CSV 내려받기</button>
+      <a className="kosis-button enter" href="https://kosis.kr" target="_blank" rel="noreferrer">KOSIS 원본 열기<img src={external} alt="" width={15} height={15} /></a>
 
-      <aside className="view-side">
+      <aside className="view-side enter">
         <header><img src={layers} alt="" width={34} height={34} /><h2>사용한 View</h2><span className="count-chip">2개</span></header>
         <p className="view-side-sub">차트 하나에 View 하나씩 썼어요</p>
         <Link className={second ? 'view-item' : 'view-item on'} to={`/result/${run.id}/tables/1`}>
@@ -71,7 +71,7 @@ function ExampleViewDetail() {
         <div className="condition-ok"><img src={checkDark} alt="" width={16} height={16} />조건 3개를 모두 맞췄어요</div>
       </aside>
 
-      <section className="view-main">
+      <section className="view-main enter">
         <h1><span className="view-title-no">{second ? 2 : 1}</span>{second ? '인구총조사 · 가구원수별 가구 (전체 · 1인)' : '인구총조사 · 가구원수별 가구 (1인 가구)'}</h1>
         <div className="view-chips">{chips.map((chip, index) => <span key={chip} className={index === 0 ? 'on' : ''}>{chip}</span>)}</div>
         <div className="view-columns">

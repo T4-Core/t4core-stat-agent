@@ -11,6 +11,7 @@ import vizIcon from '../assets/figma/viz-icon.svg';
 import { Character } from '../character';
 import { Frame, QueryPill } from '../components/Layout';
 import { badgeStyle } from '../components/chartColors';
+import { AFTER_PAGE_ENTER } from '../components/chartMotion';
 import { ResultDetailModal } from '../components/ResultDetailModal';
 import { AnswerCard } from '../components/result/AnswerCard';
 import { unitLine, VizCard } from '../components/result/VizCard';
@@ -24,6 +25,7 @@ const SUGGESTIONS = ['시도별로 나눠서 보여줘', '연령대별로는 어
 
 type MiniProps = { chart: ChartSpec; width: number; height: number; compact: boolean };
 
+// [CHANGED 12-08] 결과 페이지의 차트는 카드가 떠오른 뒤(AFTER_PAGE_ENTER) 좌표계부터 그려집니다 (components/chartMotion.ts)
 function MiniChartCard({ chart, width, height, compact }: MiniProps) {
   const isCombo = chart.kind === 'combo' && !chart.figure;
   return (
@@ -36,7 +38,7 @@ function MiniChartCard({ chart, width, height, compact }: MiniProps) {
           <span><i className="line" style={chart.sourceColors ? { background: chart.sourceColors[1] } : undefined} />1인 가구 비율 (%, 오른쪽)</span>
         </div>
       )}
-      <StatChart chart={chart} width={width} height={height} scale={compact ? 0.72 : 1} />
+      <StatChart chart={chart} width={width} height={height} scale={compact ? 0.72 : 1} drawAfter={AFTER_PAGE_ENTER} />
       <footer>
         <span>{isCombo ? `${chart.summary} · 27.2% → 31.7%` : chart.summary}</span>
         <em>{isCombo ? `${chart.delta} · +4.5%p` : chart.delta}</em>
@@ -92,18 +94,18 @@ export function ResultPage() {
 
   return (
     <Frame variant={mode === 'one' ? 'result' : 'wide'}>
-      <QueryPill className={mode === 'one' ? 'result-pill' : 'wide-pill'} question={run.question} tags={pillTags} />
+      <QueryPill className={mode === 'one' ? 'result-pill enter' : 'wide-pill enter'} question={run.question} tags={pillTags} />
 
       {mode === 'one' ? (
         <>
-          <VizCard view={view} chartIndex={chartIndex} onChartIndex={setChartIndex} actions={<>
+          <VizCard view={view} className="viz-card enter" animated chartIndex={chartIndex} onChartIndex={setChartIndex} actions={<>
             {total > 1 && <ViewToggle mode={mode} onChange={setMode} />}
             {total > 0 && <button type="button" className="icon-button" aria-label="차트 크게 보기" onClick={() => setDetail(true)}><img src={expandButton} alt="" width={32} height={32} /></button>}
           </>} />
 
-          <Character className="result-sloth" size="L" motion="success" />
+          <Character className="result-sloth enter" size="L" motion="success" />
 
-          <AnswerCard view={view}>
+          <AnswerCard view={view} className="answer-card enter">
             {(!view.live || (view.details?.length ?? 0) > 0) && (
               <Link className="table-link" to={`/result/${run.id}/tables/1`}>
                 <img src={tableIcon} alt="" width={16} height={16} />
@@ -115,7 +117,7 @@ export function ResultPage() {
         </>
       ) : (
         <>
-          <section className="result-card wide-card">
+          <section className="result-card wide-card enter">
             <header className="card-head">
               <img src={vizIcon} alt="" width={34} height={34} />
               <h2>시각화</h2>
@@ -137,21 +139,21 @@ export function ResultPage() {
             <footer className="card-foot"><span>{view.source}</span><a href={view.sourceUrl ?? 'https://kosis.kr'} target="_blank" rel="noreferrer">KOSIS에서 보기 ›</a></footer>
           </section>
 
-          <Character className="wide-sloth" size="S" motion="success" />
-          <div className="wide-bubble">
+          <Character className="wide-sloth enter" size="S" motion="success" />
+          <div className="wide-bubble enter-pop">
             <p>차트 {total}개를 나란히 놓았어요.</p>
             <p>오른쪽 위 버튼을 누르면 원래 크기로 돌아가요.</p>
           </div>
 
-          <AnswerCard view={view} className="wide-answer"
+          <AnswerCard view={view} className="wide-answer enter"
             actions={<button type="button" className="icon-button" aria-label="차트 크게 보기" onClick={() => setDetail(true)}><img src={moreButton} alt="" width={32} height={32} /></button>} />
         </>
       )}
 
-      <div className="suggestions">
+      <div className="suggestions enter">
         {SUGGESTIONS.map((label) => <button type="button" key={label} onClick={() => ask(label, chartCountForSuggestion(label))}>{label}</button>)}
       </div>
-      <form className="followup" onSubmit={submit}>
+      <form className="followup enter" onSubmit={submit}>
         <input ref={inputRef} value={followUp} placeholder="이어서 물어보세요…" aria-label="이어서 질문" onChange={(event) => setFollowUp(event.target.value)} />
         <button type="submit" aria-label="질문 보내기"><img src={send} alt="" width={44} height={44} /></button>
       </form>

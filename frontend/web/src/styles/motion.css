@@ -1,0 +1,124 @@
+/* [NEW 12-08] 화면 움직임
+   1단계: 페이지 등장 효과 — 새 페이지가 뜰 때 요소들이 아래에서 살짝 떠오르며 한꺼번에 나타납니다.
+   2단계: 메인 검색창 강조 — 검색창을 누르면 살짝 앞으로 나오며 테두리가 빛납니다.
+   3단계: 차트 그리기 — 결과 페이지에서 좌표계가 먼저 나타나고 그 위에 차트가 그려집니다.
+   4단계: 차트 넘기기 — 이전 · 다음 버튼(또는 차트 탭)을 누르면 차트가 옆으로 미끄러지며 바뀝니다.
+
+   ───────── 1단계: 페이지 등장 효과 ─────────
+   사용법 (요소의 className 에 붙입니다)
+   - enter     : 아래에서 떠오르며 나타나기
+   - enter-pop : 작게 시작해 톡 커지며 나타나기 (말풍선)
+   한 페이지의 요소는 모두 같은 때에 나타납니다. (요소마다 시작을 늦추면 왼쪽부터 차례로 뜨는 것처럼 보여서 순서를 두지 않습니다)
+
+   효과가 끝나면 아무 흔적 없이 원래 모습으로 돌아갑니다 (animation-fill-mode: backwards).
+   transform 대신 translate · scale 속성을 써서, 요소가 원래 가진 transform(가운데 맞춤 · 크기 조정)과 겹치지 않습니다. */
+
+:root {
+  --enter-duration: 2s; /* 나타나는 데 걸리는 시간 0.5*/
+  --enter-distance: 30px; /* 아래에서 떠오르는 거리 14*/
+  --enter-ease: cubic-bezier(0.22, 1, 0.36, 1); /* 빠르게 시작해 부드럽게 멈춤 */
+}
+
+/* 시작 모습만 정합니다. 끝 모습은 요소의 원래 값(투명도 등)이라 반투명 요소도 깜빡이지 않습니다. */
+@keyframes enter-rise { from { opacity: 0; translate: 0 var(--enter-distance); } }
+@keyframes enter-pop { from { opacity: 0; scale: 0.6; } }
+@keyframes enter-fade { from { opacity: 0; } }
+
+.enter { animation: enter-rise var(--enter-duration) var(--enter-ease) backwards; }
+.enter-pop { animation: enter-pop var(--enter-duration) var(--enter-ease) backwards; }
+
+/* 메인 캐릭터 주변의 작은 차트 카드: 다른 요소와 똑같이 서서히 보이면서, 카드는 작게 시작해 톡 커집니다.
+   (투명도는 묶음 전체에만 걸어서 다른 요소와 같은 빠르기로 보입니다. 점(float-dot)은 원래 반짝이는 움직임을 그대로 둡니다) */
+@keyframes enter-grow { from { scale: 0.6; } }
+.enter-float { animation: enter-fade var(--enter-duration) var(--enter-ease) backwards; }
+.enter-float > .float-slot { animation: enter-grow var(--enter-duration) var(--enter-ease) backwards; }
+
+/* ───────── 2단계: 메인 검색창 강조 ─────────
+   검색창을 눌러 커서가 깜빡이는 동안 살짝 떠오르고(앞으로 나오고) 테두리가 은은하게 빛납니다.
+   composer-lift 는 메인 페이지에서만 붙습니다. (/chat 첫 화면은 그대로) */
+.composer-lift {
+  transition: translate 0.3s var(--enter-ease), scale 0.3s var(--enter-ease), border-color 0.2s ease, box-shadow 0.3s ease;
+}
+.composer-lift:has(.composer-input input:focus) {
+  translate: 0 -3px;
+  scale: 1.01;
+  border-color: var(--primary-500);
+  box-shadow: 0 16px 32px rgba(63, 102, 97, 0.14);
+}
+/* 빛나는 테두리: 검색창 바로 바깥의 빛 고리가 천천히 밝아졌다 흐려지기를 되풀이합니다.
+   검색창 자체가 아니라 덧씌운 층(::after)이 깜빡이므로, 검색창에서 나가도 등장 효과가 다시 돌지 않습니다. */
+.composer-lift::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  box-shadow: 0 0 0 3px rgba(123, 163, 157, 0.3), 0 0 22px 4px rgba(123, 163, 157, 0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+}
+.composer-lift:has(.composer-input input:focus)::after {
+  opacity: 1;
+  animation: composer-glow 2.4s ease-in-out 0.3s infinite;
+}
+@keyframes composer-glow { 50% { opacity: 0.4; } }
+
+/* ───────── 3단계: 차트 그리기 (결과 페이지 '한 개씩' · '한번에') ─────────
+   components/chartMotion.ts 가 그림의 각 부분에 cd-… 표시와 시작 시각(--cd-at) · 걸리는 시간(--cd-dur)을 붙입니다.
+   빠르기는 chartMotion.ts 맨 위 숫자에서 정하고, 여기서는 그 시간을 그대로 씁니다.
+   좌표계(축 · 눈금 · 격자) → 막대 · 선 · 점 → 숫자 글씨 순서로 나타납니다. 끝나면 chart-draw 표시를 뗍니다. */
+.chart-hold { opacity: 0; } /* Plotly 가 그리는 동안 숨겨 둡니다 (다 그려진 모습이 먼저 비치지 않게) */
+/* 좌표계: 그림 전체가 서서히 보이고(--cd-axes), 막대 · 선 같은 데이터는 아래 효과로 더 늦게 나옵니다. 차트 옆 범례도 함께 */
+.chart-draw,
+.cd-legend { animation: enter-fade var(--cd-axes) ease var(--cd-start, 0ms) backwards; }
+/* 막대: 기준선(0)에서 값 쪽으로 자람 (자라는 쪽 --cd-origin · 방향 --cd-from 은 chartMotion.ts 가 정함) */
+.chart-draw .cd-grow { transform-box: fill-box; transform-origin: var(--cd-origin); animation: cd-grow var(--cd-dur) var(--enter-ease) var(--cd-at, 0ms) backwards; }
+/* 선: 왼쪽부터 그어짐 (선 길이 --cd-len) */
+.chart-draw .cd-line { animation: cd-line var(--cd-dur) linear var(--cd-at, 0ms) backwards; }
+/* 영역 · 지도 칸 · 그 밖의 그림: 서서히 */
+.chart-draw .cd-fade { animation: enter-fade var(--cd-dur) ease var(--cd-at, 0ms) backwards; }
+/* 점: 선이 지나갈 때 찍힘 (시안 차트의 동그란 점은 톡 튀어나옴) */
+.chart-draw .cd-dot { animation: enter-fade var(--cd-dur) ease var(--cd-at, 0ms) backwards; }
+.chart-draw circle.cd-dot { transform-box: fill-box; transform-origin: center; animation: cd-pop var(--cd-dur) cubic-bezier(0.34, 1.56, 0.64, 1) var(--cd-at, 0ms) backwards; }
+/* 숫자 글씨: 그림이 다 그려진 뒤 */
+.chart-draw .cd-label { animation: enter-fade var(--cd-dur) ease var(--cd-at, 0ms) backwards; }
+/* 원 · 도넛: 살짝 돌며 커짐 / 시안 도넛: 호가 둘러지며 채워짐 */
+.chart-draw .cd-pie { transform-box: fill-box; transform-origin: center; animation: cd-pie var(--cd-dur) var(--enter-ease) var(--cd-at, 0ms) backwards; }
+.chart-draw .cd-arc { animation: cd-arc var(--cd-dur) ease-out var(--cd-at, 0ms) backwards; }
+
+@keyframes cd-grow { from { scale: var(--cd-from); } }
+@keyframes cd-line {
+  from { stroke-dasharray: var(--cd-len) var(--cd-len); stroke-dashoffset: var(--cd-len); }
+  to { stroke-dasharray: var(--cd-len) var(--cd-len); stroke-dashoffset: 0; }
+}
+@keyframes cd-pop { from { opacity: 0; scale: 0; } }
+@keyframes cd-pie { from { opacity: 0; scale: 0.8; rotate: -40deg; } }
+@keyframes cd-arc { from { stroke-dashoffset: var(--cd-len); } }
+
+/* ───────── 4단계: 차트 넘기기 (결과 페이지 '한 개씩' · 크게 보기) ─────────
+   components/ChartSlide.tsx: 보던 차트는 반대쪽으로 밀려 나가고(leave) 새 차트가 들어옵니다(come).
+   --slide-dir: 1 = 다음 차트(오른쪽에서 들어옴), -1 = 이전 차트(왼쪽에서 들어옴) */
+.chart-slide { position: relative; }
+.chart-slide.sliding { overflow: clip; } /* 넘기는 동안만 차트 칸 바깥을 잘라, 칸 안에서 미끄러져 보이게 합니다 */
+.chart-slide-item.leave { position: absolute; top: 0; left: 0; width: 100%; pointer-events: none; animation: slide-out 0.4s var(--enter-ease) forwards; }
+.chart-slide-item.come { animation: slide-in 0.4s var(--enter-ease) backwards; }
+@keyframes slide-in { from { translate: calc(var(--slide-dir) * 100%) 0; opacity: 0.4; } }
+@keyframes slide-out { to { translate: calc(var(--slide-dir) * -100%) 0; opacity: 0.4; } }
+/* 아래 점: 지금 차트를 가리키는 길쭉한 점이 부드럽게 옮겨 갑니다 */
+.pager-motion .pager-dots i { transition: width 0.3s var(--enter-ease), background-color 0.3s ease; }
+
+/* 기기에서 '동작 줄이기'를 켠 사람에게는 움직임 없이 바로 보여 줍니다. (검색창은 빛 고리만 그대로 켭니다)
+   차트 그리기는 chartMotion.ts 가, 차트 넘기기는 ChartSlide.tsx 가 처음부터 움직임을 붙이지 않습니다. */
+@media (prefers-reduced-motion: reduce) {
+  .enter,
+  .enter-pop,
+  .enter-float,
+  .enter-float > .float-slot,
+  .cd-legend,
+  .chart-slide-item.leave,
+  .chart-slide-item.come,
+  .composer-lift:has(.composer-input input:focus)::after { animation: none; }
+  .pager-motion .pager-dots i { transition: none; }
+  .composer-lift { transition: none; }
+  .composer-lift:has(.composer-input input:focus) { translate: none; scale: none; }
+}

@@ -9,6 +9,7 @@ import prev from '../assets/figma/prev-button.svg';
 import { toCsv } from '../data/examples';
 import type { ChartSpec, ResultView } from '../data/types';
 import { badgeStyle, SINGLE_COLOR } from './chartColors';
+import { ChartSlide } from './ChartSlide';
 import { downloadSvgAsPng, downloadText } from './download';
 import { EvidenceTable } from './EvidenceTable';
 import { downloadPlotAsPng } from './PlotlyChart';
@@ -25,8 +26,9 @@ const MODES: { id: Mode; label: string }[] = [
 
 function Pager({ page, total, onChange, label = '' }: { page: number; total: number; onChange: (page: number) => void; label?: string }) {
   const prefix = label ? `${label} ` : '';
+  // [CHANGED 12-08] pager-motion: 아래 점이 부드럽게 옮겨 갑니다 (motion.css). 이전: pager
   return (
-    <div className="pager">
+    <div className="pager pager-motion">
       <button type="button" aria-label={`${prefix}이전 차트`} disabled={page === 0} onClick={() => onChange(page - 1)}><img src={prev} alt="" width={30} height={30} /></button>
       <span className="pager-dots" aria-hidden="true">{Array.from({ length: total }, (_, index) => <i key={index} className={index === page ? 'on' : ''} />)}</span>
       <span className="pager-text">{page + 1} / {total}</span>
@@ -78,12 +80,14 @@ export function ResultDetailModal({ runId, view, title, onClose }: Props) {
   }, [onClose]);
 
   const savePng = () => {
-    const plot = body.current?.querySelector('.js-plotly-plot');
+    // [CHANGED 12-08] 넘기는 중에 밀려 나가는 차트(ChartSlide 의 leave)는 빼고 지금 차트를 저장합니다
+    const pick = (selector: string) => [...(body.current?.querySelectorAll(selector) ?? [])].find((node) => !node.closest('.chart-slide-item.leave'));
+    const plot = pick('.js-plotly-plot');
     if (plot instanceof HTMLElement) {
       void downloadPlotAsPng(plot, 'kosis-chart');
       return;
     }
-    const svg = body.current?.querySelector('svg.stat-chart');
+    const svg = pick('svg.stat-chart');
     if (svg instanceof SVGSVGElement) downloadSvgAsPng(svg, 'kosis-chart.png');
   };
 
@@ -114,8 +118,11 @@ export function ResultDetailModal({ runId, view, title, onClose }: Props) {
                   return (
                     <div className="modal-chart-column" key={column.side}>
                       <article className="modal-chart">
-                        <h3 title={chart.title}><NoBadge chart={chart} /><b className="modal-chart-title">{chart.title}</b>{chart.unit && <small>단위: {chart.unit}</small>}</h3>
-                        <StatChart chart={chart} width={columns.length === 1 ? 940 : 444} height={314} />
+                        {/* [CHANGED 12-08] 넘기면 옆으로 미끄러지며 바뀝니다 (ChartSlide) */}
+                        <ChartSlide slideKey={chart.id} index={Math.min(column.page, column.list.length - 1)}>
+                          <h3 title={chart.title}><NoBadge chart={chart} /><b className="modal-chart-title">{chart.title}</b>{chart.unit && <small>단위: {chart.unit}</small>}</h3>
+                          <StatChart chart={chart} width={columns.length === 1 ? 940 : 444} height={314} />
+                        </ChartSlide>
                       </article>
                       {column.list.length > 1 && <Pager page={Math.min(column.page, column.list.length - 1)} total={column.list.length} onChange={column.setPage} label={column.side} />}
                     </div>
@@ -157,8 +164,11 @@ export function ResultDetailModal({ runId, view, title, onClose }: Props) {
                 ))}
               </aside>
               <article className="modal-chart large">
-                <h3 title={current.title}><NoBadge chart={current} /><b className="modal-chart-title">{current.title}</b>{current.unit && <small>단위: {current.unit}</small>}</h3>
-                <StatChart chart={current} width={480} height={454} />
+                {/* [CHANGED 12-08] 넘기거나 왼쪽 목록에서 고르면 옆으로 미끄러지며 바뀝니다 (ChartSlide) */}
+                <ChartSlide slideKey={current.id} index={selected}>
+                  <h3 title={current.title}><NoBadge chart={current} /><b className="modal-chart-title">{current.title}</b>{current.unit && <small>단위: {current.unit}</small>}</h3>
+                  <StatChart chart={current} width={480} height={454} />
+                </ChartSlide>
                 <Pager page={selected} total={charts.length} onChange={setSelected} />
               </article>
               <div className="modal-side">

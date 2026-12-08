@@ -35,10 +35,11 @@ export function MainPage() {
   return (
     <Frame variant="main">
       {/* [NEW] 멀티턴 대화 페이지 바로가기 — VITE_CONVERSATION_API=true 일 때만 (KOS-63) */}
-      {CONVERSATION_API && <Link className="chat-shortcut" to="/chat">대화형으로 묻기 ›</Link>}
-      {backendDown && <p className="backend-alert" role="alert">백엔드에 연결하지 못했어요. FastAPI 서버가 켜져 있는지 확인해 주세요.</p>}
-      <QuestionHome onSubmit={start} recent={(
-        <section className="recent" aria-label="최근 질문">
+      {CONVERSATION_API && <Link className="chat-shortcut enter" to="/chat">대화형으로 묻기 ›</Link>}
+      {backendDown && <p className="backend-alert enter" role="alert">백엔드에 연결하지 못했어요. FastAPI 서버가 켜져 있는지 확인해 주세요.</p>}
+      {/* [CHANGED 12-08] animated: 메인 페이지에서만 등장 효과를 켭니다 (/chat 은 그대로) */}
+      <QuestionHome animated onSubmit={start} recent={(
+        <section className="recent enter" aria-label="최근 질문">
           <div className="recent-head">
             <span>최근에 물어본 질문</span>
             <Link to="/history">히스토리 전체 보기 ›</Link>
